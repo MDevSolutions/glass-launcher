@@ -1,0 +1,267 @@
+//! Testy całego potoku na lokalnym serwerze udającym Mojang, CurseForge i CDN.
+use std::collections::HashMap;
+use std::io::{Cursor, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use glass_launcher::ctx::{Ctx, Progress};
+use glass_launcher::error::Error;
+use glass_launcher::net::{Endpoints, Http};
+use glass_launcher::paths::Paths;
+use glass_launcher::store::Store;
+use glass_launcher::{modpack, verify};
+use serde_json::{json, Value};
+use sha1::{Digest, Sha1};
+use tokio_util::sync::CancellationToken;
+
+fn sha1(b: &[u8]) -> String {
+    glass_launcher::net::hex(&Sha1::digest(b))
+}
+
+struct Server {
+    base: String,
+    stall: Arc<AtomicBool>,
+    hits: Arc<Mutex<Vec<String>>>,
+}
+
+fn zip_bytes(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opt = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (n, d) in files {
+        w.start_file(*n, opt).unwrap();
+        w.write_all(d).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+const MODS: [(&str, &[u8]); 3] = [("alpha-1.0.jar", b"ALPHA-MOD-CONTENT"), ("beta-2.0.jar", b"BETA-MOD-CONTENT-LONGER"), ("gamma-3.0.jar", b"GAMMA")];
+const ASSETS: [(&str, &[u8]); 3] = [("icons/a.png", b"asset-one"), ("sounds/b.ogg", b"asset-two-two"), ("lang/c.json", b"{}")];
+
+fn start_server() -> Server {
+    let srv = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let port = srv.server_addr().to_ip().unwrap().port();
+    let base = format!("http://127.0.0.1:{port}");
+    let stall = Arc::new(AtomicBool::new(false));
+    let hits = Arc::new(Mutex::new(Vec::new()));
+
+    let mut routes: HashMap<String, Vec<u8>> = HashMap::new();
+    let client = b"CLIENT-JAR-BYTES".to_vec();
+    let lib = b"LIBRARY-JAR-BYTES".to_vec();
+    routes.insert("/client.jar".into(), client.clone());
+    routes.insert("/lib/com/example/lib/1.0/lib-1.0.jar".into(), lib.clone());
+    let mut objects = serde_json::Map::new();
+    for (name, data) in ASSETS {
+        let h = sha1(data);
+        objects.insert(name.into(), json!({"hash": h, "size": data.len()}));
+        routes.insert(format!("/res/{}/{}", &h[..2], h), data.to_vec());
+    }
+    let index = serde_json::to_vec(&json!({"objects": objects})).unwrap();
+    routes.insert("/assets/12.json".into(), index.clone());
+    let vjson = json!({
+        "id": "1.20.1", "type": "release", "mainClass": "net.minecraft.client.main.Main",
+        "javaVersion": {"majorVersion": 17},
+        "assetIndex": {"id": "12", "url": format!("{base}/assets/12.json"), "sha1": sha1(&index), "size": index.len()},
+        "assets": "12",
+        "downloads": {"client": {"url": format!("{base}/client.jar"), "sha1": sha1(&client), "size": client.len()}},
+        "libraries": [{"name": "com.example:lib:1.0", "downloads": {"artifact": {"path": "com/example/lib/1.0/lib-1.0.jar", "url": format!("{base}/lib/com/example/lib/1.0/lib-1.0.jar"), "sha1": sha1(&lib), "size": lib.len()}}}],
+        "arguments": {"game": ["--username", "${auth_player_name}", "--version", "${version_name}", "--assetsDir", "${assets_root}"], "jvm": ["-Djava.library.path=${natives_directory}", "-cp", "${classpath}"]}
+    });
+    routes.insert("/v/1.20.1.json".into(), serde_json::to_vec(&vjson).unwrap());
+    routes.insert("/manifest.json".into(), serde_json::to_vec(&json!({"versions": [{"id": "1.20.1", "url": format!("{base}/v/1.20.1.json")}]})).unwrap());
+    let loader_jar = b"FABRIC-LOADER".to_vec();
+    routes.insert("/maven/net/fabricmc/fabric-loader/0.15.0/fabric-loader-0.15.0.jar".into(), loader_jar);
+    routes.insert(
+        "/fabric/1.20.1/0.15.0".into(),
+        serde_json::to_vec(&json!({"id": "fabric-loader-0.15.0-1.20.1", "inheritsFrom": "1.20.1", "type": "release", "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            "arguments": {"game": [], "jvm": []}, "libraries": [{"name": "net.fabricmc:fabric-loader:0.15.0", "url": format!("{base}/maven/")}]}))
+        .unwrap(),
+    );
+    // paczka
+    let manifest = json!({"minecraft": {"version": "1.20.1", "modLoaders": [{"id": "fabric-0.15.0", "primary": true}]}, "files": [{"projectID": 1, "fileID": 11}, {"projectID": 2, "fileID": 12}, {"projectID": 3, "fileID": 13}], "overrides": "overrides"});
+    let pack = zip_bytes(&[("manifest.json", &serde_json::to_vec(&manifest).unwrap()), ("overrides/config/pack.txt", b"hello-config")]);
+    routes.insert("/cdn/pack.zip".into(), pack.clone());
+    for (i, (n, d)) in MODS.iter().enumerate() {
+        routes.insert(format!("/cdn/{n}"), d.to_vec());
+        // mod 3 nie ma downloadUrl – trzeba trafić w CDN po schemacie edge.forgecdn.net
+        let fid = 11 + i as u64;
+        routes.insert(format!("/files/{}/{}/{}", fid / 1000, fid % 1000, n), d.to_vec());
+    }
+    let mod_files: Vec<Value> = MODS
+        .iter()
+        .enumerate()
+        .map(|(i, (n, d))| json!({"id": 11 + i, "modId": 1 + i, "displayName": n, "fileName": n, "fileLength": d.len(), "downloadUrl": if i == 2 { Value::Null } else { json!(format!("{base}/cdn/{n}")) }, "hashes": [{"algo": 1, "value": sha1(d)}], "gameVersions": ["1.20.1", "Fabric"]}))
+        .collect();
+    let pack_file = json!({"id": 500, "modId": 100, "displayName": "Test Pack 1.0", "fileName": "pack.zip", "fileLength": pack.len(), "downloadUrl": format!("{base}/cdn/pack.zip"), "gameVersions": ["1.20.1", "Fabric"]});
+    let projects: Vec<Value> = (1..=3).map(|i| json!({"id": i, "name": format!("Mod {i}"), "classId": 6, "links": {"websiteUrl": format!("https://example.invalid/mod{i}")}})).collect();
+    let pack_proj = json!({"id": 100, "name": "Test Pack", "slug": "test-pack", "summary": "s", "links": {"websiteUrl": "https://example.invalid/pack"}, "authors": [{"name": "me"}], "downloadCount": 5});
+
+    let (st2, hits2, b2) = (stall.clone(), hits.clone(), base.clone());
+    let routes = Arc::new(routes);
+    std::thread::spawn(move || {
+        for mut req in srv.incoming_requests() {
+            let (routes, st, hits, mod_files, projects, pack_file, pack_proj) = (routes.clone(), st2.clone(), hits2.clone(), mod_files.clone(), projects.clone(), pack_file.clone(), pack_proj.clone());
+            let _ = &b2;
+            std::thread::spawn(move || {
+                let path = req.url().split('?').next().unwrap().to_string();
+                hits.lock().unwrap().push(path.clone());
+                let mut body = String::new();
+                let _ = req.as_reader().read_to_string(&mut body);
+                let reply = |req: tiny_http::Request, code: u16, data: Vec<u8>| {
+                    let _ = req.respond(tiny_http::Response::from_data(data).with_status_code(code));
+                };
+                if path.starts_with("/res/") && st.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_secs(20));
+                }
+                if let Some(rest) = path.strip_prefix("/cf") {
+                    let j = |v: Value| serde_json::to_vec(&json!({"data": v})).unwrap();
+                    let b: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                    let out = match (req.method().as_str(), rest) {
+                        ("GET", "/mods/100") => Some(j(pack_proj)),
+                        ("GET", "/mods/100/files/500") => Some(j(pack_file)),
+                        ("POST", "/mods/files") => Some(j(Value::Array(mod_files.iter().filter(|f| b["fileIds"].as_array().map(|a| a.contains(&f["id"])).unwrap_or(false)).cloned().collect()))),
+                        ("POST", "/mods") => Some(j(Value::Array(projects))),
+                        _ => None,
+                    };
+                    match out {
+                        Some(o) => reply(req, 200, o),
+                        None => reply(req, 404, b"{}".to_vec()),
+                    }
+                    return;
+                }
+                match routes.get(&path) {
+                    Some(d) => reply(req, 200, d.clone()),
+                    None => reply(req, 404, b"nope".to_vec()),
+                }
+            });
+        }
+    });
+    Server { base, stall, hits }
+}
+
+struct Env {
+    ctx: Ctx,
+    store: Store,
+    root: tempfile::TempDir,
+    srv: Server,
+}
+
+fn setup(cancel: CancellationToken) -> Env {
+    std::env::set_var("NO_PROXY", "127.0.0.1,localhost");
+    std::env::set_var("no_proxy", "127.0.0.1,localhost");
+    let root = tempfile::tempdir().unwrap();
+    let paths = Arc::new(Paths::new(root.path()));
+    paths.ensure().unwrap();
+    let srv = start_server();
+    let b = &srv.base;
+    let ep = Endpoints {
+        mojang_manifest: format!("{b}/manifest.json"),
+        resources: format!("{b}/res/"),
+        libraries: format!("{b}/lib/"),
+        fabric_profile: format!("{b}/fabric/{{mc}}/{{loader}}"),
+        curseforge_api: format!("{b}/cf"),
+        cf_cdn: vec![format!("{b}/files")],
+        ..Endpoints::default()
+    };
+    // udawana Java (działa jako `java -version`)
+    let jdir = paths.runtime.join("java-17").join("bin");
+    std::fs::create_dir_all(&jdir).unwrap();
+    let jexe = jdir.join("java");
+    std::fs::write(&jexe, "#!/bin/sh\nexit 0\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&jexe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let store = Store::new(paths.clone());
+    store.update_config(|c| c.curseforge_api_key = "test-key".into()).unwrap();
+    let ctx = Ctx::new(paths, Arc::new(Http::new(None).unwrap()), Arc::new(ep), Progress::noop(), cancel);
+    Env { ctx, store, root, srv }
+}
+
+fn lib_path(e: &Env) -> PathBuf {
+    e.ctx.paths.libraries.join("com/example/lib/1.0/lib-1.0.jar")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn install_verify_and_repair() {
+    let e = setup(CancellationToken::new());
+    let res = modpack::install_modpack(&e.ctx, &e.store, 100, 500, None).await.expect("instalacja");
+    let id = res.instance.id.clone();
+    assert!(res.failures.is_empty(), "nieoczekiwane błędy: {:?}", res.failures.iter().map(|f| &f.reason).collect::<Vec<_>>());
+    assert_eq!(res.instance.version_id, "fabric-loader-0.15.0-1.20.1");
+    assert_eq!(res.instance.java_major, 17);
+    let game = e.ctx.paths.game_dir(&id);
+    for (n, d) in MODS {
+        assert_eq!(std::fs::read(game.join("mods").join(n)).unwrap(), d, "mod {n}");
+    }
+    assert_eq!(std::fs::read_to_string(game.join("config/pack.txt")).unwrap(), "hello-config");
+    assert!(e.ctx.paths.instance_dir(&id).join("pack-lock.json").exists());
+    assert!(lib_path(&e).exists());
+
+    // 1. weryfikacja czystej instalacji: nic do naprawy
+    let out = verify::verify_instance(&e.ctx, &e.store, &id).await.expect("weryfikacja");
+    assert_eq!(out.repaired, 0, "notes: {:?}", out.notes);
+    assert!(out.failures.is_empty());
+    assert!(out.checked >= 3 + 3 + 1 + 1, "sprawdzono tylko {}", out.checked);
+    assert_eq!(out.prepared.classpath.len(), 3, "lib + loader + client");
+
+    // 2. psujemy: biblioteka (ten sam rozmiar, inna treść), brak assetu, ucięty mod, brak jara klienta
+    let lib = lib_path(&e);
+    let mut bytes = std::fs::read(&lib).unwrap();
+    bytes[0] ^= 0xff;
+    std::fs::write(&lib, &bytes).unwrap();
+    let asset = e.ctx.paths.assets.join("objects").join(&sha1(ASSETS[1].1)[..2]).join(sha1(ASSETS[1].1));
+    std::fs::remove_file(&asset).unwrap();
+    let mod_file = game.join("mods").join(MODS[1].0);
+    std::fs::write(&mod_file, b"BETA").unwrap();
+    let client = e.ctx.paths.versions.join("1.20.1/1.20.1.jar");
+    std::fs::remove_file(&client).unwrap();
+
+    let out = verify::verify_instance(&e.ctx, &e.store, &id).await.expect("naprawa");
+    assert!(out.repaired >= 4, "naprawiono {} ({:?})", out.repaired, out.notes);
+    assert!(out.failures.is_empty());
+    assert_eq!(std::fs::read(&lib).unwrap(), b"LIBRARY-JAR-BYTES");
+    assert_eq!(std::fs::read(&asset).unwrap(), ASSETS[1].1);
+    assert_eq!(std::fs::read(&mod_file).unwrap(), MODS[1].1);
+    assert!(client.exists());
+
+    // 3. po naprawie znów czysto, a ponowne sprawdzenie nie pobiera niczego
+    let before = e.srv.hits.lock().unwrap().len();
+    let out = verify::verify_instance(&e.ctx, &e.store, &id).await.unwrap();
+    assert_eq!(out.repaired, 0);
+    assert_eq!(e.srv.hits.lock().unwrap().len(), before, "weryfikacja czystej instancji nie powinna używać sieci");
+
+    // 4. brak locka (stara instancja) → odtworzenie z pack-files.json
+    std::fs::remove_file(e.ctx.paths.instance_dir(&id).join("pack-lock.json")).unwrap();
+    std::fs::remove_file(game.join("mods").join(MODS[0].0)).unwrap();
+    let out = verify::verify_instance(&e.ctx, &e.store, &id).await.unwrap();
+    assert!(out.repaired >= 1);
+    assert_eq!(std::fs::read(game.join("mods").join(MODS[0].0)).unwrap(), MODS[0].1);
+    assert!(e.ctx.paths.instance_dir(&id).join("pack-lock.json").exists());
+
+    // 5. uszkodzony opis wersji loadera → odtworzony
+    std::fs::remove_file(e.ctx.paths.versions.join("fabric-loader-0.15.0-1.20.1/fabric-loader-0.15.0-1.20.1.json")).unwrap();
+    let out = verify::verify_instance(&e.ctx, &e.store, &id).await.unwrap();
+    assert!(out.repaired >= 1, "{:?}", out.notes);
+    drop(e.root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancel_stops_install_and_cleans_up() {
+    let token = CancellationToken::new();
+    let e = setup(token.clone());
+    e.srv.stall.store(true, Ordering::Relaxed);
+    let t = token.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        t.cancel();
+    });
+    let t0 = Instant::now();
+    let r = modpack::install_modpack(&e.ctx, &e.store, 100, 500, None).await;
+    assert!(matches!(r, Err(Error::Cancelled)), "oczekiwano anulowania, jest: {:?}", r.as_ref().err().map(|e| e.to_string()));
+    assert!(t0.elapsed() < Duration::from_secs(5), "anulowanie trwało {:?}", t0.elapsed());
+    assert!(e.store.list_instances().is_empty());
+    assert!(std::fs::read_dir(&e.ctx.paths.instances).unwrap().next().is_none(), "instancja nie została posprzątana");
+}

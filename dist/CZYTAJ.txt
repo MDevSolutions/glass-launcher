@@ -1,0 +1,168 @@
+GLASS LAUNCHER 2.6 (Rust) - przenośny launcher Minecraft: paczki CurseForge i Modrinth, własne instancje
+==========================================================================================================
+
+URUCHOMIENIE
+  1. Rozpakuj cały folder w dowolne miejsce, w którym masz prawa zapisu (Pulpit, Dokumenty, pendrive).
+     Nie uruchamiaj z podglądu archiwum ZIP.
+  2. Uruchom GlassLauncher.exe (plik WebView2Loader.dll musi leżeć obok niego). Nie potrzeba instalacji ani praw administratora.
+
+WYMAGANIA
+  - Windows 10/11 64-bit.
+  - Microsoft Edge WebView2 Runtime (jest w Windows 11 i w nowszych Windows 10).
+    Jeśli launcher zgłosi jego brak: https://developer.microsoft.com/microsoft-edge/webview2/
+  - Modrinth działa od razu, bez klucza. Do przeglądania CurseForge potrzebny jest darmowy klucz API
+    (Ustawienia -> CurseForge -> console.curseforge.com).
+
+PRZENOŚNOŚĆ
+  Wszystko (Minecraft, Java, mody, ustawienia, logi, dane interfejsu) trafia do folderu "data" obok
+  GlassLauncher.exe. Nic nie jest zapisywane w AppData, rejestrze ani Menu Start.
+  Cały folder możesz skopiować na inny komputer. Usunięcie folderu usuwa wszystko.
+
+JAK TO DZIAŁA (2.1)
+  - ODKRYWAJ: lista popularnych paczek ładuje się od razu po wejściu; wpisywanie szuka na żywo.
+    Przełączniki: CurseForge / Modrinth oraz Paczki / Mody / Shadery / Zasoby. Można też wkleić link
+    (curseforge.com/minecraft/... lub modrinth.com/...) - otworzy się szczegół projektu.
+  - PACZKA: wybierz wersję Minecrafta i wersję paczki, kliknij Zainstaluj. Obsługiwane są paczki CurseForge
+    oraz Modrinth (.mrpack). Po instalacji otwiera się strona instancji, a powiadomienie ma przycisk "Graj".
+  - MODY DO ISTNIEJĄCEJ INSTANCJI: na stronie instancji -> zakładka Mody/Shadery/Zasoby -> "Dodaj ...".
+    Launcher pokazuje tylko wersje pasujące do Minecrafta i loadera instancji i sam dokłada wymagane
+    zależności (np. Fabric API). Można też wejść w dowolny projekt w Odkrywaj i wybrać instancję.
+    Mody można wyłączać przełącznikiem (plik dostaje dopisek .disabled) lub usuwać; weryfikacja ich nie przywraca.
+  - WŁASNA INSTANCJA: Biblioteka -> "Nowa instancja": wersja Minecrafta (opcjonalnie snapshoty), loader
+    (Vanilla/Fabric/Quilt/Forge/NeoForge) i jego wersja. Powstaje pusta instancja, do której dodajesz mody.
+  - Instancji nie da się później przełączyć na inny loader ani wersję Minecrafta - utwórz nową.
+
+NOWOŚCI W 2.6
+  - Aktualizator: launcher sprawdza po starcie, czy w GitHub Releases (MDevSolutions/glass-launcher) jest nowsza wersja,
+    i pokazuje baner z opisem zmian. Aktualizacja pobiera paczkę, weryfikuje jej sumę SHA-256, podmienia tylko pliki programu
+    (folder data/ zostaje nietknięty), a w razie błędu wraca do poprzedniej wersji. Ustawienia > Dane i diagnostyka > O launcherze.
+    Można ją wyłączyć przełącznikiem. Pierwsza aktualizacja automatyczna działa dopiero z wersji, która ją zawiera (2.6+).
+  - Wskaźnik prędkości pobierania (MB/s) i ilość pobranych danych na pasku postępu oraz w widoku przygotowania gry.
+
+NOWOŚCI W 2.5
+  Biblioteka
+  - Wyszukiwarka, sortowanie (ostatnio grane / nazwa / czas gry / data), grupy instancji (zwijane), własny kolor i ikona (emoji).
+  - Duplikowanie instancji (opcjonalnie ze światami) - do testowania modów bez ryzyka dla oryginału.
+  - Import: przyciski "Wybierz plik..." / "Wybierz folder..." oraz przeciąganie paczki na okno launchera.
+  - Kolejka zadań: kolejne instalacje, naprawy i aktualizacje ustawiają się w kolejce (można usunąć z kolejki).
+  Opcje uruchamiania (Ustawienia instancji)
+  - Rozdzielczość okna i pełny ekran, własna Java, zmienne środowiskowe, polecenia przed startem / po zamknięciu gry.
+    Polecenia nie są przenoszone w eksporcie ani importowanych instancjach (bezpieczeństwo).
+  - Ustawienia > Gra: zoptymalizowane flagi JVM (G1GC) lub podstawowe.
+  Mody
+  - Zaznaczanie wielu modów: włącz / wyłącz / usuń naraz; filtr zawsze widoczny; szczegóły moda (opis, autor, link);
+    "Co nowego" (changelog) przy aktualizacjach z Modrinth.
+  - Zrzuty ekranu: nowa zakładka z galerią miniatur.
+  - Serwery: "Importuj z gry" czyta servers.dat (tylko odczyt).
+  Niezawodność
+  - Aktualizacja paczki nie usuwa modów gracza także w instancjach sprzed 2.4 (launcher ustala, co należy do paczki).
+  - Pliki konfiguracyjne mają kopię .bak i są odtwarzane, gdy główny plik się uszkodzi.
+  - Po grze / po starcie przypomnienie o niewysłanych lub nowszych zapisach (GitHub).
+  - Więcej reguł diagnozy crashy (niezgodne wersje modów, Mixin, brak klasy startowej).
+  - Naprawa: zdarzenie "crash" nie było dopuszczone przez most IPC - okno diagnozy mogło nie działać.
+  Dostępność i język
+  - Wyższy kontrast tekstu pomocniczego, pułapka fokusu i przywracanie fokusu w oknach, nawigacja strzałkami w zakładkach,
+    etykiety dla przycisków-ikon, aria-busy, redukcja animacji.
+  - Interfejs po polsku lub angielsku (Ustawienia > Gra). Komunikaty techniczne z jądra i opisy projektów mogą zostać w oryginale.
+
+NOWOŚCI W 2.4
+  - AKTUALIZACJA PACZKI BEZ UTRATY ZMIAN: po starcie launcher po cichu sprawdza, czy paczki mają nowe wersje
+    (kafel pokazuje "Aktualizacja", strona instancji baner "Dostępna nowa wersja paczki"). "Zobacz zmiany"
+    pobiera nową wersję i pokazuje, co zostanie dodane, zaktualizowane i usunięte - nic jeszcze nie jest ruszane.
+    Twoje własne mody, światy i opcje gry zostają; Twoje zmiany w konfiguracji nie są nadpisywane (chyba że
+    zaznaczysz odpowiednią opcję). Mody dodane przed wersją 2.4 launcher mógł uznać za część paczki - dlatego
+    zawsze powstaje migawka, którą cofniesz jednym kliknięciem.
+  - MIGAWKI (strona instancji -> Migawki): kopia modów, konfiguracji, shaderów, zasobów i opcji gry (bez światów -
+    te są w Zapisach). Powstają automatycznie przed aktualizacją paczki, aktualizacją modów i przy każdym
+    przywracaniu; można też zrobić ręczną. Przywracanie najpierw zapisuje stan bieżący. Zostaje 15 ostatnich
+    automatycznych + wszystkie ręczne. Pliki: data\snapshots\<instancja>\*.zip.
+  - AKTUALIZACJA MODÓW (zakładka Mody -> Aktualizacje): sprawdza nowsze wersje (Modrinth po sumie SHA1, CurseForge
+    po projekcie) dla Minecrafta i loadera tej instancji, nie proponuje wersji alpha. Wybierasz, co zaktualizować.
+    Nowe wymagane zależności zaktualizowanych modów nie są dodawane automatycznie.
+  - IMPORT / EKSPORT: Biblioteka -> Importuj; strona instancji -> Ustawienia -> Eksportuj (też z menu trzech kropek).
+    Eksport: Glass (.zip; lista modów + ustawienia, opcjonalnie światy) albo .mrpack (Modrinth/Prism/ATLauncher).
+    Import: eksport Glass, .mrpack, paczka CurseForge .zip oraz instancje Prism/MultiMC (wykrywane w
+    %APPDATA%\PrismLauncher|MultiMC|PolyMC\instances; mody rozpoznawane po SHA1). Plik do importu wrzuć do
+    data\import (przycisk "Otwórz folder importu"). Eksporty lądują w data\exports. To też sposób na dzielenie
+    paczki ze znajomymi - wyślij im plik .mrpack lub .zip.
+  - DIAGNOZA CRASHY: gdy gra zamknie się z błędem, pojawia się okno z przyczyną po ludzku (brak moda np. Fabric API,
+    za mało RAM, zła wersja Javy, zduplikowane mody, uszkodzony plik, zły sterownik graficzny, podejrzany mod
+    z raportu awarii) i przyciskami naprawy: ustaw RAM, wyłącz mod, napraw pliki, znajdź brakujący mod.
+    Reguły są heurystyczne - gdy nic nie pasuje, pokazuję koniec logu i raport awarii.
+  - RAM: w Ustawieniach instancji podpowiedź zalecanej ilości pamięci (liczba modów + RAM komputera) i "Zastosuj".
+  - SERWERY (nowa pozycja w menu): ulubione serwery ze statusem (online, gracze, ping, wersja), "Dołącz" uruchamia
+    grę i od razu wchodzi na serwer (Minecraft 1.20+ przez quick play, starsze przez --server). Nie obsługuję
+    rekordów SRV - jeśli serwer ich wymaga, wpisz adres z portem.
+  - CZAS GRY: łączny czas na stronie instancji i w jej ustawieniach.
+  - Mody dodane ręcznie (spoza list CurseForge/Modrinth) są oznaczone ostrzeżeniem w zakładce Mody. To nie jest
+    skaner złośliwego oprogramowania - mody pobieraj tylko ze sprawdzonych źródeł.
+  Nie ma (jeszcze): zmiany skórki z poziomu launchera, skanera modów, wspólnej paczki na żywo dla grupy.
+
+INTERFEJS (2.3)
+  - Lewy panel ma tylko ikony; nazwa pojawia się po najechaniu. Na dole jest awatar gracza (głowa ze skina nicku):
+    kliknij go, aby szybko przełączyć nick, dodać nowy lub usunąć zapisany. Konto Microsoft zostaje zapamiętane,
+    więc można wrócić do niego jednym kliknięciem po zagraniu na nicku offline.
+  - Po kliknięciu "Graj" otwiera się ekran "Gra": kroki (sprawdzenie plików -> start Javy -> wczytywanie -> w grze),
+    czas gry i komunikaty Minecrafta. Status "w grze" jest rozpoznawany po komunikatach gry (uruchomienie dźwięku/okna).
+  - Pasek postępu pokazuje nazwę bieżącego kroku, "Krok X z Y", szczegół (np. pobierany plik) i czas.
+  - Ustawienia podzielone na sekcje: Konto, Gra, Zapisy w chmurze, Źródła paczek, Dane i diagnostyka.
+  - Zapisy: każdy świat ma jeden przycisk (Wyślij / Pobierz / Rozwiąż); u góry "Wyślij wszystko" i "Pobierz wszystko".
+    Pobranie nowszej wersji bez lokalnych zmian nie pyta o nic (kopia zapasowa i tak powstaje); konflikty zawsze pytają.
+
+SYNCHRONIZACJA ZAPISÓW Z GITHUB (2.2)
+  Widok "Zapisy" pokazuje wszystkie światy ze wszystkich instancji i pozwala je wysyłać do Twojego PRYWATNEGO
+  repozytorium GitHub oraz pobierać z niego na innym komputerze (w obie strony).
+  KONFIGURACJA (na każdym komputerze tak samo):
+    1. GitHub -> Settings -> Developer settings -> Personal access tokens -> Fine-grained tokens -> Generate.
+       Uprawnienia repozytorium: Administration = Read and write, Contents = Read and write.
+       (Dostęp "All repositories" - wtedy launcher sam założy repo; albo "Only select repositories" - wtedy
+       najpierw utwórz puste PRYWATNE repo i wskaż je w tokenie. Klasyczny token: zakres "repo".)
+    2. Ustawienia -> Synchronizacja zapisów: użytkownik, nazwa repo (domyślnie glass-launcher-saves), token,
+       nazwa komputera -> "Połącz". Launcher tworzy repo jako prywatne albo sprawdza, że jest prywatne.
+  BEZPIECZEŃSTWO
+    - Repozytorium publiczne jest ODRZUCANE (sprawdzane przy każdej operacji, nie tylko przy łączeniu).
+    - Wysyłka to zwykły commit - bez force-push; cała historia zostaje na GitHubie, więc starą wersję świata
+      zawsze można odzyskać z historii repo.
+    - Przed nadpisaniem lub usunięciem czegokolwiek lokalnie launcher robi kopię w data\sync\backups
+      (zostaje 10 najnowszych na świat; przycisk "Folder kopii zapasowych" w Ustawieniach).
+    - Pobrane pliki są weryfikowane sumami SHA-1; świat jest podmieniany dopiero po pobraniu wszystkiego,
+      a przy błędzie przywracany jest poprzedni stan.
+    - Świat zmieniony po obu stronach = KONFLIKT. Launcher nigdy go nie scala. Wybierasz: zachowaj obie wersje
+      (chmurowa trafia do osobnego świata "Nazwa (GitHub data)"), użyj chmurowej (lokalna do kopii zapasowej)
+      albo użyj lokalnej (nadpisze wersję w chmurze, ale stara zostaje w historii).
+    - Synchronizacja jest zablokowana, gdy gra jest uruchomiona. Nie wysyłaj/pobieraj w trakcie gry.
+    - Token jest zapisany tylko w data\config.json: w Windows szyfrowany DPAPI (kontem użytkownika Windows, więc
+      po skopiowaniu folderu na inny komputer trzeba wpisać token ponownie). Nigdy nie trafia do logów.
+    - Cała komunikacja z GitHubem idzie przez Chromium (WebView2).
+  DZIAŁANIE
+    - Jednostką jest cały świat (zapis + postać: playerdata, region, level.dat, statystyki, osiągnięcia...).
+      Pomijane: session.lock, pliki tymczasowe. Nie są synchronizowane: options.txt, servers.dat, zrzuty ekranu.
+    - Światy są rozpoznawane po nazwie instancji i nazwie folderu świata. Zmiana nazwy instancji = inna ścieżka
+      w repozytorium (świat pojawi się jako "tylko w chmurze/tylko tu" - użyj jednej nazwy na obu komputerach).
+    - Wysyłane są tylko zmienione pliki; pliki > 32 MB są dzielone na części. GitHub zaleca repozytoria do
+      kilku GB, a przy bardzo dużych światach wysyłka potrwa. GitHub ma też limity zapytań - launcher czeka sam.
+    - Przepływ: PC 1: zagraj -> zamknij grę -> Zapisy -> "Wyślij". PC 2: Zapisy -> "Pobierz zmiany"
+      -> graj -> "Wyślij". Zawsze wysyłaj przed zmianą komputera.
+
+WERYFIKACJA PLIKÓW PRZED STARTEM
+  Przed każdym uruchomieniem paczki launcher sprawdza po kolei:
+    Java -> Minecraft (jar klienta, biblioteki, natywne pliki, wszystkie zasoby, sumy SHA1)
+         -> loader (Forge/NeoForge/Fabric/Quilt) -> mody z paczki (rozmiar + SHA1).
+  Brakujące lub uszkodzone pliki są pobierane ponownie automatycznie. Gdy wszystko jest w porządku,
+  sprawdzanie nie używa internetu i jest szybkie (launcher pamięta sumy niezmienionych plików).
+  To samo można uruchomić ręcznie: menu paczki (trzy kropki) -> "Sprawdź i napraw pliki".
+  Własne mody dorzucone do folderu mods nie są ruszane.
+
+PROBLEMY
+  - Dziennik: data\logs\launcher.log (przycisk "Folder logów" w Ustawieniach).
+  - Ustawienia -> Diagnostyka -> "Test połączenia z serwerami": sprawdza sieć trzema metodami (IPv4/IPv6)
+    oraz z poziomu Javy.
+  - Windows SmartScreen może ostrzec o nieznanym wydawcy (program nie jest podpisany certyfikatem):
+    "Więcej informacji" -> "Uruchom mimo to".
+  - Zapory/antywirusy: zezwól na GlassLauncher.exe oraz data\runtime\java-*\bin\java.exe.
+  - SIEĆ: wszystkie pobrania i zapytania (CurseForge, Mojang, Java, loadery, logowanie) idą domyślnie przez
+    stos sieciowy Chromium (ukryte okno WebView2), czyli tak samo jak w przeglądarce Edge. W razie awarii
+    launcher sam wraca do zwykłego połączenia. Wymuszenie zwykłej sieci: w data\config.json dodaj
+    "networkMode": "native". W Diagnostyce zobaczysz osobny wiersz [Chromium] dla każdego serwera.
+  - Opcjonalne proxy (tylko dla zwykłej sieci): w data\config.json dodaj  "proxy": "http://host:port"  (domyślnie proxy systemowe).
+  - Po migracji z wersji Electron: dane (data\) są zgodne, tylko logowanie Microsoft trzeba wykonać ponownie.

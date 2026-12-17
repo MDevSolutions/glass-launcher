@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Glass Launcher</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="bg" aria-hidden="true"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i></div>
+
+  <div class="app">
+    <header class="titlebar">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
+          <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#b9a6ff"/><stop offset="1" stop-color="#4de3d0"/></linearGradient></defs>
+          <path d="M16 3 28 10v12L16 29 4 22V10z" fill="none" stroke="url(#lg)" stroke-width="2" stroke-linejoin="round"/>
+          <path d="M4 10l12 7 12-7M16 17v12" fill="none" stroke="url(#lg)" stroke-width="2" stroke-linejoin="round" opacity=".7"/>
+        </svg>
+        <span class="wordmark">Glass</span>
+      </div>
+      <div class="win-controls">
+        <button class="wc" id="wc-min" aria-label="Minimalizuj"><svg viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+        <button class="wc" id="wc-max" aria-label="Maksymalizuj"><svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>
+        <button class="wc close" id="wc-close" aria-label="Zamknij"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+      </div>
+    </header>
+
+    <nav class="rail glass" id="rail" aria-label="Nawigacja"></nav>
+    <main class="main" id="view"></main>
+  </div>
+
+  <div id="taskbar" class="taskbar glass hidden" role="status" aria-live="polite"></div>
+  <div id="toasts" class="toasts" aria-live="assertive"></div>
+  <div id="modal-root"></div>
+
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

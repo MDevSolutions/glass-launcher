@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>net</title></head>
+<body>
+<script>
+// Ukryte okno sieciowe launchera: wykonuje żądania stosem Chromium i przekazuje dane do aplikacji.
+const ab = {};
+const bodies = {};
+window.__netBody = (id, piece) => { (bodies[id] = bodies[id] || []).push(piece); };
+const post = (m) => window.ipc.postMessage(JSON.stringify(m));
+function b64(u8) {
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+window.__netStart = async (id, req) => {
+  const ac = new AbortController();
+  ab[id] = ac;
+  try {
+    const r = await fetch(req.url, { method: req.method, headers: req.headers, body: req.chunked ? bodies[id].join('') : (req.body == null ? undefined : req.body), signal: ac.signal, redirect: 'follow', credentials: 'omit', cache: 'no-store' });
+    const len = r.headers.get('content-length');
+    post({ t: 'h', id, status: r.status, length: len ? Number(len) : null });
+    if (r.body) {
+      const rd = r.body.getReader();
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        post({ t: 'c', id, b: b64(value) });
+      }
+    }
+    post({ t: 'e', id });
+  } catch (e) {
+    post({ t: 'x', id, err: String((e && e.message) || e) });
+  } finally { delete ab[id]; delete bodies[id]; }
+};
+window.__netAbort = (id) => { if (ab[id]) ab[id].abort(); };
+post({ t: 'ready', id: 0 });
+</script>
+</body></html>
