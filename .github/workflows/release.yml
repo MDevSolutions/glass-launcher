@@ -58,8 +58,15 @@ jobs:
         run: |
           set -euo pipefail
           T=target/x86_64-pc-windows-gnu/release
-          DLL=$(find "$T/build" -path '*webview2-com-sys-*/out/x64/WebView2Loader.dll' | head -n1)
-          test -f "$T/GlassLauncher.exe" && test -f "$DLL"
+          ls -la "$T" | head -20
+          WV_VER=$(grep -A1 '^name = "webview2-com-sys"' Cargo.lock | grep -m1 version | sed -E 's/.*"([^"]+)".*/\1/')
+          DLL=$(find "$T/build" -path '*webview2-com-sys-*/out/x64/WebView2Loader.dll' 2>/dev/null | head -n1 || true)
+          if [ -z "$DLL" ]; then
+            DLL=$(find "$HOME/.cargo/registry/src" -path "*webview2-com-sys-$WV_VER/x64/WebView2Loader.dll" 2>/dev/null | head -n1 || true)
+          fi
+          echo "exe: $T/GlassLauncher.exe  dll: ${DLL:-BRAK}"
+          test -f "$T/GlassLauncher.exe" || { echo "::error::brak GlassLauncher.exe"; exit 1; }
+          test -n "$DLL" && test -f "$DLL" || { echo "::error::brak WebView2Loader.dll"; find target -name 'WebView2Loader.dll' | head; exit 1; }
           rm -rf pkg && mkdir -p pkg/GlassLauncher
           cp "$T/GlassLauncher.exe" pkg/GlassLauncher/
           cp "$DLL" pkg/GlassLauncher/WebView2Loader.dll
