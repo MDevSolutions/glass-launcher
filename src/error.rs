@@ -1,13 +1,13 @@
-//! Wspólny typ błędu. Komunikaty są po polsku, bo trafiają prosto do użytkownika.
+//! Shared error type. Messages are written for end users, so they are shown as they are.
 use std::fmt;
 
 #[derive(Debug)]
 pub enum Error {
-    /// Użytkownik anulował zadanie.
+    /// The user cancelled the task.
     Cancelled,
-    /// Serwer odpowiedział kodem HTTP spoza 2xx.
+    /// The server answered with a non-2xx HTTP status.
     Http { status: u16, url: String, body: String },
-    /// Błąd sieciowy (DNS, timeout, certyfikat…). `msg` jest czytelny, `detail` zawiera łańcuch przyczyn.
+    /// Network error (DNS, timeout, certificate…). `msg` is human-readable, `detail` holds the chain of causes.
     Net { msg: String, detail: String },
     Msg(String),
 }
@@ -21,11 +21,11 @@ impl Error {
     pub fn is_cancelled(&self) -> bool {
         matches!(self, Error::Cancelled)
     }
-    /// Pełna, techniczna treść do dziennika.
+    /// Full technical text for the log.
     pub fn detail(&self) -> String {
         match self {
             Error::Net { msg, detail } => format!("{msg}  |  {detail}"),
-            Error::Http { status, url, body } => format!("HTTP {status} {url}  treść: {}", body.chars().take(300).collect::<String>()),
+            Error::Http { status, url, body } => format!("HTTP {status} {url}  body: {}", body.chars().take(300).collect::<String>()),
             other => other.to_string(),
         }
     }
@@ -38,8 +38,8 @@ pub fn host_of(url: &str) -> String {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Cancelled => write!(f, "Anulowano."),
-            Error::Http { status, url, .. } => write!(f, "Serwer {} odpowiedział błędem HTTP {}", host_of(url), status),
+            Error::Cancelled => write!(f, "Cancelled."),
+            Error::Http { status, url, .. } => write!(f, "Server {} responded with HTTP error {}", host_of(url), status),
             Error::Net { msg, .. } => write!(f, "{msg}"),
             Error::Msg(m) => write!(f, "{m}"),
         }
@@ -48,7 +48,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// "a ← b ← c": cała lista przyczyn błędu (tak widać prawdziwy powód zamiast samego "error sending request").
+/// "a ← b ← c": the whole chain of causes (shows the real reason instead of just "error sending request").
 pub fn chain(e: &(dyn std::error::Error + 'static)) -> String {
     let mut parts = vec![e.to_string()];
     let mut cur = e.source();
@@ -61,22 +61,22 @@ pub fn chain(e: &(dyn std::error::Error + 'static)) -> String {
 
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
-        Error::Msg(format!("Błąd operacji na pliku: {e}"))
+        Error::Msg(format!("File operation failed: {e}"))
     }
 }
 impl From<serde_json::Error> for Error {
     fn from(e: serde_json::Error) -> Self {
-        Error::Msg(format!("Nieprawidłowy JSON: {e}"))
+        Error::Msg(format!("Invalid JSON: {e}"))
     }
 }
 impl From<zip::result::ZipError> for Error {
     fn from(e: zip::result::ZipError) -> Self {
-        Error::Msg(format!("Nieprawidłowe archiwum ZIP: {e}"))
+        Error::Msg(format!("Invalid ZIP archive: {e}"))
     }
 }
 impl From<tokio::task::JoinError> for Error {
     fn from(e: tokio::task::JoinError) -> Self {
-        Error::Msg(format!("Zadanie w tle przerwane: {e}"))
+        Error::Msg(format!("Background task aborted: {e}"))
     }
 }
 

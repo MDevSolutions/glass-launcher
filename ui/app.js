@@ -1,14 +1,14 @@
 'use strict';
-/* Glass Launcher – interfejs (czysty JS, bez bundlera) */
+/* Glass Launcher – user interface (plain JS, no bundler) */
 (() => {
 
 const api = window.api;
-const reportUi = (level, msg) => { try { api.invoke('ui:log', { level, msg }); } catch { /* nic */ } };
+const reportUi = (level, msg) => { try { api.invoke('ui:log', { level, msg }); } catch { /* nothing */ } };
 window.addEventListener('error', (e) => reportUi('error', `${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`));
-window.addEventListener('unhandledrejection', (e) => reportUi('error', 'Nieobsłużony błąd: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
+window.addEventListener('unhandledrejection', (e) => reportUi('error', 'Unhandled error: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
 const $ = (sel, el = document) => el.querySelector(sel);
 
-// ---------------------------------------------------------------- narzędzia DOM
+// ---------------------------------------------------------------- DOM helpers
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -74,10 +74,10 @@ function svg(name, extra = '') {
   return t.content.firstChild;
 }
 
-// ---------------------------------------------------------------- stan
+// ---------------------------------------------------------------- state
 const S = {
   view: 'library',
-  config: { account: { type: 'offline', name: 'Gracz' } },
+  config: { account: { type: 'offline', name: 'Player' } },
   instances: [],
   paths: {},
   totalRam: 8192,
@@ -95,9 +95,10 @@ const S = {
   discover: { source: '', kind: 'modpack', query: '', sort: 'popular', results: [], total: 0, loading: false, error: '', key: '', ctxInst: null, onlyCompatible: true, token: 0 },
 };
 
-// ---------------------------------------------------------------- formatowanie
-const LOC = () => (window.I18N && window.I18N.lang === 'en' ? 'en-GB' : 'pl-PL');
-const plural = (n, one, few, many) => (n === 1 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? few : many);
+// ---------------------------------------------------------------- formatting
+const defaultLang = () => ((navigator.language || '').toLowerCase().startsWith('pl') ? 'pl' : 'en');
+const LOC = () => (window.I18N && window.I18N.lang === 'pl' ? 'pl-PL' : 'en-GB');
+const plural = (n, one, many) => (n === 1 ? one : many);
 const fmtDate = (iso) => { try { return new Date(iso).toLocaleDateString(LOC(), { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return ''; } };
 const fmtCompact = (n) => new Intl.NumberFormat(LOC(), { notation: 'compact', maximumFractionDigits: 1 }).format(n || 0);
 const fmtBytes = (b) => {
@@ -113,13 +114,13 @@ function cmpVersions(a, b) {
   return 0;
 }
 
-// ---------------------------------------------------------------- komunikacja z procesem głównym
+// ---------------------------------------------------------------- communication with the backend
 async function call(channel, arg, opts = {}) {
   const r = await api.invoke(channel, arg);
   if (!r.ok) {
-    if (opts.quiet) { /* błąd pokaże wywołujący */ }
-    else if (r.cancelled) toast('Anulowano.', 'warn');
-    else toast(r.error || 'Nieznany błąd', 'error', { label: 'Szczegóły', run: () => setView('console') });
+    if (opts.quiet) { /* the caller shows the error */ }
+    else if (r.cancelled) toast('Cancelled.', 'warn');
+    else toast(r.error || 'Unknown error', 'error', { label: 'Details', run: () => setView('console') });
     const err = new Error(r.error);
     err.cancelled = r.cancelled;
     throw err;
@@ -127,7 +128,7 @@ async function call(channel, arg, opts = {}) {
   return r.data;
 }
 
-// ---------------------------------------------------------------- toasty / menu / modal
+// ---------------------------------------------------------------- toasts / menu / modal
 function toast(text, kind = 'info', action) {
   const el = h('div', { class: 'toast ' + kind, role: 'alert' }, h('p', {}, text), action && h('button', { onclick: () => { action.run(); el.remove(); } }, action.label));
   $('#toasts').append(el);
@@ -166,7 +167,7 @@ function openModal(build) {
     else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   };
-  const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); try { if (prevFocus && prevFocus.isConnected) prevFocus.focus(); } catch { /* brak */ } };
+  const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); try { if (prevFocus && prevFocus.isConnected) prevFocus.focus(); } catch { /* none */ } };
   overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });
   document.addEventListener('keydown', onKey);
   build(modal, close);
@@ -178,7 +179,7 @@ function openModal(build) {
   return close;
 }
 
-// ---------------------------------------------------------------- komponenty
+// ---------------------------------------------------------------- components
 function logoEl(url, name, emoji, hue) {
   const letter = emoji || (name || '?').trim().charAt(0).toUpperCase();
   const ph = () => h('div', { class: 'ph' + (emoji ? ' emoji' : ''), style: hue != null ? `background:linear-gradient(135deg,hsl(${hue} 62% 46%),hsl(${(hue + 48) % 360} 58% 36%))` : null }, letter);
@@ -192,7 +193,7 @@ function logoEl(url, name, emoji, hue) {
 }
 const chip = (text, kind = '') => h('span', { class: 'chip ' + kind }, text);
 
-function dropdown({ items, value, onChange, placeholder = 'Wybierz…', disabled = false }) {
+function dropdown({ items, value, onChange, placeholder = 'Select…', disabled = false }) {
   const wrap = h('div', { class: 'dd' });
   const current = items.find((i) => String(i.value) === String(value));
   const btn = h('button', { class: 'dd-btn', type: 'button', 'aria-haspopup': 'listbox', disabled }, current ? current.label : placeholder);
@@ -245,15 +246,15 @@ function pageHead(title, sub, right) {
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 const saveConfig = debounce(async (patch) => { try { S.config = await call('config:set', patch); renderRail(); } catch {} }, 350);
 
-// ---------------------------------------------------------------- nawigacja
+// ---------------------------------------------------------------- navigation
 const NAV = [
-  { id: 'game', label: 'Gra', icon: 'gamepad' },
-  { id: 'library', label: 'Biblioteka', icon: 'library' },
-  { id: 'discover', label: 'Odkrywaj', icon: 'compass' },
-  { id: 'saves', label: 'Zapisy', icon: 'cloud-sync' },
-  { id: 'servers', label: 'Serwery', icon: 'server' },
-  { id: 'console', label: 'Konsola', icon: 'console' },
-  { id: 'settings', label: 'Ustawienia', icon: 'settings' },
+  { id: 'game', label: 'Game', icon: 'gamepad' },
+  { id: 'library', label: 'Library', icon: 'library' },
+  { id: 'discover', label: 'Discover', icon: 'compass' },
+  { id: 'saves', label: 'Saves', icon: 'cloud-sync' },
+  { id: 'servers', label: 'Servers', icon: 'server' },
+  { id: 'console', label: 'Console', icon: 'console' },
+  { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
 const G = { timer: null, paint: null };
 function setView(v, opts = {}) {
@@ -278,21 +279,21 @@ function accountBody(afterChange, showMs = true) {
     const act = async (ch, arg) => {
       err.textContent = '';
       try { const r = await call(ch, arg, { quiet: true }); S.config = r.config || r; renderRail(); if (afterChange) afterChange(); paint(); }
-      catch (e) { err.textContent = e.message || 'Błąd'; }
+      catch (e) { err.textContent = e.message || 'Error'; }
     };
     const row = (name, sub, active, pick, remove) => h('div', { class: 'acct-row' + (active ? ' active' : '') },
       h('button', { class: 'acct-pick', onclick: pick, title: name }, avatarEl(name, 34), h('span', { class: 'acct-t' }, h('b', {}, name), h('small', {}, sub)), active ? svg('check') : null),
-      remove ? h('button', { class: 'acct-x', 'aria-label': 'Usuń nick ' + name, title: 'Usuń z listy', onclick: (e) => { e.stopPropagation(); remove(); } }, svg('x')) : null);
+      remove ? h('button', { class: 'acct-x', 'aria-label': 'Remove nick ' + name, title: 'Remove from list', onclick: (e) => { e.stopPropagation(); remove(); } }, svg('x')) : null);
     const nicks = [...(c.nicks || [])];
     if (!isMs && acc.name && !nicks.includes(acc.name)) nicks.unshift(acc.name);
-    const input = h('input', { class: 'field', placeholder: 'Nowy nick (3–16 znaków)', maxlength: 16, spellcheck: 'false', 'aria-label': 'Nowy nick' });
+    const input = h('input', { class: 'field', placeholder: 'New nick (3–16 characters)', maxlength: 16, spellcheck: 'false', 'aria-label': 'New nick' });
     const add = () => { if (input.value.trim()) act('auth:offline', { name: input.value }); };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
     box.replaceChildren(
-      c.msProfile && showMs ? h('div', {}, h('div', { class: 'acct-sec' }, 'Konto Microsoft'), row(c.msProfile.name, 'Gra online', isMs, () => act('auth:useMicrosoft'))) : null,
-      h('div', {}, h('div', { class: 'acct-sec' }, 'Nicki offline'),
-        nicks.length ? h('div', { class: 'nick-list' }, nicks.map((n) => row(n, 'Gra jednoosobowa', !isMs && acc.name === n, () => act('auth:offline', { name: n }), () => act('auth:removeNick', { name: n })))) : h('p', { class: 'hint', style: 'margin:6px 8px' }, 'Brak zapisanych nicków.'),
-        h('div', { class: 'acct-add' }, input, h('button', { class: 'btn icon-btn', 'aria-label': 'Dodaj nick', title: 'Dodaj i użyj', onclick: add }, svg('plus')))),
+      c.msProfile && showMs ? h('div', {}, h('div', { class: 'acct-sec' }, 'Microsoft account'), row(c.msProfile.name, 'Online play', isMs, () => act('auth:useMicrosoft'))) : null,
+      h('div', {}, h('div', { class: 'acct-sec' }, 'Offline nicks'),
+        nicks.length ? h('div', { class: 'nick-list' }, nicks.map((n) => row(n, 'Single-player', !isMs && acc.name === n, () => act('auth:offline', { name: n }), () => act('auth:removeNick', { name: n })))) : h('p', { class: 'hint', style: 'margin:6px 8px' }, 'No saved nicks.'),
+        h('div', { class: 'acct-add' }, input, h('button', { class: 'btn icon-btn', 'aria-label': 'Add nick', title: 'Add and use', onclick: add }, svg('plus')))),
       err);
   };
   paint();
@@ -303,9 +304,9 @@ function openAccount(anchor) {
   const was = openMenuEl && openMenuEl.classList.contains('acct-pop');
   closeMenu();
   if (was) return;
-  const pop = h('div', { class: 'acct-pop glass', role: 'dialog', 'aria-label': 'Konto i nicki' },
+  const pop = h('div', { class: 'acct-pop glass', role: 'dialog', 'aria-label': 'Account and nicks' },
     accountBody(() => {}),
-    h('div', { class: 'acct-foot' }, h('button', { class: 'btn small ghost', onclick: () => { closeMenu(); S.settingsTab = 'account'; setView('settings'); } }, svg('settings'), 'Ustawienia konta')));
+    h('div', { class: 'acct-foot' }, h('button', { class: 'btn small ghost', onclick: () => { closeMenu(); S.settingsTab = 'account'; setView('settings'); } }, svg('settings'), 'Account settings')));
   document.body.append(pop);
   const r = anchor.getBoundingClientRect();
   pop.style.left = (r.right + 14) + 'px';
@@ -321,8 +322,8 @@ function openAccount(anchor) {
 function renderRail() {
   const rail = $('#rail');
   const active = S.view === 'instance' ? 'library' : S.view;
-  const acc = S.config.account || { name: 'Gracz' };
-  const btn = h('button', { class: 'avatar-btn', 'data-tip': `Konto: ${acc.name || 'Gracz'}`, 'aria-label': 'Konto i nicki' }, avatarEl(acc.name, 46));
+  const acc = S.config.account || { name: 'Player' };
+  const btn = h('button', { class: 'avatar-btn', 'data-tip': `Account: ${acc.name || 'Player'}`, 'aria-label': 'Account and nicks' }, avatarEl(acc.name, 46));
   btn.addEventListener('click', () => openAccount(btn));
   rail.replaceChildren(
     ...NAV.filter((n) => n.id !== 'game' || S.running || S.launching).map((n) => h('button', { class: 'nav' + (active === n.id ? ' active' : ''), 'data-tip': n.label, 'aria-label': n.label, onclick: () => (n.id === 'discover' ? openDiscover({}) : setView(n.id)), 'aria-current': active === n.id ? 'page' : null },
@@ -354,20 +355,20 @@ function syncBusy() {
   });
 }
 
-// ---------------------------------------------------------------- wspólne dla instancji
-const ORIGINS = { curseforge: 'CurseForge', modrinth: 'Modrinth', custom: 'Własna instancja' };
+// ---------------------------------------------------------------- shared instance helpers
+const ORIGINS = { curseforge: 'CurseForge', modrinth: 'Modrinth', custom: 'Custom instance' };
 const KIND_FOLDERS = { mod: 'mods', shader: 'shaderpacks', resourcepack: 'resourcepacks' };
-const KIND_LABELS = { modpack: 'Paczki', mod: 'Mody', shader: 'Shadery', resourcepack: 'Zasoby' };
-const modsWord = (n) => plural(n, 'mod', 'mody', 'modów');
+const KIND_LABELS = { modpack: 'Modpacks', mod: 'Mods', shader: 'Shaders', resourcepack: 'Resource packs' };
+const modsWord = (n) => plural(n, 'mod', 'mods');
 const accentOf = (inst) => (inst.accent != null ? inst.accent : hueOf(inst.id));
 function hueOf(s) { let x = 0; for (const c of String(s)) x = (x * 31 + c.charCodeAt(0)) % 360; return x; }
 function relTime(ts) {
-  if (!ts) return 'Jeszcze nie grano';
+  if (!ts) return 'Never played';
   const days = Math.floor((Date.now() - ts) / 86400000);
-  if (days <= 0) return 'Grano dziś';
-  if (days === 1) return 'Grano wczoraj';
-  if (days < 30) return `Grano ${days} dni temu`;
-  return 'Grano ' + fmtDate(ts);
+  if (days <= 0) return 'Played today';
+  if (days === 1) return 'Played yesterday';
+  if (days < 30) return `Played ${days} days ago`;
+  return 'Played ' + fmtDate(ts);
 }
 const instById = (id) => S.instances.find((i) => i.id === id);
 const loaderLabel = (inst) => (inst.loader ? `${loaderName(inst.loader.type)} ${inst.loader.version}` : 'Vanilla');
@@ -380,68 +381,68 @@ async function loadMods(id) {
 async function play_(inst, join) {
   S.launching = inst.id; S.gameLines = []; S.gameReady = false;
   setView('game');
-  try { await call('instance:play', { id: inst.id, join }); } catch { /* błąd pokazany */ }
+  try { await call('instance:play', { id: inst.id, join }); } catch { /* error already shown */ }
   if (!S.running) { S.launching = null; if (S.view === 'game') setView('library'); else renderRail(); }
 }
 async function repair(inst) {
   try {
     const res = await call('instance:repair', { id: inst.id });
-    toast(res.failures.length ? `Naprawiono, ale ${res.failures.length} ${plural(res.failures.length, 'plik wymaga', 'pliki wymagają', 'plików wymaga')} ręcznego pobrania (lista w Konsoli).` : (res.repaired ? `Naprawiono ${res.repaired} ${plural(res.repaired, 'plik', 'pliki', 'plików')}.` : 'Wszystkie pliki są na miejscu.'), res.failures.length ? 'warn' : 'ok');
+    toast(res.failures.length ? `Repaired, but ${res.failures.length} ${plural(res.failures.length, 'file needs', 'files need')} to be downloaded manually (see the Console).` : (res.repaired ? `Repaired ${res.repaired} ${plural(res.repaired, 'file', 'files')}.` : 'All files are in place.'), res.failures.length ? 'warn' : 'ok');
   } catch {}
 }
 function confirmDelete(inst) {
   openModal((m, close) => m.append(
-    h('h2', {}, 'Usunąć tę instancję?'),
-    h('p', {}, `„${inst.name}” zostanie skasowana razem ze światami, modami i konfiguracją. Tego nie da się cofnąć.`),
+    h('h2', {}, 'Delete this instance?'),
+    h('p', {}, `“${inst.name}” will be deleted together with its worlds, mods and configuration. This cannot be undone.`),
     h('div', { class: 'foot' },
-      h('button', { class: 'btn', onclick: close }, 'Anuluj'),
-      h('button', { class: 'btn danger', onclick: async () => { close(); try { await call('instance:delete', { id: inst.id }); toast('Usunięto instancję.', 'ok'); if (S.view === 'instance') setView('library'); } catch {} } }, svg('trash'), 'Usuń'))));
+      h('button', { class: 'btn', onclick: close }, 'Cancel'),
+      h('button', { class: 'btn danger', onclick: async () => { close(); try { await call('instance:delete', { id: inst.id }); toast('Instance deleted.', 'ok'); if (S.view === 'instance') setView('library'); } catch {} } }, svg('trash'), 'Delete'))));
 }
 function instanceMenu(anchor, inst) {
   openMenu(anchor, [
-    { icon: 'sliders', label: 'Ustawienia instancji', run: () => setView('instance', { id: inst.id, tab: 'settings' }) },
-    { icon: 'gem', label: 'Wygląd i grupa…', run: () => openAppearance(inst) },
-    { icon: 'copy', label: 'Duplikuj…', run: () => openDuplicate(inst) },
-    { icon: 'folder', label: 'Otwórz folder gry', run: () => call('instance:folder', { id: inst.id }).catch(() => {}) },
-    { icon: 'wrench', label: 'Sprawdź i napraw pliki', run: () => repair(inst) },
-    { icon: 'history', label: 'Migawki i cofanie zmian', run: () => setView('instance', { id: inst.id, tab: 'snapshots' }) },
-    { icon: 'arrow-up', label: 'Eksportuj instancję…', run: () => openExport(inst) },
-    { icon: 'trash', label: 'Usuń instancję', danger: true, run: () => confirmDelete(inst) },
+    { icon: 'sliders', label: 'Instance settings', run: () => setView('instance', { id: inst.id, tab: 'settings' }) },
+    { icon: 'gem', label: 'Appearance and group…', run: () => openAppearance(inst) },
+    { icon: 'copy', label: 'Duplicate…', run: () => openDuplicate(inst) },
+    { icon: 'folder', label: 'Open game folder', run: () => call('instance:folder', { id: inst.id }).catch(() => {}) },
+    { icon: 'wrench', label: 'Verify and repair files', run: () => repair(inst) },
+    { icon: 'history', label: 'Snapshots and rollback', run: () => setView('instance', { id: inst.id, tab: 'snapshots' }) },
+    { icon: 'arrow-up', label: 'Export instance…', run: () => openExport(inst) },
+    { icon: 'trash', label: 'Delete instance', danger: true, run: () => confirmDelete(inst) },
   ]);
 }
 function playButton(inst, big = true) {
   return S.running === inst.id
-    ? h('button', { class: 'btn danger play' + (big ? ' big' : ''), onclick: (e) => { e.stopPropagation(); call('instance:stop').catch(() => {}); } }, svg('stop'), 'Zamknij grę')
-    : h('button', { class: 'btn primary play' + (big ? ' big' : ''), 'data-idle': 'game', onclick: (e) => { e.stopPropagation(); play_(inst); } }, svg('play'), 'Graj');
+    ? h('button', { class: 'btn danger play' + (big ? ' big' : ''), onclick: (e) => { e.stopPropagation(); call('instance:stop').catch(() => {}); } }, svg('stop'), 'Stop game')
+    : h('button', { class: 'btn primary play' + (big ? ' big' : ''), 'data-idle': 'game', onclick: (e) => { e.stopPropagation(); play_(inst); } }, svg('play'), 'Play');
 }
 
-// ---------------------------------------------------------------- widok: biblioteka
+// ---------------------------------------------------------------- view: library
 function viewLibrary() {
   const n = S.instances.length;
   const root = h('div', {});
-  root.append(pageHead('Biblioteka',
-    n ? `${n} ${plural(n, 'instancja gotowa', 'instancje gotowe', 'instancji gotowych')} do gry.` : 'Twoje instancje Minecrafta w jednym miejscu.',
+  root.append(pageHead('Library',
+    n ? `${n} ${plural(n, 'instance', 'instances')} ready to play.` : 'Your Minecraft instances in one place.',
     n ? h('div', { class: 'actions' },
-      h('button', { class: 'btn', onclick: openImport }, svg('download'), 'Importuj'),
-      h('button', { class: 'btn', onclick: () => openDiscover({ kind: 'modpack' }) }, svg('compass'), 'Znajdź paczkę'),
-      h('button', { class: 'btn primary', onclick: openCreate }, svg('plus'), 'Nowa instancja')) : null));
+      h('button', { class: 'btn', onclick: openImport }, svg('download'), 'Import'),
+      h('button', { class: 'btn', onclick: () => openDiscover({ kind: 'modpack' }) }, svg('compass'), 'Find a modpack'),
+      h('button', { class: 'btn primary', onclick: openCreate }, svg('plus'), 'New instance')) : null));
   if (!n) {
     root.append(h('div', { class: 'empty glass' },
       h('div', { class: 'gem' }, svg('gem')),
-      h('h2', {}, 'Zacznijmy grać'),
-      h('p', {}, 'Wybierz gotową paczkę modów z CurseForge albo Modrinth, albo zbuduj własną instancję od zera. Launcher sam pobierze Minecrafta, Javę i resztę.'),
+      h('h2', {}, 'Let’s get playing'),
+      h('p', {}, 'Pick a ready-made modpack from CurseForge or Modrinth, or build your own instance from scratch. The launcher downloads Minecraft, Java and everything else for you.'),
       h('div', { class: 'cta' },
-        h('button', { class: 'btn primary big', onclick: () => openDiscover({ kind: 'modpack' }) }, svg('compass'), 'Znajdź paczkę'),
-        h('button', { class: 'btn big', onclick: openCreate }, svg('plus'), 'Utwórz własną instancję'),
-        h('button', { class: 'btn big', onclick: openImport }, svg('download'), 'Importuj'))));
+        h('button', { class: 'btn primary big', onclick: () => openDiscover({ kind: 'modpack' }) }, svg('compass'), 'Find a modpack'),
+        h('button', { class: 'btn big', onclick: openCreate }, svg('plus'), 'Create your own instance'),
+        h('button', { class: 'btn big', onclick: openImport }, svg('download'), 'Import'))));
     return root;
   }
-  const q = h('input', { class: 'field', placeholder: 'Szukaj instancji…', value: S.lib.q, 'aria-label': 'Szukaj instancji', spellcheck: 'false' });
+  const q = h('input', { class: 'field', placeholder: 'Search instances…', value: S.lib.q, 'aria-label': 'Search instances', spellcheck: 'false' });
   const sortHost = h('div', { class: 'dd-host sort' });
-  const paintSort = () => sortHost.replaceChildren(dropdown({ items: LIB_SORTS, value: S.lib.sort, onChange: (v) => { S.lib.sort = v; try { localStorage.setItem('glass.sort', v); } catch { /* brak pamięci */ } paintSort(); paintGrid(); } }));
+  const paintSort = () => sortHost.replaceChildren(dropdown({ items: LIB_SORTS, value: S.lib.sort, onChange: (v) => { S.lib.sort = v; try { localStorage.setItem('glass.sort', v); } catch { /* no storage */ } paintSort(); paintGrid(); } }));
   paintSort();
   const box = h('div', { id: 'lib-grid' });
-  const paintGrid = () => { box.replaceChildren(...libGrid()); syncBusy(); if (S.animate === false) { /* bez animacji przy filtrowaniu */ } };
+  const paintGrid = () => { box.replaceChildren(...libGrid()); syncBusy(); if (S.animate === false) { /* no animation while filtering */ } };
   q.addEventListener('input', () => { S.lib.q = q.value; paintGrid(); });
   root.append(h('div', { class: 'toolbar lib-tools' }, h('div', { class: 'field-wrap grow' }, svg('search'), q), sortHost));
   root.append(box);
@@ -449,14 +450,14 @@ function viewLibrary() {
   return root;
 }
 
-const LIB_SORTS = [{ value: 'recent', label: 'Ostatnio grane' }, { value: 'name', label: 'Nazwa A–Z' }, { value: 'playtime', label: 'Czas gry' }, { value: 'created', label: 'Data utworzenia' }];
+const LIB_SORTS = [{ value: 'recent', label: 'Recently played' }, { value: 'name', label: 'Name A–Z' }, { value: 'playtime', label: 'Play time' }, { value: 'created', label: 'Date created' }];
 function libGrid() {
   const q = S.lib.q.trim().toLowerCase();
-  const cmp = { recent: (a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0), name: (a, b) => a.name.localeCompare(b.name, 'pl'), playtime: (a, b) => (b.playSeconds || 0) - (a.playSeconds || 0), created: (a, b) => (b.created || 0) - (a.created || 0) }[S.lib.sort] || (() => 0);
+  const cmp = { recent: (a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0), name: (a, b) => a.name.localeCompare(b.name, LOC()), playtime: (a, b) => (b.playSeconds || 0) - (a.playSeconds || 0), created: (a, b) => (b.created || 0) - (a.created || 0) }[S.lib.sort] || (() => 0);
   const list = S.instances.filter((i) => !q || `${i.name} ${i.mcVersion} ${loaderLabel(i)} ${i.group || ''}`.toLowerCase().includes(q)).sort(cmp);
-  const newTile = h('button', { class: 'tile new', onclick: openCreate }, h('div', { class: 'plus' }, svg('plus')), h('div', {}, h('b', {}, 'Nowa instancja'), h('span', {}, 'Wybierz wersję i loader')));
-  if (!list.length) return [h('div', { class: 'empty small glass' }, h('div', { class: 'gem' }, svg('search')), h('h3', {}, 'Nic nie pasuje'), h('p', {}, `Żadna instancja nie pasuje do „${S.lib.q}”.`), h('button', { class: 'btn', onclick: () => { S.lib.q = ''; renderView(); } }, 'Wyczyść wyszukiwanie'))];
-  const groups = [...new Set(S.instances.map((i) => i.group).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pl'));
+  const newTile = h('button', { class: 'tile new', onclick: openCreate }, h('div', { class: 'plus' }, svg('plus')), h('div', {}, h('b', {}, 'New instance'), h('span', {}, 'Choose a version and loader')));
+  if (!list.length) return [h('div', { class: 'empty small glass' }, h('div', { class: 'gem' }, svg('search')), h('h3', {}, 'Nothing matches'), h('p', {}, `No instance matches “${S.lib.q}”.`), h('button', { class: 'btn', onclick: () => { S.lib.q = ''; renderView(); } }, 'Clear search'))];
+  const groups = [...new Set(S.instances.map((i) => i.group).filter(Boolean))].sort((a, b) => a.localeCompare(b, LOC()));
   if (!groups.length) return [h('div', { class: 'grid tiles' }, list.map(instanceTile), q ? null : newTile)];
   const out = [];
   for (const g of [...groups, '']) {
@@ -465,7 +466,7 @@ function libGrid() {
     const key = g || '\u0000';
     const closed = S.lib.collapsed.has(key);
     out.push(h('section', { class: 'lib-group' + (closed ? ' closed' : '') },
-      h('button', { class: 'group-title', 'aria-expanded': String(!closed), onclick: () => { closed ? S.lib.collapsed.delete(key) : S.lib.collapsed.add(key); $('#lib-grid').replaceChildren(...libGrid()); syncBusy(); } }, svg('chevron'), h('span', {}, g || 'Bez grupy'), h('i', {}, String(items.length))),
+      h('button', { class: 'group-title', 'aria-expanded': String(!closed), onclick: () => { closed ? S.lib.collapsed.delete(key) : S.lib.collapsed.add(key); $('#lib-grid').replaceChildren(...libGrid()); syncBusy(); } }, svg('chevron'), h('span', {}, g || 'No group'), h('i', {}, String(items.length))),
       closed ? null : h('div', { class: 'grid tiles' }, items.map(instanceTile))));
   }
   if (!q) out.push(h('div', { class: 'grid tiles' }, newTile));
@@ -474,15 +475,15 @@ function libGrid() {
 
 function instanceTile(inst, idx = 0) {
   const running = S.running === inst.id;
-  const more = h('button', { class: 'btn icon-btn ghost more', 'aria-label': 'Więcej opcji', title: 'Więcej opcji' }, svg('more'));
+  const more = h('button', { class: 'btn icon-btn ghost more', 'aria-label': 'More options', title: 'More options' }, svg('more'));
   more.addEventListener('click', (e) => { e.stopPropagation(); instanceMenu(more, inst); });
   const stats = h('div', { class: 't-stats' },
     h('span', {}, ORIGINS[inst.origin] || 'CurseForge'),
     inst.modCount ? h('span', {}, svg('cube'), `${inst.modCount} ${modsWord(inst.modCount)}`) : null,
-    inst.warnings ? h('span', { class: 'warn' }, svg('alert'), `${inst.warnings} ${plural(inst.warnings, 'problem', 'problemy', 'problemów')}`) : null,
-    packUpdAvailable(inst) ? h('span', { class: 'upd', title: 'Dostępna nowa wersja paczki' }, svg('arrow-up'), 'Aktualizacja') : null,
-    h('span', {}, svg('clock'), running ? 'Gra działa' : relTime(inst.lastPlayed)));
-  const tile = h('article', { class: 'tile glass' + (running ? ' running' : ''), style: `--h:${accentOf(inst)}`, tabindex: '0', role: 'button', 'aria-label': `Otwórz instancję ${inst.name}` },
+    inst.warnings ? h('span', { class: 'warn' }, svg('alert'), `${inst.warnings} ${plural(inst.warnings, 'problem', 'problems')}`) : null,
+    packUpdAvailable(inst) ? h('span', { class: 'upd', title: 'A new modpack version is available' }, svg('arrow-up'), 'Update') : null,
+    h('span', {}, svg('clock'), running ? 'Game running' : relTime(inst.lastPlayed)));
+  const tile = h('article', { class: 'tile glass' + (running ? ' running' : ''), style: `--h:${accentOf(inst)}`, tabindex: '0', role: 'button', 'aria-label': `Open instance ${inst.name}` },
     h('div', { class: 't-top' }, logoEl(inst.logo, inst.name, inst.emoji, inst.accent != null ? inst.accent : null),
       h('div', { class: 't-name' }, h('h3', { title: inst.name }, inst.name), h('span', { title: `${loaderLabel(inst)} · Minecraft ${inst.mcVersion}` }, `${loaderLabel(inst)} · ${inst.mcVersion}`)),
       more),
@@ -493,12 +494,12 @@ function instanceTile(inst, idx = 0) {
   return tile;
 }
 
-// ---------------------------------------------------------------- widok: strona instancji
+// ---------------------------------------------------------------- view: instance page
 function viewInstance() {
   const inst = instById(S.openInstance);
   if (!inst) { queueMicrotask(() => setView('library')); return h('div'); }
   loadMods(inst.id).then(() => { if (S.view === 'instance' && S.openInstance === inst.id) renderInstPane(); });
-  const more = h('button', { class: 'btn icon-btn', 'aria-label': 'Więcej opcji', title: 'Więcej opcji' }, svg('more'));
+  const more = h('button', { class: 'btn icon-btn', 'aria-label': 'More options', title: 'More options' }, svg('more'));
   more.addEventListener('click', () => instanceMenu(more, inst));
   const hue = accentOf(inst);
   const head = h('section', { class: 'inst-head glass', style: `--h:${hue}` },
@@ -507,9 +508,9 @@ function viewInstance() {
       h('h1', {}, inst.name),
       h('div', { class: 'chips' }, inst.group ? chip(inst.group, 'diamond') : null, chip(inst.mcVersion, 'accent'), chip(loaderLabel(inst), inst.loader ? 'diamond' : ''), chip(ORIGINS[inst.origin] || 'CurseForge'),
         inst.packVersion && inst.origin !== 'custom' ? chip(inst.packVersion) : null),
-      h('p', { class: 'played' }, relTime(inst.lastPlayed) + (inst.playSeconds ? ` · łącznie ${fmtPlay(inst.playSeconds)} gry` : ''))),
+      h('p', { class: 'played' }, relTime(inst.lastPlayed) + (inst.playSeconds ? ` · ${fmtPlay(inst.playSeconds)} played in total` : ''))),
     h('div', { class: 'head-actions' }, playButton(inst), more));
-  const root = h('div', {}, h('button', { class: 'back', onclick: () => setView('library') }, svg('back'), 'Biblioteka'), head, h('div', { id: 'inst-banner' }), h('div', { id: 'inst-tabs' }), h('div', { id: 'inst-pane' }));
+  const root = h('div', {}, h('button', { class: 'back', onclick: () => setView('library') }, svg('back'), 'Library'), head, h('div', { id: 'inst-banner' }), h('div', { id: 'inst-tabs' }), h('div', { id: 'inst-pane' }));
   queueMicrotask(renderInstPane);
   checkPackUpdate(inst).then(() => { if (S.view === 'instance' && S.openInstance === inst.id) { const b = $('#inst-banner'); if (b) b.replaceChildren(...[packBanner(inst)].filter(Boolean)); } });
   return root;
@@ -522,7 +523,7 @@ function renderInstPane() {
   const rows = S.mods[inst.id] || [];
   const cnt = (k) => rows.filter((r) => r.kind === k).length;
   const tabs = [
-    { id: 'mod', label: 'Mody', n: cnt('mod') }, { id: 'shader', label: 'Shadery', n: cnt('shader') }, { id: 'resourcepack', label: 'Zasoby', n: cnt('resourcepack') }, { id: 'screens', label: 'Zrzuty' }, { id: 'snapshots', label: 'Migawki' }, { id: 'settings', label: 'Ustawienia' },
+    { id: 'mod', label: 'Mods', n: cnt('mod') }, { id: 'shader', label: 'Shaders', n: cnt('shader') }, { id: 'resourcepack', label: 'Resource packs', n: cnt('resourcepack') }, { id: 'screens', label: 'Screenshots' }, { id: 'snapshots', label: 'Snapshots' }, { id: 'settings', label: 'Settings' },
   ];
   tabsBox.replaceChildren(h('div', { class: 'tabs', role: 'tablist' }, tabs.map((t) =>
     h('button', { class: 'tab' + (S.instTab === t.id ? ' active' : ''), role: 'tab', tabindex: S.instTab === t.id ? '0' : '-1', 'aria-selected': String(S.instTab === t.id), onclick: () => { S.instTab = t.id; S.instFilter = ''; S.sel.clear(); renderInstPane(); }, onkeydown: tabKeys },
@@ -541,21 +542,21 @@ async function bulk(inst, action) {
     const r = await call('mods:bulk', { id: inst.id, action, items });
     S.sel.clear();
     await loadMods(inst.id);
-    toast(`${{ enable: 'Włączono', disable: 'Wyłączono', remove: 'Usunięto' }[action]}: ${r.done}.` + (r.failed.length ? ` Nie udało się: ${r.failed.length}.` : ''), r.failed.length ? 'warn' : 'ok');
+    toast(`${{ enable: 'Enabled', disable: 'Disabled', remove: 'Deleted' }[action]}: ${r.done}.` + (r.failed.length ? ` Failed: ${r.failed.length}.` : ''), r.failed.length ? 'warn' : 'ok');
     if (S.view === 'instance') renderInstPane();
-  } catch { /* błąd pokazany */ }
+  } catch { /* error already shown */ }
 }
 function openModInfo(r) {
   openModal((m, close) => {
-    const body = h('div', { class: 'imp-body' }, spinner('Pobieram opis…'));
+    const body = h('div', { class: 'imp-body' }, spinner('Fetching description…'));
     const sub = [r.version, r.source === 'modrinth' ? 'Modrinth' : 'CurseForge', fmtBytes(r.size || 0)].filter(Boolean).join(' · ');
     m.append(h('div', { class: 'line' }, logoEl(r.icon, r.name), h('div', { class: 'grow' }, h('h2', {}, r.name), h('p', { class: 'hint', style: 'margin:2px 0 0' }, sub))), body,
-      h('div', { class: 'foot' }, r.url ? h('button', { class: 'btn', onclick: () => api.invoke('shell:external', { url: r.url }) }, svg('external'), 'Strona projektu') : null, h('button', { class: 'btn ghost', onclick: close }, 'Zamknij')));
+      h('div', { class: 'foot' }, r.url ? h('button', { class: 'btn', onclick: () => api.invoke('shell:external', { url: r.url }) }, svg('external'), 'Project page') : null, h('button', { class: 'btn ghost', onclick: close }, 'Close')));
     call('mods:info', { source: r.source, kind: r.kind, projectId: r.projectId }, { quiet: true }).then((c) => {
-      body.replaceChildren(h('p', { class: 'desc-text' }, c.summary || 'Brak opisu.'),
-        h('div', { class: 'chips' }, c.author ? chip('Autor: ' + c.author) : null, c.downloads ? chip(fmtCompact(c.downloads) + ' pobrań') : null),
-        h('p', { class: 'hint' }, 'Opis pochodzi od autora projektu i jest w jego oryginalnym języku (często angielskim).'));
-    }).catch((e) => body.replaceChildren(h('p', { class: 'hint' }, 'Nie udało się pobrać opisu: ' + (e.message || 'błąd sieci'))));
+      body.replaceChildren(h('p', { class: 'desc-text' }, c.summary || 'No description.'),
+        h('div', { class: 'chips' }, c.author ? chip('Author: ' + c.author) : null, c.downloads ? chip(fmtCompact(c.downloads) + ' downloads') : null),
+        h('p', { class: 'hint' }, 'The description comes from the project author and is in its original language.'));
+    }).catch((e) => body.replaceChildren(h('p', { class: 'hint' }, 'Could not fetch the description: ' + (e.message || 'network error'))));
   });
 }
 
@@ -563,56 +564,56 @@ function contentPane(inst, kind) {
   const all = (S.mods[inst.id] || []).filter((r) => r.kind === kind);
   const q = (S.instFilter || '').toLowerCase();
   const rows = q ? all.filter((r) => (r.name + ' ' + r.fileName).toLowerCase().includes(q)) : all;
-  const word = { mod: ['mody', 'modów', 'mod'], shader: ['shadery', 'shaderów', 'shader'], resourcepack: ['paczki zasobów', 'paczek zasobów', 'paczkę zasobów'] }[kind];
+  const word = { mod: ['mod', 'mods'], shader: ['shader', 'shaders'], resourcepack: ['resource pack', 'resource packs'] }[kind];
   const off = all.filter((r) => !r.enabled).length;
   const pane = h('div', { class: 'content-pane' });
-  const filter = h('input', { class: 'field', placeholder: 'Filtruj listę…', value: S.instFilter || '', 'aria-label': 'Filtruj listę' });
+  const filter = h('input', { class: 'field', placeholder: 'Filter list…', value: S.instFilter || '', 'aria-label': 'Filter list' });
   const list = h('div', { class: 'mlist' });
   const paint = () => {
     const qq = (filter.value || '').toLowerCase();
     S.instFilter = filter.value;
     const vis = qq ? all.filter((r) => (r.name + ' ' + r.fileName).toLowerCase().includes(qq)) : all;
-    list.replaceChildren(...(vis.length ? vis.map((r) => modRow(inst, r)) : [h('p', { class: 'hint', style: 'margin:18px 6px' }, 'Nic nie pasuje do filtra.')]));
+    list.replaceChildren(...(vis.length ? vis.map((r) => modRow(inst, r)) : [h('p', { class: 'hint', style: 'margin:18px 6px' }, 'Nothing matches the filter.')]));
   };
   filter.addEventListener('input', paint);
   pane.append(h('div', { class: 'toolbar' },
     all.length ? h('div', { class: 'field-wrap grow' }, svg('search'), filter) : h('div', { class: 'grow' }),
-    kind === 'mod' && all.length ? h('button', { class: 'btn', 'data-idle': 'game', onclick: () => openModUpdates(inst) }, svg('arrow-up'), 'Aktualizacje') : null,
+    kind === 'mod' && all.length ? h('button', { class: 'btn', 'data-idle': 'game', onclick: () => openModUpdates(inst) }, svg('arrow-up'), 'Updates') : null,
     h('button', { class: 'btn', onclick: () => call('instance:folder', { id: inst.id, sub: KIND_FOLDERS[kind] }).catch(() => {}) }, svg('folder'), 'Folder'),
-    h('button', { class: 'btn primary', 'data-idle': '1', onclick: () => openDiscover({ kind, inst }) }, svg('plus'), `Dodaj ${kind === 'mod' ? 'mody' : kind === 'shader' ? 'shadery' : 'zasoby'}`)));
+    h('button', { class: 'btn primary', 'data-idle': '1', onclick: () => openDiscover({ kind, inst }) }, svg('plus'), `Add ${kind === 'mod' ? 'mods' : kind === 'shader' ? 'shaders' : 'resource packs'}`)));
   if (kind === 'mod' && !inst.loader) {
-    pane.append(h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, 'Ta instancja nie ma loadera (czysty Minecraft), więc mody w niej nie zadziałają. Utwórz nową instancję z Fabric, Quilt, Forge lub NeoForge.'),
-      h('button', { class: 'btn', onclick: openCreate }, 'Nowa instancja')));
+    pane.append(h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, 'This instance has no loader (vanilla Minecraft), so mods will not work in it. Create a new instance with Fabric, Quilt, Forge or NeoForge.'),
+      h('button', { class: 'btn', onclick: openCreate }, 'New instance')));
   }
   const unk = kind === 'mod' ? all.filter((r) => !r.tracked).length : 0;
-  if (unk) pane.append(h('div', { class: 'notice glass' }, svg('info'), h('p', {}, `${unk} ${plural(unk, 'plik został dodany', 'pliki zostały dodane', 'plików zostało dodanych')} ręcznie – launcher nie zna ich pochodzenia, więc nie sprawdzi ich pod kątem aktualizacji ani uszkodzeń. Mody pobieraj tylko ze sprawdzonych źródeł (CurseForge, Modrinth), bo plik .jar ma pełny dostęp do Twojego komputera.`)));
-  if (kind === 'shader') pane.append(h('p', { class: 'hint' }, 'Shadery wymagają moda Iris (Fabric/Quilt) albo Oculus (Forge) – dodaj go w zakładce Mody.'));
+  if (unk) pane.append(h('div', { class: 'notice glass' }, svg('info'), h('p', {}, `${unk} ${plural(unk, 'file was', 'files were')} added manually – the launcher does not know where ${plural(unk, 'it', 'they')} came from, so it will not check for updates or corruption. Only download mods from trusted sources (CurseForge, Modrinth), because a .jar file has full access to your computer.`)));
+  if (kind === 'shader') pane.append(h('p', { class: 'hint' }, 'Shaders require the Iris mod (Fabric/Quilt) or Oculus (Forge) – add it in the Mods tab.'));
   if (!all.length) {
     pane.append(h('div', { class: 'empty small glass' },
       h('div', { class: 'gem' }, svg(kind === 'mod' ? 'cube' : 'gem')),
-      h('h3', {}, kind === 'mod' ? 'Tu jeszcze nie ma modów' : kind === 'shader' ? 'Brak shaderów' : 'Brak paczek zasobów'),
-      h('p', {}, 'Możesz je wyszukać w CurseForge lub Modrinth — launcher dobierze wersje pasujące do tej instancji i doda wymagane zależności.'),
-      h('button', { class: 'btn primary', 'data-idle': '1', onclick: () => openDiscover({ kind, inst }) }, svg('compass'), 'Przeglądaj')));
+      h('h3', {}, kind === 'mod' ? 'No mods yet' : kind === 'shader' ? 'No shaders' : 'No resource packs'),
+      h('p', {}, 'You can search for them on CurseForge or Modrinth – the launcher picks versions that match this instance and adds required dependencies.'),
+      h('button', { class: 'btn primary', 'data-idle': '1', onclick: () => openDiscover({ kind, inst }) }, svg('compass'), 'Browse')));
     return pane;
   }
-  const bulkBar = h('div', { class: 'bulk', role: 'region', 'aria-label': 'Akcje dla zaznaczonych' });
+  const bulkBar = h('div', { class: 'bulk', role: 'region', 'aria-label': 'Actions for selected items' });
   paintBulk = () => {
     const n = S.sel.size;
     bulkBar.classList.toggle('show', n > 0);
-    bulkBar.replaceChildren(h('b', {}, `Zaznaczono: ${n}`),
-      h('button', { class: 'btn small', onclick: () => bulk(inst, 'enable') }, 'Włącz'),
-      h('button', { class: 'btn small', onclick: () => bulk(inst, 'disable') }, 'Wyłącz'),
-      h('button', { class: 'btn small danger', 'data-idle': 'game', onclick: () => askModal({ title: `Usunąć zaznaczone (${n})?`, body: ['Pliki zostaną usunięte z dysku. Mody pobrane z CurseForge i Modrinth możesz dodać ponownie, pliki dodane ręcznie – nie.'], confirm: 'Usuń', danger: true, onConfirm: () => bulk(inst, 'remove') }) }, svg('trash'), 'Usuń'),
-      h('button', { class: 'btn small ghost', onclick: () => { S.sel.clear(); renderInstPane(); } }, 'Odznacz'));
+    bulkBar.replaceChildren(h('b', {}, `Selected: ${n}`),
+      h('button', { class: 'btn small', onclick: () => bulk(inst, 'enable') }, 'Enable'),
+      h('button', { class: 'btn small', onclick: () => bulk(inst, 'disable') }, 'Disable'),
+      h('button', { class: 'btn small danger', 'data-idle': 'game', onclick: () => askModal({ title: `Delete selected (${n})?`, body: ['The files will be deleted from disk. Mods downloaded from CurseForge and Modrinth can be added again; files you added manually cannot.'], confirm: 'Delete', danger: true, onConfirm: () => bulk(inst, 'remove') }) }, svg('trash'), 'Delete'),
+      h('button', { class: 'btn small ghost', onclick: () => { S.sel.clear(); renderInstPane(); } }, 'Deselect'));
     syncBusy();
   };
-  const selAll = all.length > 1 ? h('label', { class: 'selall' }, h('input', { type: 'checkbox', 'aria-label': 'Zaznacz wszystkie widoczne', onchange: (e) => {
+  const selAll = all.length > 1 ? h('label', { class: 'selall' }, h('input', { type: 'checkbox', 'aria-label': 'Select all visible', onchange: (e) => {
     const qq = (filter.value || '').toLowerCase();
     const vis = qq ? all.filter((r) => (r.name + ' ' + r.fileName).toLowerCase().includes(qq)) : all;
     vis.forEach((r) => (e.target.checked ? S.sel.add(r.folder + '/' + r.fileName) : S.sel.delete(r.folder + '/' + r.fileName)));
     paint(); paintBulk();
-  } }), `${all.length} ${all.length === 1 ? word[2] : word[0]}${off ? `, wyłączone: ${off}` : ''}`) : null;
-  pane.append(h('div', { class: 'list-head' }, selAll || h('span', { class: 'summary-line' }, `${all.length} ${word[2]}`)), bulkBar, list);
+  } }), `${all.length} ${plural(all.length, word[0], word[1])}${off ? `, disabled: ${off}` : ''}`) : null;
+  pane.append(h('div', { class: 'list-head' }, selAll || h('span', { class: 'summary-line' }, `${all.length} ${plural(all.length, word[0], word[1])}`)), bulkBar, list);
   paint(); paintBulk();
   void rows;
   return pane;
@@ -622,27 +623,27 @@ function modRow(inst, r) {
   const sw = toggle(r.enabled, async (v) => {
     try { await call('mods:toggle', { id: inst.id, folder: r.folder, fileName: r.fileName, enabled: v }); r.enabled = v; row.classList.toggle('off', !v); }
     catch { sw.setAttribute('aria-checked', String(r.enabled)); }
-  }, (r.enabled ? 'Wyłącz ' : 'Włącz ') + r.name);
+  }, (r.enabled ? 'Disable ' : 'Enable ') + r.name);
   const key = r.folder + '/' + r.fileName;
-  const pick = h('input', { type: 'checkbox', class: 'mpick', 'aria-label': 'Zaznacz ' + r.name, checked: S.sel.has(key) });
+  const pick = h('input', { type: 'checkbox', class: 'mpick', 'aria-label': 'Select ' + r.name, checked: S.sel.has(key) });
   pick.addEventListener('change', () => { pick.checked ? S.sel.add(key) : S.sel.delete(key); row.classList.toggle('picked', pick.checked); paintBulk(); });
-  const del = h('button', { class: 'btn icon-btn ghost', title: 'Usuń', 'aria-label': 'Usuń ' + r.name, 'data-idle': 'game' }, svg('trash'));
+  const del = h('button', { class: 'btn icon-btn ghost', title: 'Delete', 'aria-label': 'Delete ' + r.name, 'data-idle': 'game' }, svg('trash'));
   del.addEventListener('click', () => {
-    const run = async () => { try { await call('mods:remove', { id: inst.id, folder: r.folder, fileName: r.fileName }); S.mods[inst.id] = S.mods[inst.id].filter((x) => x !== r); renderInstPane(); toast(`Usunięto „${r.name}”.`, 'ok'); } catch {} };
+    const run = async () => { try { await call('mods:remove', { id: inst.id, folder: r.folder, fileName: r.fileName }); S.mods[inst.id] = S.mods[inst.id].filter((x) => x !== r); renderInstPane(); toast(`Deleted “${r.name}”.`, 'ok'); } catch {} };
     if (r.tracked) return run();
-    openModal((m, close) => m.append(h('h2', {}, 'Usunąć plik?'), h('p', {}, `„${r.fileName}” został dodany ręcznie – po usunięciu nie da się go automatycznie odzyskać.`),
-      h('div', { class: 'foot' }, h('button', { class: 'btn', onclick: close }, 'Anuluj'), h('button', { class: 'btn danger', onclick: () => { close(); run(); } }, svg('trash'), 'Usuń'))));
+    openModal((m, close) => m.append(h('h2', {}, 'Delete file?'), h('p', {}, `“${r.fileName}” was added manually – once deleted it cannot be restored automatically.`),
+      h('div', { class: 'foot' }, h('button', { class: 'btn', onclick: close }, 'Cancel'), h('button', { class: 'btn danger', onclick: () => { close(); run(); } }, svg('trash'), 'Delete'))));
   });
-  const site = r.url ? h('button', { class: 'btn icon-btn ghost', title: 'Otwórz stronę projektu', 'aria-label': 'Otwórz stronę projektu', onclick: () => api.invoke('shell:external', { url: r.url }) }, svg('external')) : null;
-  const info = r.tracked && r.projectId ? h('button', { class: 'btn icon-btn ghost', title: 'Szczegóły', 'aria-label': 'Szczegóły: ' + r.name, onclick: () => openModInfo(r) }, svg('info')) : null;
+  const site = r.url ? h('button', { class: 'btn icon-btn ghost', title: 'Open project page', 'aria-label': 'Open project page', onclick: () => api.invoke('shell:external', { url: r.url }) }, svg('external')) : null;
+  const info = r.tracked && r.projectId ? h('button', { class: 'btn icon-btn ghost', title: 'Details', 'aria-label': 'Details: ' + r.name, onclick: () => openModInfo(r) }, svg('info')) : null;
   const row = h('div', { class: 'mrow' + (r.enabled ? '' : ' off') + (S.sel.has(key) ? ' picked' : '') },
     pick,
     logoEl(r.icon, r.name),
     h('div', { class: 'mi' }, h('b', { title: r.name }, r.name), h('span', { title: r.fileName }, [r.version, r.fileName].filter(Boolean).join(' · '))),
     h('div', { class: 'chips' },
       r.source ? chip(r.source === 'modrinth' ? 'Modrinth' : 'CurseForge') : null,
-      r.dep ? h('span', { class: 'chip', title: 'Dodany automatycznie, bo wymaga go inny mod' }, 'zależność') : null,
-      r.missing ? h('span', { class: 'chip warn', title: 'Pliku nie ma na dysku. Użyj „Sprawdź i napraw pliki”.' }, 'brak pliku') : null,
+      r.dep ? h('span', { class: 'chip', title: 'Added automatically because another mod requires it' }, 'dependency') : null,
+      r.missing ? h('span', { class: 'chip warn', title: 'The file is missing from disk. Use “Verify and repair files”.' }, 'file missing') : null,
       r.size ? chip(fmtBytes(r.size)) : null),
     info, site, sw, del);
   return row;
@@ -652,53 +653,53 @@ function settingsPane(inst) {
   const max = Math.max(2048, Math.min(S.totalRam, 32768));
   let ram = inst.ram || S.config.ram || 4096;
   const nameF = h('input', { class: 'field', value: inst.name, maxlength: 60 });
-  const argsF = h('input', { class: 'field', value: inst.javaArgs || '', placeholder: 'Puste = ustawienia globalne' });
+  const argsF = h('input', { class: 'field', value: inst.javaArgs || '', placeholder: 'Empty = global settings' });
   const rc = rangeControl({ min: 1024, max, step: 512, value: Math.min(ram, max), format: fmtGb, onInput: (v) => { ram = v; } });
-  const wF = h('input', { class: 'field num', type: 'number', min: '320', max: '7680', placeholder: 'szer.', value: inst.width || '', 'aria-label': 'Szerokość okna' });
-  const hF = h('input', { class: 'field num', type: 'number', min: '320', max: '7680', placeholder: 'wys.', value: inst.height || '', 'aria-label': 'Wysokość okna' });
+  const wF = h('input', { class: 'field num', type: 'number', min: '320', max: '7680', placeholder: 'width', value: inst.width || '', 'aria-label': 'Window width' });
+  const hF = h('input', { class: 'field num', type: 'number', min: '320', max: '7680', placeholder: 'height', value: inst.height || '', 'aria-label': 'Window height' });
   const fsT = h('input', { type: 'checkbox', checked: Boolean(inst.fullscreen) });
-  const javaF = h('input', { class: 'field', value: inst.javaPath || '', placeholder: 'Domyślnie: wbudowana Java launchera', spellcheck: 'false', 'aria-label': 'Ścieżka do java.exe' });
-  const envF = h('textarea', { class: 'field mono', rows: '3', placeholder: 'np. __GL_THREADED_OPTIMIZATIONS=0', spellcheck: 'false', 'aria-label': 'Zmienne środowiskowe' }, inst.env || '');
-  const preF = h('input', { class: 'field mono', value: inst.preLaunch || '', maxlength: 600, spellcheck: 'false', 'aria-label': 'Polecenie przed startem' });
-  const postF = h('input', { class: 'field mono', value: inst.postExit || '', maxlength: 600, spellcheck: 'false', 'aria-label': 'Polecenie po zamknięciu' });
+  const javaF = h('input', { class: 'field', value: inst.javaPath || '', placeholder: 'Default: the launcher’s bundled Java', spellcheck: 'false', 'aria-label': 'Path to java.exe' });
+  const envF = h('textarea', { class: 'field mono', rows: '3', placeholder: 'e.g. __GL_THREADED_OPTIMIZATIONS=0', spellcheck: 'false', 'aria-label': 'Environment variables' }, inst.env || '');
+  const preF = h('input', { class: 'field mono', value: inst.preLaunch || '', maxlength: 600, spellcheck: 'false', 'aria-label': 'Command before launch' });
+  const postF = h('input', { class: 'field mono', value: inst.postExit || '', maxlength: 600, spellcheck: 'false', 'aria-label': 'Command after exit' });
   const hint = h('div', { class: 'ram-hint' });
-  ramHint(inst, hint, async (mb) => { try { await call('instance:update', { id: inst.id, patch: { ram: mb } }); toast(`Ustawiono ${fmtGb(mb)} RAM.`, 'ok'); if (S.view === 'instance') renderView(); } catch { /* błąd pokazany */ } });
+  ramHint(inst, hint, async (mb) => { try { await call('instance:update', { id: inst.id, patch: { ram: mb } }); toast(`Set ${fmtGb(mb)} of RAM.`, 'ok'); if (S.view === 'instance') renderView(); } catch { /* error already shown */ } });
   return h('div', { class: 'settings narrow' },
     h('section', { class: 'panel glass' },
-      h('h2', {}, 'Ustawienia instancji'),
+      h('h2', {}, 'Instance settings'),
       h('div', { class: 'kv' },
         h('span', {}, 'Minecraft'), h('b', {}, inst.mcVersion),
         h('span', {}, 'Loader'), h('b', {}, loaderLabel(inst)),
         h('span', {}, 'Java'), h('b', {}, String(inst.javaMajor)),
-        h('span', {}, 'Pochodzenie'), h('b', {}, ORIGINS[inst.origin] || 'CurseForge'),
-        h('span', {}, 'Czas gry'), h('b', {}, fmtPlay(inst.playSeconds || 0))),
-      h('div', {}, h('label', { class: 'lbl' }, 'Nazwa'), nameF),
-      h('div', { class: 'rangebox' }, h('div', { class: 'val' }, h('span', {}, 'Pamięć RAM'), rc.out), rc.input, hint),
-      h('div', {}, h('label', { class: 'lbl' }, 'Dodatkowe argumenty Javy'), argsF),
-      h('div', {}, h('label', { class: 'lbl' }, 'Rozdzielczość okna gry'), h('div', { class: 'line res' }, wF, h('span', { class: 'x' }, '×'), hF, h('label', { class: 'inline' }, fsT, 'Pełny ekran')), h('p', { class: 'hint' }, 'Puste pola = domyślny rozmiar okna Minecrafta.')),
-      h('div', {}, h('label', { class: 'lbl' }, 'Własna Java (opcjonalnie)'), h('div', { class: 'line' }, h('div', { class: 'grow' }, javaF), h('button', { class: 'btn', type: 'button', onclick: async () => { try { const p = await call('dialog:pick', { kind: 'exe' }, { quiet: true }); if (p) javaF.value = p; } catch { /* anulowano */ } } }, svg('folder'), 'Wybierz…')),
-        h('p', { class: 'hint' }, `Puste = launcher użyje własnej Javy ${inst.javaMajor} pobranej do folderu danych. Wskaż java.exe tylko, jeśli wiesz, czego potrzebujesz.`)),
-      h('details', { class: 'help adv' }, h('summary', {}, 'Zaawansowane: zmienne środowiskowe i polecenia'),
-        h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, 'Polecenia przed startem i po zamknięciu gry wykonują się na Twoim komputerze z Twoimi uprawnieniami. Wpisuj tylko to, co rozumiesz – nigdy poleceń od osoby, której nie znasz. Te pola nie są przenoszone w eksporcie ani importowanych instancjach.')),
-        h('div', {}, h('label', { class: 'lbl' }, 'Zmienne środowiskowe (jedna na linię: NAZWA=wartość)'), envF),
-        h('div', {}, h('label', { class: 'lbl' }, 'Polecenie przed startem gry (max 60 s, błąd przerywa start)'), preF),
-        h('div', {}, h('label', { class: 'lbl' }, 'Polecenie po zamknięciu gry (max 120 s)'), postF)),
+        h('span', {}, 'Origin'), h('b', {}, ORIGINS[inst.origin] || 'CurseForge'),
+        h('span', {}, 'Play time'), h('b', {}, fmtPlay(inst.playSeconds || 0))),
+      h('div', {}, h('label', { class: 'lbl' }, 'Name'), nameF),
+      h('div', { class: 'rangebox' }, h('div', { class: 'val' }, h('span', {}, 'RAM'), rc.out), rc.input, hint),
+      h('div', {}, h('label', { class: 'lbl' }, 'Additional Java arguments'), argsF),
+      h('div', {}, h('label', { class: 'lbl' }, 'Game window resolution'), h('div', { class: 'line res' }, wF, h('span', { class: 'x' }, '×'), hF, h('label', { class: 'inline' }, fsT, 'Fullscreen')), h('p', { class: 'hint' }, 'Empty fields = Minecraft’s default window size.')),
+      h('div', {}, h('label', { class: 'lbl' }, 'Custom Java (optional)'), h('div', { class: 'line' }, h('div', { class: 'grow' }, javaF), h('button', { class: 'btn', type: 'button', onclick: async () => { try { const p = await call('dialog:pick', { kind: 'exe' }, { quiet: true }); if (p) javaF.value = p; } catch { /* cancelled */ } } }, svg('folder'), 'Choose…')),
+        h('p', { class: 'hint' }, `Empty = the launcher uses its own Java ${inst.javaMajor} downloaded to the data folder. Point to a java.exe only if you know what you need.`)),
+      h('details', { class: 'help adv' }, h('summary', {}, 'Advanced: environment variables and commands'),
+        h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, 'Commands before launch and after the game closes run on your computer with your permissions. Only enter what you understand – never commands from someone you do not know. These fields are not carried over in exports or imported instances.')),
+        h('div', {}, h('label', { class: 'lbl' }, 'Environment variables (one per line: NAME=value)'), envF),
+        h('div', {}, h('label', { class: 'lbl' }, 'Command before the game starts (max 60 s, a failure aborts the launch)'), preF),
+        h('div', {}, h('label', { class: 'lbl' }, 'Command after the game closes (max 120 s)'), postF)),
       h('div', { class: 'line' }, h('button', { class: 'btn primary', onclick: async () => {
-        try { await call('instance:update', { id: inst.id, patch: { name: nameF.value, ram, javaArgs: argsF.value, width: wF.value.trim() ? Number(wF.value) : 0, height: hF.value.trim() ? Number(hF.value) : 0, fullscreen: fsT.checked, javaPath: javaF.value, env: envF.value, preLaunch: preF.value, postExit: postF.value } }); toast('Zapisano.', 'ok'); if (S.view === 'instance') renderView(); } catch {}
-      } }, 'Zapisz zmiany'), h('button', { class: 'btn', onclick: () => openAppearance(inst) }, svg('gem'), 'Wygląd i grupa'), h('button', { class: 'btn', onclick: () => openDuplicate(inst) }, svg('copy'), 'Duplikuj'))),
+        try { await call('instance:update', { id: inst.id, patch: { name: nameF.value, ram, javaArgs: argsF.value, width: wF.value.trim() ? Number(wF.value) : 0, height: hF.value.trim() ? Number(hF.value) : 0, fullscreen: fsT.checked, javaPath: javaF.value, env: envF.value, preLaunch: preF.value, postExit: postF.value } }); toast('Saved.', 'ok'); if (S.view === 'instance') renderView(); } catch {}
+      } }, 'Save changes'), h('button', { class: 'btn', onclick: () => openAppearance(inst) }, svg('gem'), 'Appearance and group'), h('button', { class: 'btn', onclick: () => openDuplicate(inst) }, svg('copy'), 'Duplicate'))),
     h('section', { class: 'panel glass' },
-      h('h2', {}, 'Narzędzia'),
-      h('p', { class: 'desc' }, 'Sprawdzenie porównuje wszystkie pliki Minecrafta, Javy, loadera i modów z oryginałami i dociąga to, czego brakuje. Odbywa się też automatycznie przed każdym startem gry.'),
+      h('h2', {}, 'Tools'),
+      h('p', { class: 'desc' }, 'The check compares all Minecraft, Java, loader and mod files with the originals and downloads whatever is missing. It also runs automatically before every launch.'),
       h('div', { class: 'line wrap' },
-        h('button', { class: 'btn', 'data-idle': '1', onclick: () => repair(inst) }, svg('wrench'), 'Sprawdź i napraw pliki'),
-        h('button', { class: 'btn', onclick: () => call('instance:folder', { id: inst.id }).catch(() => {}) }, svg('folder'), 'Otwórz folder gry'),
-        h('button', { class: 'btn', onclick: () => openExport(inst) }, svg('arrow-up'), 'Eksportuj'),
-        h('button', { class: 'btn danger', onclick: () => confirmDelete(inst) }, svg('trash'), 'Usuń instancję'))));
+        h('button', { class: 'btn', 'data-idle': '1', onclick: () => repair(inst) }, svg('wrench'), 'Verify and repair files'),
+        h('button', { class: 'btn', onclick: () => call('instance:folder', { id: inst.id }).catch(() => {}) }, svg('folder'), 'Open game folder'),
+        h('button', { class: 'btn', onclick: () => openExport(inst) }, svg('arrow-up'), 'Export'),
+        h('button', { class: 'btn danger', onclick: () => confirmDelete(inst) }, svg('trash'), 'Delete instance'))));
 }
 
-// ---------------------------------------------------------------- widok: odkrywaj
+// ---------------------------------------------------------------- view: discover
 const DISC_KINDS = ['modpack', 'mod', 'shader', 'resourcepack'];
-const SORTS = [{ value: 'popular', label: 'Popularne' }, { value: 'downloads', label: 'Najczęściej pobierane' }, { value: 'updated', label: 'Ostatnio aktualizowane' }];
+const SORTS = [{ value: 'popular', label: 'Popular' }, { value: 'downloads', label: 'Most downloaded' }, { value: 'updated', label: 'Recently updated' }];
 
 function openDiscover({ kind, inst, query } = {}) {
   const D = S.discover;
@@ -721,9 +722,9 @@ function viewDiscover() {
   const { inst } = discoverCtx();
   if (D.ctxInst && !inst) D.ctxInst = null;
   const root = h('div', { class: 'discover' });
-  root.append(pageHead(inst ? `Dodaj do: ${inst.name}` : 'Odkrywaj',
-    inst ? 'Pokazujemy treści zgodne z tą instancją; wymagane zależności dodamy za Ciebie.' : 'Gotowe paczki, mody, shadery i zasoby z CurseForge i Modrinth.'));
-  // źródło + rodzaj
+  root.append(pageHead(inst ? `Add to: ${inst.name}` : 'Discover',
+    inst ? 'We only show content compatible with this instance; required dependencies are added for you.' : 'Ready-made modpacks, mods, shaders and resource packs from CurseForge and Modrinth.'));
+  // source + kind
   const sourceSeg = segmented([{ value: 'curseforge', label: 'CurseForge' }, { value: 'modrinth', label: 'Modrinth' }], D.source, (v) => { D.source = v; try { localStorage.setItem('glass.source', v); } catch {} D.key = ''; renderView(); });
   const kinds = (inst ? DISC_KINDS.filter((k) => k !== 'modpack') : DISC_KINDS).map((k) => ({ value: k, label: KIND_LABELS[k] }));
   const kindSeg = segmented(kinds, D.kind, (v) => { D.kind = v; D.key = ''; renderView(); }, 'kinds');
@@ -731,12 +732,12 @@ function viewDiscover() {
   if (inst) {
     root.append(h('div', { class: 'ctx-chip glass' },
       h('div', { class: 'grow' }, h('b', {}, inst.name), h('span', {}, ` ${inst.mcVersion} · ${loaderLabel(inst)}`)),
-      h('label', { class: 'ctx-switch' }, toggle(D.onlyCompatible, (v) => { D.onlyCompatible = v; D.key = ''; discoverLoad(true); }, 'Tylko zgodne z instancją'), 'Tylko zgodne'),
-      h('button', { class: 'btn small', onclick: () => { D.ctxInst = null; D.key = ''; renderView(); } }, svg('x'), 'Wyjdź z instancji'),
-      h('button', { class: 'btn small primary', onclick: () => setView('instance', { id: inst.id, tab: D.kind === 'mod' ? 'mod' : D.kind }) }, 'Gotowe')));
+      h('label', { class: 'ctx-switch' }, toggle(D.onlyCompatible, (v) => { D.onlyCompatible = v; D.key = ''; discoverLoad(true); }, 'Only compatible with the instance'), 'Only compatible'),
+      h('button', { class: 'btn small', onclick: () => { D.ctxInst = null; D.key = ''; renderView(); } }, svg('x'), 'Leave instance'),
+      h('button', { class: 'btn small primary', onclick: () => setView('instance', { id: inst.id, tab: D.kind === 'mod' ? 'mod' : D.kind }) }, 'Done')));
   }
-  // wyszukiwarka
-  const input = h('input', { class: 'field', placeholder: D.kind === 'modpack' ? 'Szukaj paczek albo wklej link do CurseForge / Modrinth…' : `Szukaj: ${KIND_LABELS[D.kind].toLowerCase()}… (lub wklej link)`, value: D.query, spellcheck: 'false', 'aria-label': 'Szukaj' });
+  // search
+  const input = h('input', { class: 'field', placeholder: D.kind === 'modpack' ? 'Search modpacks or paste a CurseForge / Modrinth link…' : `Search ${KIND_LABELS[D.kind].toLowerCase()}… (or paste a link)`, value: D.query, spellcheck: 'false', 'aria-label': 'Search' });
   const looksUrl = (s) => /^https?:\/\/|curseforge\.com|modrinth\.com/i.test(s.trim());
   const typed = debounce(() => { if (!looksUrl(input.value)) discoverLoad(true); }, 380);
   input.addEventListener('input', () => { D.query = input.value; typed(); });
@@ -776,7 +777,7 @@ async function discoverLoad(reset) {
     }
     D.results = reset ? r.results : D.results.concat(r.results);
     D.total = r.total;
-  } catch (e) { if (tok !== D.token) return; D.error = e.message || 'Nie udało się pobrać listy.'; }
+  } catch (e) { if (tok !== D.token) return; D.error = e.message || 'Could not load the list.'; }
   D.loading = false;
   renderDiscoverResults();
 }
@@ -791,15 +792,15 @@ function renderDiscoverResults() {
   box.replaceChildren();
   if (D.source === 'curseforge' && !S.config.curseforgeApiKey) {
     box.append(h('div', { class: 'notice glass' }, svg('alert'),
-      h('p', {}, 'CurseForge wymaga darmowego klucza API. Dodaj go w ustawieniach albo przełącz się na Modrinth, który działa bez klucza.'),
-      h('button', { class: 'btn', onclick: () => { D.source = 'modrinth'; D.key = ''; renderView(); } }, 'Użyj Modrinth'),
-      h('button', { class: 'btn primary', onclick: () => setView('settings') }, 'Ustawienia')));
+      h('p', {}, 'CurseForge needs a free API key. Add it in Settings or switch to Modrinth, which works without a key.'),
+      h('button', { class: 'btn', onclick: () => { D.source = 'modrinth'; D.key = ''; renderView(); } }, 'Use Modrinth'),
+      h('button', { class: 'btn primary', onclick: () => setView('settings') }, 'Settings')));
     return;
   }
   if (D.error) {
     box.append(h('div', { class: 'notice glass err' }, svg('alert'), h('p', {}, D.error),
-      h('button', { class: 'btn', onclick: () => discoverLoad(true) }, 'Spróbuj ponownie'),
-      h('button', { class: 'btn', onclick: () => setView('console') }, 'Konsola')));
+      h('button', { class: 'btn', onclick: () => discoverLoad(true) }, 'Try again'),
+      h('button', { class: 'btn', onclick: () => setView('console') }, 'Console')));
     return;
   }
   if (D.loading && !D.results.length) {
@@ -807,14 +808,14 @@ function renderDiscoverResults() {
     return;
   }
   if (!D.results.length) {
-    box.append(h('div', { class: 'empty small glass' }, h('div', { class: 'gem' }, svg('search')), h('h3', {}, 'Nic nie znaleziono'),
-      h('p', {}, inst && D.onlyCompatible ? `Nie ma wyników pasujących do ${inst.mcVersion}${D.kind === 'mod' && inst.loader ? ' i ' + loaderName(inst.loader.type) : ''}. Spróbuj innej frazy albo wyłącz „Tylko zgodne”.` : 'Spróbuj innej frazy lub przełącz źródło.')));
+    box.append(h('div', { class: 'empty small glass' }, h('div', { class: 'gem' }, svg('search')), h('h3', {}, 'Nothing found'),
+      h('p', {}, inst && D.onlyCompatible ? `No results match ${inst.mcVersion}${D.kind === 'mod' && inst.loader ? ' and ' + loaderName(inst.loader.type) : ''}. Try a different phrase or turn off “Only compatible”.` : 'Try a different phrase or switch the source.')));
     return;
   }
   const have = new Set((inst ? S.mods[inst.id] || [] : []).filter((r) => r.projectId).map((r) => (r.source || 'curseforge') + ':' + r.projectId));
   box.append(h('div', { class: 'pgrid' }, D.results.map((c) => projectCard(c, have.has(c.source + ':' + c.id)))));
   if (D.results.length < D.total) {
-    const more = h('button', { class: 'btn more', onclick: () => discoverLoad(false) }, D.loading ? h('span', { class: 'spinner', style: 'margin:0' }) : null, D.loading ? 'Ładuję…' : `Załaduj więcej (${D.results.length} z ${D.total})`);
+    const more = h('button', { class: 'btn more', onclick: () => discoverLoad(false) }, D.loading ? h('span', { class: 'spinner', style: 'margin:0' }) : null, D.loading ? 'Loading…' : `Load more (${D.results.length} of ${D.total})`);
     box.append(h('div', { class: 'more-row' }, more));
     if ('IntersectionObserver' in window) {
       moreObserver = new IntersectionObserver((es) => { if (es[0].isIntersecting && !S.discover.loading) discoverLoad(false); }, { root: $('#view'), rootMargin: '400px' });
@@ -827,13 +828,13 @@ function projectCard(c, installed) {
   return h('button', { class: 'pcard glass', onclick: () => openDetail(c) },
     logoEl(c.logo, c.name),
     h('div', { class: 'pc-body' },
-      h('div', { class: 'pc-title' }, h('b', { title: c.name }, c.name), installed ? chip('Zainstalowano', 'diamond') : null),
-      h('span', { class: 'pc-author' }, c.author ? `autor: ${c.author}` : '\u00a0'),
+      h('div', { class: 'pc-title' }, h('b', { title: c.name }, c.name), installed ? chip('Installed', 'diamond') : null),
+      h('span', { class: 'pc-author' }, c.author ? `by ${c.author}` : '\u00a0'),
       h('p', {}, c.summary || '—'),
-      h('div', { class: 'chips' }, chip(`${fmtCompact(c.downloads)} pobrań`), c.source === 'modrinth' ? chip('Modrinth') : chip('CurseForge'))));
+      h('div', { class: 'chips' }, chip(`${fmtCompact(c.downloads)} downloads`), c.source === 'modrinth' ? chip('Modrinth') : chip('CurseForge'))));
 }
 
-// ---- szczegóły projektu + wybór wersji + dodanie
+// ---- project details + version choice + adding
 function openDetail(card, opts = {}) {
   const D = S.discover;
   const isPack = card.kind === 'modpack';
@@ -866,8 +867,8 @@ function openDetail(card, opts = {}) {
 
     function draw() {
       const parts = [];
-      if (st.loading) parts.push(h('p', { class: 'hint' }, h('span', { class: 'spinner' }), 'Pobieram listę wersji…'));
-      else if (st.error) parts.push(h('div', { class: 'notice glass err' }, svg('alert'), h('p', {}, st.error), h('button', { class: 'btn', onclick: load }, 'Spróbuj ponownie')));
+      if (st.loading) parts.push(h('p', { class: 'hint' }, h('span', { class: 'spinner' }), 'Loading the version list…'));
+      else if (st.error) parts.push(h('div', { class: 'notice glass err' }, svg('alert'), h('p', {}, st.error), h('button', { class: 'btn', onclick: load }, 'Try again')));
       else if (isPack) parts.push(...packControls());
       else parts.push(...contentControls());
       body.replaceChildren(...parts);
@@ -875,7 +876,7 @@ function openDetail(card, opts = {}) {
     }
 
     function verItems(list) {
-      return list.map((v) => ({ value: v.id, label: v.name, sub: `${v.loaders.map(loaderName).join(', ') || 'bez loadera'} · ${v.release} · ${fmtDate(v.date)}` }));
+      return list.map((v) => ({ value: v.id, label: v.name, sub: `${v.loaders.map(loaderName).join(', ') || 'no loader'} · ${v.release} · ${fmtDate(v.date)}` }));
     }
 
     function packControls() {
@@ -884,18 +885,19 @@ function openDetail(card, opts = {}) {
       const forMc = list.filter((v) => (st.mc === 'other' ? !v.mcVersions.length : v.mcVersions.includes(st.mc)));
       const ver = forMc.find((v) => v.id === st.verId) || forMc[0];
       if (ver) st.verId = ver.id;
-      if (!list.length) return [h('p', { class: 'empty-files' }, 'Ta paczka nie ma plików do pobrania.')];
-      const mcDd = dropdown({ items: mcs.map((v) => ({ value: v, label: v === 'other' ? 'Inna wersja' : `Minecraft ${v}`, sub: `${list.filter((x) => (v === 'other' ? !x.mcVersions.length : x.mcVersions.includes(v))).length} wersji paczki` })), value: st.mc, onChange: (v) => { st.mc = v; st.verId = null; draw(); } });
-      const verDd = dropdown({ items: verItems(forMc), value: ver?.id, placeholder: 'Brak plików', onChange: (v) => { st.verId = v; draw(); } });
-      const nameF = h('input', { class: 'field', value: st.name, maxlength: 60, 'aria-label': 'Nazwa instancji' });
+      if (!list.length) return [h('p', { class: 'empty-files' }, 'This modpack has no files to download.')];
+      const nFor = (v) => list.filter((x) => (v === 'other' ? !x.mcVersions.length : x.mcVersions.includes(v))).length;
+      const mcDd = dropdown({ items: mcs.map((v) => ({ value: v, label: v === 'other' ? 'Other version' : `Minecraft ${v}`, sub: `${nFor(v)} ${plural(nFor(v), 'modpack version', 'modpack versions')}` })), value: st.mc, onChange: (v) => { st.mc = v; st.verId = null; draw(); } });
+      const verDd = dropdown({ items: verItems(forMc), value: ver?.id, placeholder: 'No files', onChange: (v) => { st.verId = v; draw(); } });
+      const nameF = h('input', { class: 'field', value: st.name, maxlength: 60, 'aria-label': 'Instance name' });
       nameF.addEventListener('input', () => { st.name = nameF.value; });
       return [
-        h('div', { class: 'pickers' }, h('div', {}, h('label', { class: 'lbl' }, 'Wersja Minecrafta'), mcDd), h('div', {}, h('label', { class: 'lbl' }, 'Wersja paczki'), verDd)),
+        h('div', { class: 'pickers' }, h('div', {}, h('label', { class: 'lbl' }, 'Minecraft version'), mcDd), h('div', {}, h('label', { class: 'lbl' }, 'Modpack version'), verDd)),
         ver ? h('div', { class: 'picker-meta' }, ...ver.loaders.map((l) => chip(loaderName(l), 'diamond')), chip(ver.release, ver.release === 'Release' ? 'accent' : 'warn'), chip(fmtDate(ver.date)), ver.size ? chip(fmtBytes(ver.size)) : null) : null,
         h('div', { class: 'install-row' },
-          h('div', { class: 'field-col' }, h('label', { class: 'lbl' }, 'Nazwa instancji'), nameF),
-          h('button', { class: 'btn primary big', 'data-idle': '1', disabled: !ver, onclick: () => { close(); installPack(card, ver, st.name); } }, svg('add'), 'Zainstaluj')),
-        h('p', { class: 'hint' }, 'Powstanie nowa instancja z Minecraftem, Javą, loaderem i wszystkimi modami tej paczki.'),
+          h('div', { class: 'field-col' }, h('label', { class: 'lbl' }, 'Instance name'), nameF),
+          h('button', { class: 'btn primary big', 'data-idle': '1', disabled: !ver, onclick: () => { close(); installPack(card, ver, st.name); } }, svg('add'), 'Install')),
+        h('p', { class: 'hint' }, 'A new instance is created with Minecraft, Java, the loader and all of this modpack’s mods.'),
       ];
     }
 
@@ -903,37 +905,37 @@ function openDetail(card, opts = {}) {
       const out = [];
       const insts = S.instances.filter(compatible);
       if (st.inst && !compatible(st.inst)) {
-        return [h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, `„${st.inst.name}” nie ma loadera, więc mody w niej nie zadziałają. Wybierz instancję z Fabric, Quilt, Forge lub NeoForge.`), h('button', { class: 'btn primary', onclick: () => { close(); openCreate(); } }, 'Utwórz instancję z loaderem'))];
+        return [h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, `“${st.inst.name}” has no loader, so mods will not work in it. Choose an instance with Fabric, Quilt, Forge or NeoForge.`), h('button', { class: 'btn primary', onclick: () => { close(); openCreate(); } }, 'Create an instance with a loader'))];
       }
       if (!S.instances.length) {
-        return [h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, 'Najpierw potrzebujesz instancji, do której można to dodać.'), h('button', { class: 'btn primary', onclick: () => { close(); openCreate(); } }, 'Utwórz instancję'))];
+        return [h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, 'You first need an instance to add this to.'), h('button', { class: 'btn primary', onclick: () => { close(); openCreate(); } }, 'Create an instance'))];
       }
       if (!insts.length) {
-        return [h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, 'Mody wymagają instancji z loaderem (Fabric, Quilt, Forge lub NeoForge). Twoje instancje są czyste.'), h('button', { class: 'btn primary', onclick: () => { close(); openCreate(); } }, 'Utwórz instancję z loaderem'))];
+        return [h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, 'Mods need an instance with a loader (Fabric, Quilt, Forge or NeoForge). All your instances are vanilla.'), h('button', { class: 'btn primary', onclick: () => { close(); openCreate(); } }, 'Create an instance with a loader'))];
       }
       const instDd = dropdown({ items: insts.map((i) => ({ value: i.id, label: i.name, sub: `${i.mcVersion} · ${loaderLabel(i)}` })), value: st.inst?.id, onChange: (v) => { st.inst = instById(v); load(); } });
-      out.push(h('div', {}, h('label', { class: 'lbl' }, 'Dodaj do instancji'), initial && D.ctxInst ? h('div', { class: 'ctx-static' }, h('b', {}, st.inst.name), h('span', {}, ` ${st.inst.mcVersion} · ${loaderLabel(st.inst)}`)) : instDd));
+      out.push(h('div', {}, h('label', { class: 'lbl' }, 'Add to instance'), initial && D.ctxInst ? h('div', { class: 'ctx-static' }, h('b', {}, st.inst.name), h('span', {}, ` ${st.inst.mcVersion} · ${loaderLabel(st.inst)}`)) : instDd));
       const list = st.versions || [];
       if (!list.length) {
-        out.push(h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, `Ten projekt nie ma wersji dla Minecrafta ${st.inst.mcVersion}${card.kind === 'mod' && st.inst.loader ? ' i ' + loaderName(st.inst.loader.type) : ''}. Wybierz inną instancję albo poszukaj alternatywy.`)));
+        out.push(h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, `This project has no version for Minecraft ${st.inst.mcVersion}${card.kind === 'mod' && st.inst.loader ? ' and ' + loaderName(st.inst.loader.type) : ''}. Choose another instance or look for an alternative.`)));
         return out;
       }
       const ver = list.find((v) => v.id === st.verId) || list[0];
       const verDd = dropdown({ items: verItems(list), value: ver.id, onChange: (v) => { st.verId = v; draw(); } });
-      out.push(h('div', {}, h('label', { class: 'lbl' }, 'Wersja'), verDd));
+      out.push(h('div', {}, h('label', { class: 'lbl' }, 'Version'), verDd));
       out.push(h('div', { class: 'picker-meta' }, ...ver.loaders.map((l) => chip(loaderName(l), 'diamond')), chip(ver.release, ver.release === 'Release' ? 'accent' : 'warn'), chip(fmtDate(ver.date)), ver.size ? chip(fmtBytes(ver.size)) : null,
-        ver.deps?.length && card.kind === 'mod' ? chip(`+ ${ver.deps.length} ${plural(ver.deps.length, 'wymagana zależność', 'wymagane zależności', 'wymaganych zależności')}`, 'warn') : null));
+        ver.deps?.length && card.kind === 'mod' ? chip(`+ ${ver.deps.length} ${plural(ver.deps.length, 'required dependency', 'required dependencies')}`, 'warn') : null));
       out.push(h('div', { class: 'install-row' }, h('div', { class: 'grow' }),
-        h('button', { class: 'btn primary big', 'data-idle': '1', onclick: () => { close(); addToInstance(card, ver, st.inst); } }, svg('add'), `Dodaj do „${st.inst.name.length > 22 ? st.inst.name.slice(0, 21) + '…' : st.inst.name}”`)));
+        h('button', { class: 'btn primary big', 'data-idle': '1', onclick: () => { close(); addToInstance(card, ver, st.inst); } }, svg('add'), `Add to “${st.inst.name.length > 22 ? st.inst.name.slice(0, 21) + '…' : st.inst.name}”`)));
       return out;
     }
 
     m.append(
       h('div', { class: 'detail-head' }, logoEl(card.logo, card.name),
         h('div', { class: 'grow' }, h('h2', {}, card.name),
-          h('div', { class: 'by' }, card.author && h('span', {}, `autor: ${card.author}`), chip(`${fmtCompact(card.downloads)} pobrań`), chip(card.source === 'modrinth' ? 'Modrinth' : 'CurseForge', 'accent'),
-            card.url && h('button', { class: 'link', onclick: () => api.invoke('shell:external', { url: card.url }) }, 'Otwórz stronę'))),
-        h('button', { class: 'btn icon-btn ghost', 'aria-label': 'Zamknij', onclick: close }, svg('x'))),
+          h('div', { class: 'by' }, card.author && h('span', {}, `by ${card.author}`), chip(`${fmtCompact(card.downloads)} downloads`), chip(card.source === 'modrinth' ? 'Modrinth' : 'CurseForge', 'accent'),
+            card.url && h('button', { class: 'link', onclick: () => api.invoke('shell:external', { url: card.url }) }, 'Open page'))),
+        h('button', { class: 'btn icon-btn ghost', 'aria-label': 'Close', onclick: close }, svg('x'))),
       h('p', { class: 'summary' }, card.summary),
       body,
     );
@@ -945,25 +947,25 @@ async function installPack(card, ver, name) {
   try {
     const res = await call('pack:install', { source: card.source, projectId: card.id, versionId: ver.id, name: (name || '').trim() || card.name, title: card.name });
     const inst = res.instance;
-    toast(res.failures.length ? `Zainstalowano „${inst.name}”, ale ${res.failures.length} ${plural(res.failures.length, 'plik wymaga', 'pliki wymagają', 'plików wymaga')} ręcznego pobrania (lista w Konsoli).` : `Gotowe! „${inst.name}” czeka w bibliotece.`, res.failures.length ? 'warn' : 'ok',
-      { label: res.failures.length ? 'Konsola' : 'Graj', run: () => (res.failures.length ? setView('console') : (setView('instance', { id: inst.id }), play_(inst))) });
+    toast(res.failures.length ? `Installed “${inst.name}”, but ${res.failures.length} ${plural(res.failures.length, 'file needs', 'files need')} to be downloaded manually (see the Console).` : `Done! “${inst.name}” is waiting in your library.`, res.failures.length ? 'warn' : 'ok',
+      { label: res.failures.length ? 'Console' : 'Play', run: () => (res.failures.length ? setView('console') : (setView('instance', { id: inst.id }), play_(inst))) });
     setView('instance', { id: inst.id });
-  } catch { /* anulowano lub błąd – toast już pokazany */ }
+  } catch { /* cancelled or failed – toast already shown */ }
 }
 
 async function addToInstance(card, ver, inst) {
   try {
     const res = await call('mods:add', { id: inst.id, source: card.source, kind: card.kind, projectId: card.id, versionId: ver.id, title: card.name });
     await loadMods(inst.id);
-    const deps = res.deps.length ? ` (+ ${res.deps.length} ${plural(res.deps.length, 'zależność', 'zależności', 'zależności')}: ${res.deps.slice(0, 3).join(', ')}${res.deps.length > 3 ? '…' : ''})` : '';
-    if (res.failures.length) toast(`Nie udało się pobrać: ${res.failures.map((f) => f.name).join(', ')}. Szczegóły w Konsoli.`, 'warn', { label: 'Konsola', run: () => setView('console') });
-    else toast(`Dodano „${card.name}” do „${inst.name}”${deps}.`, 'ok', { label: 'Pokaż', run: () => setView('instance', { id: inst.id, tab: card.kind }) });
+    const deps = res.deps.length ? ` (+ ${res.deps.length} ${plural(res.deps.length, 'dependency', 'dependencies')}: ${res.deps.slice(0, 3).join(', ')}${res.deps.length > 3 ? '…' : ''})` : '';
+    if (res.failures.length) toast(`Could not download: ${res.failures.map((f) => f.name).join(', ')}. Details in the Console.`, 'warn', { label: 'Console', run: () => setView('console') });
+    else toast(`Added “${card.name}” to “${inst.name}”${deps}.`, 'ok', { label: 'Show', run: () => setView('instance', { id: inst.id, tab: card.kind }) });
     if (S.view === 'discover') { S.discover.key = ''; renderDiscoverResults(); }
     else if (S.view === 'instance') renderInstPane();
-  } catch { /* toast już pokazany */ }
+  } catch { /* toast already shown */ }
 }
 
-// ---------------------------------------------------------------- kreator nowej instancji
+// ---------------------------------------------------------------- new instance wizard
 async function ensureMcVersions() {
   if (!S.meta.mc) S.meta.mc = await call('meta:mcVersions', {}, { quiet: true });
   return S.meta.mc;
@@ -974,11 +976,11 @@ async function loaderVersions(type, mc) {
   return S.meta.loaders[k];
 }
 const LOADERS = [
-  { id: '', label: 'Vanilla', hint: 'Czysty Minecraft, bez modów.' },
-  { id: 'fabric', label: 'Fabric', hint: 'Lekki i szybko aktualizowany – najlepszy do nowych wersji.' },
-  { id: 'quilt', label: 'Quilt', hint: 'Fork Fabrica; uruchamia też większość modów Fabric.' },
-  { id: 'forge', label: 'Forge', hint: 'Klasyczny loader z największą bazą starszych modów.' },
-  { id: 'neoforge', label: 'NeoForge', hint: 'Następca Forge dla nowszych wersji (1.20.1+).' },
+  { id: '', label: 'Vanilla', hint: 'Plain Minecraft, no mods.' },
+  { id: 'fabric', label: 'Fabric', hint: 'Lightweight and quickly updated – best for new versions.' },
+  { id: 'quilt', label: 'Quilt', hint: 'A Fabric fork; also runs most Fabric mods.' },
+  { id: 'forge', label: 'Forge', hint: 'The classic loader with the largest library of older mods.' },
+  { id: 'neoforge', label: 'NeoForge', hint: 'Forge’s successor for newer versions (1.20.1+).' },
 ];
 
 function openCreate() {
@@ -1000,37 +1002,37 @@ function openCreate() {
     }
 
     function draw() {
-      if (st.loading) { body.replaceChildren(h('p', { class: 'hint' }, h('span', { class: 'spinner' }), 'Pobieram listę wersji Minecrafta…')); return; }
-      if (!st.list.length) { body.replaceChildren(h('div', { class: 'notice glass err' }, svg('alert'), h('p', {}, 'Nie udało się pobrać listy wersji Minecrafta. Sprawdź połączenie (Ustawienia → Test połączenia).'), h('button', { class: 'btn', onclick: init }, 'Spróbuj ponownie'))); return; }
+      if (st.loading) { body.replaceChildren(h('p', { class: 'hint' }, h('span', { class: 'spinner' }), 'Loading the Minecraft version list…')); return; }
+      if (!st.list.length) { body.replaceChildren(h('div', { class: 'notice glass err' }, svg('alert'), h('p', {}, 'Could not load the Minecraft version list. Check your connection (Settings → Connection test).'), h('button', { class: 'btn', onclick: init }, 'Try again'))); return; }
       if (!st.nameTouched) st.name = autoName();
       const vers = st.list.filter((v) => v.type === 'release' || (st.snap && v.type === 'snapshot'));
-      const nameF = h('input', { class: 'field', value: st.name, maxlength: 60, 'aria-label': 'Nazwa instancji' });
+      const nameF = h('input', { class: 'field', value: st.name, maxlength: 60, 'aria-label': 'Instance name' });
       nameF.addEventListener('input', () => { st.name = nameF.value; st.nameTouched = true; createBtn.disabled = !st.name.trim(); });
-      const mcDd = dropdown({ items: vers.map((v, i) => ({ value: v.id, label: v.id, sub: i === 0 && v.type === 'release' ? 'najnowsza wersja' : v.type === 'snapshot' ? 'snapshot' : '' })), value: st.mc, onChange: (v) => { st.mc = v; st.loading = false; loadLoaders(); } });
-      const lvDd = st.loader ? dropdown({ items: st.lvers.map((l) => ({ value: l.version, label: l.version, sub: l.recommended ? 'zalecana' : l.stable ? '' : 'wersja testowa' })), value: st.lver, onChange: (v) => { st.lver = v; draw(); } }) : null;
+      const mcDd = dropdown({ items: vers.map((v, i) => ({ value: v.id, label: v.id, sub: i === 0 && v.type === 'release' ? 'latest version' : v.type === 'snapshot' ? 'snapshot' : '' })), value: st.mc, onChange: (v) => { st.mc = v; st.loading = false; loadLoaders(); } });
+      const lvDd = st.loader ? dropdown({ items: st.lvers.map((l) => ({ value: l.version, label: l.version, sub: l.recommended ? 'recommended' : l.stable ? '' : 'beta version' })), value: st.lver, onChange: (v) => { st.lver = v; draw(); } }) : null;
       const createBtn = h('button', { class: 'btn primary big', 'data-idle': '1', disabled: !st.name.trim(), onclick: async () => {
         close();
         try {
           const res = await call('instance:create', { name: st.name.trim(), mc: st.mc, loader: st.loader ? { type: st.loader, version: st.lver } : null });
           const inst = res.instance;
-          toast(`Gotowe! „${inst.name}” jest gotowa – dodaj mody albo od razu zagraj.`, 'ok', { label: 'Graj', run: () => play_(inst) });
+          toast(`Done! “${inst.name}” is ready – add mods or start playing right away.`, 'ok', { label: 'Play', run: () => play_(inst) });
           setView('instance', { id: inst.id });
-        } catch { /* toast już pokazany */ }
-      } }, svg('plus'), 'Utwórz instancję');
+        } catch { /* toast already shown */ }
+      } }, svg('plus'), 'Create instance');
       const loaderBtns = LOADERS.map((l) => {
         const off = Boolean(l.id) && st.avail[l.id] === false;
-        return h('button', { class: 'lbtn' + (st.loader === l.id ? ' active' : '') + (off ? ' off' : ''), type: 'button', disabled: off, title: off ? `${l.label} nie wspiera Minecrafta ${st.mc}` : l.hint,
+        return h('button', { class: 'lbtn' + (st.loader === l.id ? ' active' : '') + (off ? ' off' : ''), type: 'button', disabled: off, title: off ? `${l.label} does not support Minecraft ${st.mc}` : l.hint,
           onclick: async () => { st.loader = l.id; st.lvers = l.id ? await loaderVersions(l.id, st.mc) : []; st.lver = (st.lvers.find((x) => x.recommended) || st.lvers[0] || {}).version || ''; draw(); } },
-        h('b', {}, l.label), h('span', {}, off ? 'brak dla tej wersji' : l.id === '' ? 'bez modów' : ''));
+        h('b', {}, l.label), h('span', {}, off ? 'unavailable for this version' : l.id === '' ? 'no mods' : ''));
       });
       const cur = LOADERS.find((l) => l.id === st.loader);
       body.replaceChildren(
-        h('div', {}, h('label', { class: 'lbl' }, '1. Wersja Minecrafta'),
-          h('div', { class: 'pickers one' }, mcDd, h('label', { class: 'check' }, toggle(st.snap, (v) => { st.snap = v; draw(); }, 'Pokaż snapshoty'), 'Pokaż snapshoty'))),
-        h('div', {}, h('label', { class: 'lbl' }, '2. Loader modów'), h('div', { class: 'lgrid' }, loaderBtns), h('p', { class: 'hint', style: 'margin:10px 4px 0' }, cur?.hint || '')),
-        st.loader ? h('div', {}, h('label', { class: 'lbl' }, `Wersja ${loaderName(st.loader)}`), lvDd) : null,
-        h('div', {}, h('label', { class: 'lbl' }, '3. Nazwa instancji'), nameF),
-        h('div', { class: 'foot' }, h('button', { class: 'btn', onclick: close }, 'Anuluj'), createBtn));
+        h('div', {}, h('label', { class: 'lbl' }, '1. Minecraft version'),
+          h('div', { class: 'pickers one' }, mcDd, h('label', { class: 'check' }, toggle(st.snap, (v) => { st.snap = v; draw(); }, 'Show snapshots'), 'Show snapshots'))),
+        h('div', {}, h('label', { class: 'lbl' }, '2. Mod loader'), h('div', { class: 'lgrid' }, loaderBtns), h('p', { class: 'hint', style: 'margin:10px 4px 0' }, cur?.hint || '')),
+        st.loader ? h('div', {}, h('label', { class: 'lbl' }, `${loaderName(st.loader)} version`), lvDd) : null,
+        h('div', {}, h('label', { class: 'lbl' }, '3. Instance name'), nameF),
+        h('div', { class: 'foot' }, h('button', { class: 'btn', onclick: close }, 'Cancel'), createBtn));
     }
 
     async function init() {
@@ -1043,13 +1045,13 @@ function openCreate() {
         await loadLoaders();
       } catch { st.loading = false; st.list = []; draw(); }
     }
-    m.append(h('div', { class: 'detail-head' }, h('div', { class: 'grow' }, h('h2', {}, 'Nowa instancja'), h('p', { class: 'hint', style: 'margin:4px 0 0' }, 'Pusta instancja z wybraną wersją Minecrafta i opcjonalnym loaderem. Mody dodasz później jednym kliknięciem.')),
-      h('button', { class: 'btn icon-btn ghost', 'aria-label': 'Zamknij', onclick: close }, svg('x'))), body);
+    m.append(h('div', { class: 'detail-head' }, h('div', { class: 'grow' }, h('h2', {}, 'New instance'), h('p', { class: 'hint', style: 'margin:4px 0 0' }, 'An empty instance with the Minecraft version you choose and an optional loader. You can add mods later with one click.')),
+      h('button', { class: 'btn icon-btn ghost', 'aria-label': 'Close', onclick: close }, svg('x'))), body);
     init();
   });
 }
 
-// ---------------------------------------------------------------- widok: konsola
+// ---------------------------------------------------------------- view: console
 function lineClass(l) {
   const lvl = l.match(/^\d\d:\d\d:\d\d (ERROR|WARN |INFO |DEBUG)/);
   if (lvl) {
@@ -1067,18 +1069,18 @@ function lineClass(l) {
 function logNode(l) { return h('span', { class: lineClass(l) }, l + '\n'); }
 
 function viewConsole() {
-  const pre = h('pre', { id: 'log', tabindex: '0', 'aria-label': 'Dziennik launchera' }, S.logs.map(logNode));
+  const pre = h('pre', { id: 'log', tabindex: '0', 'aria-label': 'Launcher log' }, S.logs.map(logNode));
   return h('div', {},
-    pageHead('Konsola', 'Dziennik instalacji i wyjście gry. Przyda się, gdy coś pójdzie nie tak.',
+    pageHead('Console', 'Installation log and game output. Useful when something goes wrong.',
       h('div', { class: 'actions' },
-        h('button', { class: 'btn', onclick: () => call('shell:openLogs').catch(() => {}) }, svg('folder'), 'Folder logów'),
-        h('button', { class: 'btn', onclick: () => { navigator.clipboard.writeText(S.logs.join('\n')); toast('Skopiowano dziennik.', 'ok'); } }, svg('copy'), 'Kopiuj'),
-        h('button', { class: 'btn', onclick: () => { S.logs = []; $('#log')?.replaceChildren(); } }, svg('eraser'), 'Wyczyść'))),
+        h('button', { class: 'btn', onclick: () => call('shell:openLogs').catch(() => {}) }, svg('folder'), 'Logs folder'),
+        h('button', { class: 'btn', onclick: () => { navigator.clipboard.writeText(S.logs.join('\n')); toast('Log copied.', 'ok'); } }, svg('copy'), 'Copy'),
+        h('button', { class: 'btn', onclick: () => { S.logs = []; $('#log')?.replaceChildren(); } }, svg('eraser'), 'Clear'))),
     h('div', { class: 'console glass' }, pre));
 }
 function appendLog(line) {
-  if (line.includes('[gra]')) {
-    S.gameLines.push(line.replace(/^.*?\[gra\]\s*/, ''));
+  if (line.includes('[game]')) {
+    S.gameLines.push(line.replace(/^.*?\[game\]\s*/, ''));
     if (S.gameLines.length > 300) S.gameLines.splice(0, 100);
     if (!S.gameReady && /Sound engine started|OpenAL initialized|Created: \d+x\d+/.test(line)) S.gameReady = true;
     if (S.view === 'game' && G.paint) G.paint();
@@ -1093,16 +1095,16 @@ function appendLog(line) {
   }
 }
 
-// ---------------------------------------------------------------- widok: zapisy (synchronizacja z GitHub)
+// ---------------------------------------------------------------- view: saves (GitHub sync)
 const SV = { local: null, status: null, error: '', started: false };
 const SV_STATES = {
-  synced: { label: 'Zsynchronizowane', kind: 'diamond' },
-  push: { label: 'Zmiany do wysłania', kind: 'accent' },
-  pull: { label: 'Nowsze w chmurze', kind: 'accent' },
-  conflict: { label: 'Konflikt', kind: 'warn' },
-  local_only: { label: 'Tylko na tym komputerze', kind: '' },
-  remote_only: { label: 'Tylko w chmurze', kind: '' },
-  unknown: { label: 'Nie sprawdzono', kind: '' },
+  synced: { label: 'In sync', kind: 'diamond' },
+  push: { label: 'Changes to upload', kind: 'accent' },
+  pull: { label: 'Newer in the cloud', kind: 'accent' },
+  conflict: { label: 'Conflict', kind: 'warn' },
+  local_only: { label: 'Only on this computer', kind: '' },
+  remote_only: { label: 'Only in the cloud', kind: '' },
+  unknown: { label: 'Not checked', kind: '' },
 };
 const BIG_BYTES = 500 * 1048576;
 const svConnected = () => Boolean(S.config.githubConnected);
@@ -1134,7 +1136,7 @@ async function svRefresh(deep = false) {
   if (S.view === 'saves') renderView();
   if (svConnected()) {
     try { SV.status = await call('sync:status', { deep }, { quiet: true }); }
-    catch (e) { if (e.cancelled) toast('Anulowano.', 'warn'); else SV.error = e.message; }
+    catch (e) { if (e.cancelled) toast('Cancelled.', 'warn'); else SV.error = e.message; }
   }
   await svLoadLocal();
   SV.loading = false; SV.at = Date.now();
@@ -1147,20 +1149,20 @@ function askModal({ title, body, confirm, danger, extra, onConfirm }) {
     const chk = extra && h('label', { class: 'chk' }, h('input', { type: 'checkbox', onchange: (e) => { go.disabled = !e.target.checked; } }), extra);
     if (extra) go.disabled = true;
     modal.append(h('h2', {}, title), ...body.map((b) => (typeof b === 'string' ? h('p', {}, b) : b)), chk,
-      h('div', { class: 'foot' }, h('button', { class: 'btn ghost', onclick: close }, 'Anuluj'), go));
+      h('div', { class: 'foot' }, h('button', { class: 'btn ghost', onclick: close }, 'Cancel'), go));
   });
 }
 
 function reportPush(r) {
   const n = r.pushed.length;
-  if (n) toast(`Wysłano do GitHub: ${n} ${plural(n, 'świat', 'światy', 'światów')}${r.files ? ` (${r.files} ${plural(r.files, 'plik', 'pliki', 'plików')}, ${fmtBytes(r.bytes)})` : ''}.`, 'ok');
-  for (const [k, why] of r.skipped) toast(`Pominięto „${k.split('/')[1] || k}”: ${why}.`, 'warn');
-  if (!n && !r.skipped.length) toast('Nic do wysłania.', 'info');
+  if (n) toast(`Uploaded to GitHub: ${n} ${plural(n, 'world', 'worlds')}${r.files ? ` (${r.files} ${plural(r.files, 'file', 'files')}, ${fmtBytes(r.bytes)})` : ''}.`, 'ok');
+  for (const [k, why] of r.skipped) toast(`Skipped “${k.split('/')[1] || k}”: ${why}.`, 'warn');
+  if (!n && !r.skipped.length) toast('Nothing to upload.', 'info');
 }
 
 async function svPush(keys, force = []) {
   try { reportPush(await call('sync:push', { keys, force }, { quiet: true })); }
-  catch (e) { if (e.cancelled) toast('Anulowano.', 'warn'); else toast(e.message, 'error'); }
+  catch (e) { if (e.cancelled) toast('Cancelled.', 'warn'); else toast(e.message, 'error'); }
   await svRefresh(false);
 }
 
@@ -1168,9 +1170,9 @@ async function svPull(row, opts = {}) {
   const arg = { key: row.key, instId: opts.instId || row.instId || '', mode: opts.copy ? 'copy' : 'replace', confirmOverwrite: Boolean(opts.confirmOverwrite), allowVersionMismatch: Boolean(opts.allowVersionMismatch) };
   try {
     const r = await call('sync:pull', arg, { quiet: true });
-    toast(`Pobrano świat „${r.name}” (${r.files} ${plural(r.files, 'plik', 'pliki', 'plików')}, ${fmtBytes(r.bytes)}).` + (r.backup ? ' Poprzednia wersja jest w kopii zapasowej.' : ''), 'ok');
+    toast(`Downloaded world “${r.name}” (${r.files} ${plural(r.files, 'file', 'files')}, ${fmtBytes(r.bytes)}).` + (r.backup ? ' The previous version is in the backup.' : ''), 'ok');
   } catch (e) {
-    if (e.cancelled) toast('Anulowano.', 'warn');
+    if (e.cancelled) toast('Cancelled.', 'warn');
     else if (/^LOCAL_CHANGES/.test(e.message)) { await svRefresh(false); const fresh = svRows().find((x) => x.key === row.key); return svConflict(fresh || row); }
     else toast(e.message, 'error');
   }
@@ -1178,14 +1180,14 @@ async function svPull(row, opts = {}) {
 }
 
 function svInstancePicker(row, then) {
-  if (S.instances.length === 0) { toast('Najpierw utwórz instancję, do której trafi ten świat.', 'warn'); return; }
+  if (S.instances.length === 0) { toast('First create an instance to put this world in.', 'warn'); return; }
   let chosen = row.instId || S.instances.find((i) => i.name && row.key.startsWith(i.name.toLowerCase().slice(0, 4)))?.id || S.instances[0].id;
   openModal((modal, close) => {
     const dd = dropdown({ items: S.instances.map((i) => ({ value: i.id, label: i.name, sub: `Minecraft ${i.mcVersion || ''}` })), value: chosen, onChange: (v) => { chosen = v; } });
-    modal.append(h('h2', {}, 'Do której instancji?'),
-      h('p', {}, `Świat „${row.name}” nie ma jeszcze miejsca na tym komputerze. Wybierz instancję, w której chcesz w niego grać.`),
-      row.meta?.mc ? h('p', {}, `Zapisany w Minecrafcie ${row.meta.mc}${row.meta.loader ? ' · ' + row.meta.loader : ''}.`) : null,
-      dd, h('div', { class: 'foot' }, h('button', { class: 'btn ghost', onclick: close }, 'Anuluj'), h('button', { class: 'btn primary', onclick: () => { close(); then(chosen); } }, 'Dalej')));
+    modal.append(h('h2', {}, 'Which instance?'),
+      h('p', {}, `The world “${row.name}” has no place on this computer yet. Choose the instance you want to play it in.`),
+      row.meta?.mc ? h('p', {}, `Saved in Minecraft ${row.meta.mc}${row.meta.loader ? ' · ' + row.meta.loader : ''}.`) : null,
+      dd, h('div', { class: 'foot' }, h('button', { class: 'btn ghost', onclick: close }, 'Cancel'), h('button', { class: 'btn primary', onclick: () => { close(); then(chosen); } }, 'Continue')));
   });
 }
 
@@ -1194,12 +1196,12 @@ function svConfirmPull(row, instId) {
   const mismatch = row.meta?.mc && inst.mcVersion && row.meta.mc !== inst.mcVersion;
   const replacing = row.local;
   const body = [
-    `Pobiorę ${row.pull?.files ?? row.rfiles} ${plural(row.pull?.files ?? row.rfiles, 'plik', 'pliki', 'plików')} (${fmtBytes(row.pull?.bytes ?? row.rsize)}) do instancji „${inst.name}”.`,
-    replacing ? 'Aktualna wersja tego świata zostanie zastąpiona wersją z chmury. Wszystko, co miałoby zniknąć lub się zmienić, trafi najpierw do kopii zapasowej w folderze danych launchera (Ustawienia → Zapisy → folder kopii).' : 'Świat zostanie dodany do instancji. Nic na tym komputerze nie zostanie nadpisane.',
+    `I will download ${row.pull?.files ?? row.rfiles} ${plural(row.pull?.files ?? row.rfiles, 'file', 'files')} (${fmtBytes(row.pull?.bytes ?? row.rsize)}) into the instance “${inst.name}”.`,
+    replacing ? 'The current version of this world will be replaced with the cloud version. Anything that would disappear or change is first copied to a backup in the launcher’s data folder (Settings → Cloud saves → backups folder).' : 'The world will be added to the instance. Nothing on this computer will be overwritten.',
   ];
-  if (row.meta) body.push(`Ostatnio wysłany z komputera „${row.meta.device?.name || '?'}”, ${fmtWhen(Date.parse(row.meta.time))}.`);
-  if (mismatch) body.push(h('div', { class: 'notice glass err' }, svg('alert'), h('p', {}, `Ten świat zapisano w Minecrafcie ${row.meta.mc}, a instancja „${inst.name}” to ${inst.mcVersion}. Otwarcie świata w starszej wersji może go uszkodzić.`)));
-  askModal({ title: replacing ? 'Pobrać i zastąpić?' : 'Pobrać świat?', body, confirm: 'Pobierz', extra: mismatch ? 'Rozumiem ryzyko i chcę mimo to pobrać' : null,
+  if (row.meta) body.push(`Last uploaded from the computer “${row.meta.device?.name || '?'}”, ${fmtWhen(Date.parse(row.meta.time))}.`);
+  if (mismatch) body.push(h('div', { class: 'notice glass err' }, svg('alert'), h('p', {}, `This world was saved in Minecraft ${row.meta.mc}, but the instance “${inst.name}” is ${inst.mcVersion}. Opening a world in an older version can corrupt it.`)));
+  askModal({ title: replacing ? 'Download and replace?' : 'Download the world?', body, confirm: 'Download', extra: mismatch ? 'I understand the risk and want to download anyway' : null,
     onConfirm: () => svPull(row, { instId, allowVersionMismatch: mismatch, confirmOverwrite: false }) });
 }
 
@@ -1207,30 +1209,30 @@ function svConflict(row) {
   openModal((modal, close) => {
     const side = (title, lines) => h('div', { class: 'side' }, h('b', {}, title), ...lines.map((l) => h('span', {}, l)));
     const opt = (title, desc, run, cls = '') => h('button', { class: 'opt ' + cls, onclick: () => { close(); run(); } }, h('b', {}, title), h('span', {}, desc));
-    modal.append(h('h2', {}, `Konflikt: ${row.name}`),
-      h('p', {}, 'Ten świat zmieniono i na tym komputerze, i w chmurze (albo nie wiadomo, która wersja jest nowsza). Launcher nigdy nie łączy dwóch wersji świata automatycznie – wybierz, co zachować. Żadna opcja nie kasuje danych bezpowrotnie.'),
+    modal.append(h('h2', {}, `Conflict: ${row.name}`),
+      h('p', {}, 'This world was changed both on this computer and in the cloud (or it is unclear which version is newer). The launcher never merges two versions of a world automatically – choose what to keep. No option deletes data permanently.'),
       h('div', { class: 'sides' },
-        side('Ten komputer', [`${row.lfiles} plików · ${fmtBytes(row.lsize)}`, `Zmieniono: ${fmtWhen(row.lmtime)}`]),
-        side('GitHub', [`${row.rfiles} plików · ${fmtBytes(row.rsize)}`, row.meta ? `Z komputera „${row.meta.device?.name || '?'}”` : '', row.meta ? fmtWhen(Date.parse(row.meta.time)) : ''].filter(Boolean))),
-      opt('Zachowaj obie wersje', `Pobiorę wersję z chmury jako osobny świat „${row.name} (GitHub …)”. Twoja lokalna zostaje nietknięta. Potem sam zdecydujesz, którą wysłać.`, () => svPull(row, { copy: true }), 'rec'),
-      opt('Użyj wersji z chmury', 'Lokalna wersja trafi do kopii zapasowej i zostanie zastąpiona wersją z GitHub.', () => svConfirmReplace(row)),
-      opt('Użyj wersji z tego komputera', 'Wyślę ją na GitHub jako nowy commit. Wersja z chmury zostaje w historii repozytorium (można ją odzyskać).', () => askModal({ title: 'Nadpisać wersję w chmurze?', body: ['Wersja z GitHub zostanie zastąpiona wersją z tego komputera. Stara wersja pozostanie w historii commitów repozytorium.'], confirm: 'Wyślij i nadpisz', onConfirm: () => svPush([row.key], [row.key]) })),
-      h('div', { class: 'foot' }, h('button', { class: 'btn ghost', onclick: close }, 'Zamknij')));
+        side('This computer', [`${row.lfiles} ${plural(row.lfiles, 'file', 'files')} · ${fmtBytes(row.lsize)}`, `Changed: ${fmtWhen(row.lmtime)}`]),
+        side('GitHub', [`${row.rfiles} ${plural(row.rfiles, 'file', 'files')} · ${fmtBytes(row.rsize)}`, row.meta ? `From the computer “${row.meta.device?.name || '?'}”` : '', row.meta ? fmtWhen(Date.parse(row.meta.time)) : ''].filter(Boolean))),
+      opt('Keep both versions', `I will download the cloud version as a separate world “${row.name} (GitHub …)”. Your local one stays untouched. You then decide which one to upload.`, () => svPull(row, { copy: true }), 'rec'),
+      opt('Use the cloud version', 'The local version is backed up and replaced with the GitHub version.', () => svConfirmReplace(row)),
+      opt('Use the version from this computer', 'I will upload it to GitHub as a new commit. The cloud version stays in the repository history (it can be recovered).', () => askModal({ title: 'Overwrite the cloud version?', body: ['The GitHub version will be replaced with the version from this computer. The old version stays in the repository’s commit history.'], confirm: 'Upload and overwrite', onConfirm: () => svPush([row.key], [row.key]) })),
+      h('div', { class: 'foot' }, h('button', { class: 'btn ghost', onclick: close }, 'Close')));
   });
 }
 function svConfirmReplace(row) {
   const inst = instById(row.instId) || { name: row.instName, mcVersion: row.instMc };
   const mismatch = row.meta?.mc && inst.mcVersion && row.meta.mc !== inst.mcVersion;
-  askModal({ title: 'Zastąpić lokalny świat?', body: [`Lokalna wersja „${row.name}” trafi do kopii zapasowej (${fmtBytes(row.lsize)}), a na jej miejsce zostanie pobrana wersja z GitHub.`,
-    mismatch ? h('div', { class: 'notice glass err' }, svg('alert'), h('p', {}, `Świat zapisano w Minecrafcie ${row.meta.mc}, a instancja to ${inst.mcVersion}.`)) : null].filter(Boolean),
-  confirm: 'Zastąp', danger: true, extra: mismatch ? 'Rozumiem ryzyko niezgodnej wersji' : null,
+  askModal({ title: 'Replace the local world?', body: [`The local version of “${row.name}” will be backed up (${fmtBytes(row.lsize)}) and the GitHub version downloaded in its place.`,
+    mismatch ? h('div', { class: 'notice glass err' }, svg('alert'), h('p', {}, `The world was saved in Minecraft ${row.meta.mc}, but the instance is ${inst.mcVersion}.`)) : null].filter(Boolean),
+  confirm: 'Replace', danger: true, extra: mismatch ? 'I understand the risk of a version mismatch' : null,
   onConfirm: () => svPull(row, { confirmOverwrite: true, allowVersionMismatch: mismatch }) });
 }
 
 function svPushAction(row) {
   const go = () => svPush([row.key]);
   if ((row.push?.bytes || row.lsize) > BIG_BYTES) {
-    askModal({ title: 'Duża wysyłka', body: [`Do wysłania: ${fmtBytes(row.push?.bytes || row.lsize)}. GitHub ma limity rozmiaru repozytoriów (zalecane do kilku GB), a wysyłka może potrwać dłuższą chwilę. Kontynuować?`], confirm: 'Wyślij', onConfirm: go });
+    askModal({ title: 'Large upload', body: [`To upload: ${fmtBytes(row.push?.bytes || row.lsize)}. GitHub limits repository sizes (a few GB is recommended) and the upload may take a while. Continue?`], confirm: 'Upload', onConfirm: go });
   } else go();
 }
 
@@ -1239,21 +1241,21 @@ function svMismatch(row) {
   return Boolean(row.meta?.mc && (inst?.mcVersion || row.instMc) && row.meta.mc !== (inst?.mcVersion || row.instMc));
 }
 
-/** Jedno kliknięcie: co zrobić z tym światem. */
+/** One click: what to do with this world. */
 function svPlan(row) {
-  const who = row.meta?.device?.name ? `„${row.meta.device.name}”` : 'chmury';
+  const who = row.meta?.device?.name ? `“${row.meta.device.name}”` : 'the cloud';
   const when = row.meta?.time ? fmtWhen(Date.parse(row.meta.time)) : '';
   switch (row.state) {
-    case 'local_only': return { dir: 'up', text: `Nowy świat – jeszcze go nie ma w chmurze · ${fmtBytes(row.lsize)}`, label: 'Wyślij', run: () => svPushAction(row) };
-    case 'push': return { dir: 'up', text: `${row.push.files} ${plural(row.push.files, 'zmieniony plik', 'zmienione pliki', 'zmienionych plików')} (${fmtBytes(row.push.bytes)}) do wysłania`, label: 'Wyślij', run: () => svPushAction(row) };
-    case 'pull': return { dir: 'down', text: `Nowsza wersja z ${who}${when ? ', ' + when : ''} · ${row.pull.files} ${plural(row.pull.files, 'plik', 'pliki', 'plików')} (${fmtBytes(row.pull.bytes)})`, label: 'Pobierz', run: () => svPullQuick(row) };
-    case 'remote_only': return { dir: 'down', text: `Jest tylko w chmurze · ${fmtBytes(row.rsize)}${row.meta?.device?.name ? ' · z ' + who : ''}`, label: 'Pobierz', run: () => (row.instId ? svPullQuick(row) : svInstancePicker(row, (id) => svConfirmPull(row, id))) };
-    case 'conflict': return { dir: 'conflict', text: 'Zmieniony na obu komputerach – wybierz, którą wersję zachować', label: 'Rozwiąż', run: () => svConflict(row) };
-    case 'synced': return { dir: 'ok', text: `Aktualny${row.lastSynced ? ' · synchronizacja ' + fmtWhen(row.lastSynced) : ''}`, label: '', run: null };
-    default: return { dir: 'none', text: row.local ? `${fmtBytes(row.lsize)} · ${row.lfiles} ${plural(row.lfiles, 'plik', 'pliki', 'plików')}` : '', label: '', run: null };
+    case 'local_only': return { dir: 'up', text: `New world – not in the cloud yet · ${fmtBytes(row.lsize)}`, label: 'Upload', run: () => svPushAction(row) };
+    case 'push': return { dir: 'up', text: `${row.push.files} changed ${plural(row.push.files, 'file', 'files')} (${fmtBytes(row.push.bytes)}) to upload`, label: 'Upload', run: () => svPushAction(row) };
+    case 'pull': return { dir: 'down', text: `Newer version from ${who}${when ? ', ' + when : ''} · ${row.pull.files} ${plural(row.pull.files, 'file', 'files')} (${fmtBytes(row.pull.bytes)})`, label: 'Download', run: () => svPullQuick(row) };
+    case 'remote_only': return { dir: 'down', text: `Only in the cloud · ${fmtBytes(row.rsize)}${row.meta?.device?.name ? ' · from ' + who : ''}`, label: 'Download', run: () => (row.instId ? svPullQuick(row) : svInstancePicker(row, (id) => svConfirmPull(row, id))) };
+    case 'conflict': return { dir: 'conflict', text: 'Changed on both computers – choose which version to keep', label: 'Resolve', run: () => svConflict(row) };
+    case 'synced': return { dir: 'ok', text: `Up to date${row.lastSynced ? ' · synced ' + fmtWhen(row.lastSynced) : ''}`, label: '', run: null };
+    default: return { dir: 'none', text: row.local ? `${fmtBytes(row.lsize)} · ${row.lfiles} ${plural(row.lfiles, 'file', 'files')}` : '', label: '', run: null };
   }
 }
-/** Pobranie bez dodatkowych pytań, gdy nic lokalnego nie zginie (backup i tak powstaje). Niezgodna wersja MC → pytamy. */
+/** Download without extra questions when nothing local is lost (a backup is made anyway). Mismatched MC version → we ask. */
 function svPullQuick(row) {
   if (svMismatch(row)) return svConfirmPull(row, row.instId);
   return svPull(row, { instId: row.instId });
@@ -1263,12 +1265,12 @@ function svRow(row) {
   const pl = svPlan(row);
   const icon = { up: 'arrow-up', down: 'arrow-down', conflict: 'alert', ok: 'check', none: 'cloud-sync' }[pl.dir];
   const items = [];
-  if (row.instId) items.push({ icon: 'folder', label: 'Otwórz folder zapisów', run: () => call('instance:folder', { id: row.instId, sub: 'saves' }).catch(() => {}) });
-  if (row.local && row.remote && row.state !== 'conflict') items.push({ icon: 'cloud-up', label: 'Wymuś wysłanie mojej wersji', run: () => askModal({ title: 'Nadpisać wersję w chmurze?', body: ['Wersja z GitHub zostanie zastąpiona wersją z tego komputera. Stara pozostaje w historii commitów.'], confirm: 'Wyślij i nadpisz', onConfirm: () => svPush([row.key], [row.key]) }) });
-  if (row.remote) items.push({ icon: 'trash', label: 'Usuń z chmury…', danger: true, run: () => askModal({ title: 'Usunąć świat z GitHub?', body: [`„${row.name}” zniknie z bieżącej wersji repozytorium. Twoja lokalna kopia zostaje, a dane pozostają w historii commitów na GitHubie.`], confirm: 'Usuń z chmury', danger: true, onConfirm: async () => { try { await call('sync:deleteRemote', { key: row.key }, { quiet: true }); toast('Usunięto z chmury.', 'ok'); } catch (e) { toast(e.message, 'error'); } await svRefresh(false); } }) });
-  const more = items.length ? h('button', { class: 'btn icon-btn ghost', 'aria-label': 'Więcej', title: 'Więcej', onclick: (e) => openMenu(e.currentTarget, items) }, svg('more')) : null;
+  if (row.instId) items.push({ icon: 'folder', label: 'Open saves folder', run: () => call('instance:folder', { id: row.instId, sub: 'saves' }).catch(() => {}) });
+  if (row.local && row.remote && row.state !== 'conflict') items.push({ icon: 'cloud-up', label: 'Force upload of my version', run: () => askModal({ title: 'Overwrite the cloud version?', body: ['The GitHub version will be replaced with the version from this computer. The old one stays in the commit history.'], confirm: 'Upload and overwrite', onConfirm: () => svPush([row.key], [row.key]) }) });
+  if (row.remote) items.push({ icon: 'trash', label: 'Delete from cloud…', danger: true, run: () => askModal({ title: 'Delete the world from GitHub?', body: [`“${row.name}” will disappear from the current version of the repository. Your local copy stays, and the data remains in the commit history on GitHub.`], confirm: 'Delete from cloud', danger: true, onConfirm: async () => { try { await call('sync:deleteRemote', { key: row.key }, { quiet: true }); toast('Deleted from the cloud.', 'ok'); } catch (e) { toast(e.message, 'error'); } await svRefresh(false); } }) });
+  const more = items.length ? h('button', { class: 'btn icon-btn ghost', 'aria-label': 'More', title: 'More', onclick: (e) => openMenu(e.currentTarget, items) }, svg('more')) : null;
   const sub = [row.instName, row.instMc].filter(Boolean).join(' · ');
-  const warn = row.bad ? 'W chmurze są pliki o niebezpiecznych nazwach – pobieranie zablokowane.' : row.local && row.valid === false ? 'Brak pliku level.dat – to może nie być świat.' : '';
+  const warn = row.bad ? 'The cloud contains files with unsafe names – download blocked.' : row.local && row.valid === false ? 'No level.dat file – this may not be a world.' : '';
   return h('div', { class: `wrow glass s-${row.state}` },
     h('div', { class: 'wdir' }, svg(icon)),
     h('div', { class: 'winfo' }, h('b', { title: row.name }, row.name), h('span', { title: sub }, sub), h('span', { class: 'what', title: pl.text }, warn || pl.text)),
@@ -1278,7 +1280,7 @@ function svRow(row) {
 async function svPushAll(rows) {
   const keys = rows.filter((r) => r.state === 'push' || r.state === 'local_only').map((r) => r.key);
   const bytes = rows.filter((r) => keys.includes(r.key)).reduce((a, r) => a + (r.push?.bytes || r.lsize || 0), 0);
-  if (bytes > BIG_BYTES) return askModal({ title: 'Duża wysyłka', body: [`Do wysłania: ${fmtBytes(bytes)}. Może to potrwać dłuższą chwilę. Kontynuować?`], confirm: 'Wyślij', onConfirm: () => svPush(keys) });
+  if (bytes > BIG_BYTES) return askModal({ title: 'Large upload', body: [`To upload: ${fmtBytes(bytes)}. This may take a while. Continue?`], confirm: 'Upload', onConfirm: () => svPush(keys) });
   return svPush(keys);
 }
 async function svPullAll(rows) {
@@ -1286,11 +1288,11 @@ async function svPullAll(rows) {
   let ok = 0;
   for (const r of list) {
     try { await call('sync:pull', { key: r.key, instId: r.instId, mode: 'replace', confirmOverwrite: false, allowVersionMismatch: false }, { quiet: true }); ok++; }
-    catch (e) { if (e.cancelled) { toast('Anulowano.', 'warn'); break; } toast(`„${r.name}”: ${e.message.replace(/^LOCAL_CHANGES: /, '')}`, 'error'); }
+    catch (e) { if (e.cancelled) { toast('Cancelled.', 'warn'); break; } toast(`“${r.name}”: ${e.message.replace(/^LOCAL_CHANGES: /, '')}`, 'error'); }
   }
-  if (ok) toast(`Pobrano ${ok} ${plural(ok, 'świat', 'światy', 'światów')}.`, 'ok');
+  if (ok) toast(`Downloaded ${ok} ${plural(ok, 'world', 'worlds')}.`, 'ok');
   const skipped = rows.filter((r) => (r.state === 'pull' || r.state === 'remote_only') && !list.includes(r)).length;
-  if (skipped) toast(`${skipped} ${plural(skipped, 'świat wymaga', 'światy wymagają', 'światów wymaga')} Twojej decyzji (wybór instancji lub inna wersja Minecrafta).`, 'warn');
+  if (skipped) toast(`${skipped} ${plural(skipped, 'world needs', 'worlds need')} your decision (choosing an instance or a different Minecraft version).`, 'warn');
   await svRefresh(false);
 }
 
@@ -1302,41 +1304,41 @@ function viewSaves() {
   const up = rows.filter((r) => r.state === 'push' || r.state === 'local_only');
   const down = rows.filter((r) => r.state === 'pull' || r.state === 'remote_only');
   const bad = rows.filter((r) => r.state === 'conflict');
-  const refresh = h('button', { class: 'btn', 'data-idle': 'game', onclick: () => { SV.at = Date.now(); svRefresh(true); } }, svg('refresh'), 'Odśwież');
-  root.append(pageHead('Zapisy', 'Twoje światy z wszystkich instancji. Wysyłaj je do prywatnego repozytorium GitHub i graj dalej na innym komputerze.', svConnected() ? refresh : null));
+  const refresh = h('button', { class: 'btn', 'data-idle': 'game', onclick: () => { SV.at = Date.now(); svRefresh(true); } }, svg('refresh'), 'Refresh');
+  root.append(pageHead('Saves', 'Your worlds from all instances. Upload them to a private GitHub repository and keep playing on another computer.', svConnected() ? refresh : null));
 
   if (!svConnected()) {
     root.append(h('div', { class: 'sync-hero glass' }, h('div', { class: 'big-ic' }, svg('cloud-up')),
-      h('div', { class: 'grow' }, h('h2', {}, 'Synchronizacja jest wyłączona'), h('p', {}, 'Dodaj nazwę użytkownika i token GitHub – launcher założy prywatne repozytorium na Twoje światy.')),
-      h('button', { class: 'btn primary', onclick: () => { S.settingsTab = 'sync'; setView('settings'); } }, 'Skonfiguruj')));
+      h('div', { class: 'grow' }, h('h2', {}, 'Sync is turned off'), h('p', {}, 'Add your GitHub username and token – the launcher creates a private repository for your worlds.')),
+      h('button', { class: 'btn primary', onclick: () => { S.settingsTab = 'sync'; setView('settings'); } }, 'Set up')));
   } else {
     const c = S.config;
     let heroCls = '', title, text;
-    if (SV.error) { heroCls = 'bad'; title = 'Nie udało się sprawdzić chmury'; text = SV.error; }
-    else if (SV.loading && !SV.status) { title = 'Sprawdzam chmurę…'; text = 'Porównuję światy z repozytorium.'; }
-    else if (!SV.status) { title = 'Zapisy'; text = 'Kliknij Odśwież, aby porównać z chmurą.'; }
-    else if (!up.length && !down.length && !bad.length) { title = 'Wszystko jest zsynchronizowane'; text = 'Możesz spokojnie przesiąść się na drugi komputer.'; }
-    else { heroCls = 'attn'; title = bad.length ? 'Są światy wymagające decyzji' : 'Czeka synchronizacja'; text = 'Poniżej widzisz, co zostanie wysłane lub pobrane. Każdy świat synchronizujesz jednym kliknięciem.'; }
+    if (SV.error) { heroCls = 'bad'; title = 'Could not check the cloud'; text = SV.error; }
+    else if (SV.loading && !SV.status) { title = 'Checking the cloud…'; text = 'Comparing worlds with the repository.'; }
+    else if (!SV.status) { title = 'Saves'; text = 'Click Refresh to compare with the cloud.'; }
+    else if (!up.length && !down.length && !bad.length) { title = 'Everything is in sync'; text = 'You can safely switch to your other computer.'; }
+    else { heroCls = 'attn'; title = bad.length ? 'Some worlds need a decision' : 'Sync pending'; text = 'Below you can see what will be uploaded or downloaded. Each world is synced with one click.'; }
     root.append(h('div', { class: `sync-hero glass ${heroCls}` },
       h('div', { class: 'big-ic' }, SV.loading ? h('span', { class: 'spinner', style: 'margin:0;width:26px;height:26px' }) : svg(SV.error ? 'alert' : heroCls ? 'cloud-sync' : 'check')),
       h('div', { class: 'grow' }, h('h2', {}, title), h('p', {}, text),
-        h('div', { class: 'chips' }, chip(`${c.githubUser}/${c.githubRepo}`, 'accent'), chip('prywatne ✓', 'diamond'), chip(`Komputer: ${c.deviceName || 'ten'}`),
-          up.length ? chip(`↑ ${up.length} do wysłania`, 'accent') : null, down.length ? chip(`↓ ${down.length} do pobrania`, 'diamond') : null, bad.length ? chip(`${bad.length} ${plural(bad.length, 'konflikt', 'konflikty', 'konfliktów')}`, 'warn') : null)),
+        h('div', { class: 'chips' }, chip(`${c.githubUser}/${c.githubRepo}`, 'accent'), chip('private ✓', 'diamond'), chip(`Computer: ${c.deviceName || 'this one'}`),
+          up.length ? chip(`↑ ${up.length} to upload`, 'accent') : null, down.length ? chip(`↓ ${down.length} to download`, 'diamond') : null, bad.length ? chip(`${bad.length} ${plural(bad.length, 'conflict', 'conflicts')}`, 'warn') : null)),
       h('div', { class: 'line wrap' },
-        down.length ? h('button', { class: 'btn', 'data-idle': 'game', onclick: () => svPullAll(svRows()) }, svg('arrow-down'), `Pobierz wszystko (${down.length})`) : null,
-        up.length ? h('button', { class: 'btn primary', 'data-idle': 'game', onclick: () => svPushAll(svRows()) }, svg('arrow-up'), `Wyślij wszystko (${up.length})`) : null)));
-    if (S.running) root.append(h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, 'Gra jest uruchomiona – synchronizacja jest zablokowana, dopóki jej nie zamkniesz.')));
+        down.length ? h('button', { class: 'btn', 'data-idle': 'game', onclick: () => svPullAll(svRows()) }, svg('arrow-down'), `Download all (${down.length})`) : null,
+        up.length ? h('button', { class: 'btn primary', 'data-idle': 'game', onclick: () => svPushAll(svRows()) }, svg('arrow-up'), `Upload all (${up.length})`) : null)));
+    if (S.running) root.append(h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, 'The game is running – sync is blocked until you close it.')));
   }
 
   if (!rows.length) {
-    if (!SV.loading) root.append(h('div', { class: 'empty glass' }, h('div', { class: 'gem' }, svg('cloud-up')), h('h2', {}, 'Nie ma jeszcze żadnych światów'), h('p', {}, 'Zagraj w dowolnej instancji – świat pojawi się tutaj i będzie można go zsynchronizować.')));
+    if (!SV.loading) root.append(h('div', { class: 'empty glass' }, h('div', { class: 'gem' }, svg('cloud-up')), h('h2', {}, 'No worlds yet'), h('p', {}, 'Play in any instance – the world will show up here and can then be synced.')));
     return root;
   }
   const order = { conflict: 0, pull: 1, remote_only: 1, push: 2, local_only: 2, unknown: 3, synced: 4 };
   const groups = new Map();
   for (const r of rows) { const k = r.instName || '—'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
   for (const [name, list] of groups) {
-    root.append(h('h2', { class: 'sv-group' }, name, h('small', {}, ` · ${list.length} ${plural(list.length, 'świat', 'światy', 'światów')}`)),
+    root.append(h('h2', { class: 'sv-group' }, name, h('small', {}, ` · ${list.length} ${plural(list.length, 'world', 'worlds')}`)),
       h('div', { class: 'wlist' }, ...list.sort((a, b) => (order[a.state] - order[b.state]) || ((b.lmtime || 0) - (a.lmtime || 0))).map(svRow)));
   }
   return root;
@@ -1344,152 +1346,152 @@ function viewSaves() {
 
 function githubPanel() {
   const cfg = S.config;
-  const user = h('input', { class: 'field', value: cfg.githubUser || '', placeholder: 'Nazwa użytkownika GitHub', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Użytkownik GitHub' });
-  const repo = h('input', { class: 'field', value: cfg.githubRepo || 'glass-launcher-saves', placeholder: 'Nazwa repozytorium', spellcheck: 'false', 'aria-label': 'Repozytorium' });
-  const token = h('input', { class: 'field', type: 'password', placeholder: cfg.githubConnected ? '•••••••• zapisany (puste = bez zmian)' : 'Wklej token (PAT)', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Token GitHub' });
-  const device = h('input', { class: 'field', value: cfg.deviceName || '', placeholder: 'Nazwa tego komputera, np. PC-dom', maxlength: 40, 'aria-label': 'Nazwa komputera' });
+  const user = h('input', { class: 'field', value: cfg.githubUser || '', placeholder: 'GitHub username', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'GitHub user' });
+  const repo = h('input', { class: 'field', value: cfg.githubRepo || 'glass-launcher-saves', placeholder: 'Repository name', spellcheck: 'false', 'aria-label': 'Repository' });
+  const token = h('input', { class: 'field', type: 'password', placeholder: cfg.githubConnected ? '•••••••• saved (empty = unchanged)' : 'Paste token (PAT)', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'GitHub token' });
+  const device = h('input', { class: 'field', value: cfg.deviceName || '', placeholder: 'Name of this computer, e.g. Home-PC', maxlength: 40, 'aria-label': 'Computer name' });
   const msg = h('div', { class: 'sv-msg' });
   const doConnect = async (makePrivate) => {
     msg.replaceChildren();
-    btn.disabled = true; btn.textContent = 'Łączę…';
+    btn.disabled = true; btn.textContent = 'Connecting…';
     try {
       const r = await call('sync:connect', { user: user.value, repo: repo.value, token: token.value, deviceName: device.value, makePrivate }, { quiet: true });
       S.config = r.config; SV.status = null; SV.started = false;
-      toast(r.result.created ? 'Połączono – utworzyłem prywatne repozytorium.' : 'Połączono z repozytorium (prywatne ✓).', 'ok');
+      toast(r.result.created ? 'Connected – I created a private repository.' : 'Connected to the repository (private ✓).', 'ok');
       renderRail(); renderView();
     } catch (e) {
-      btn.disabled = false; btn.textContent = cfg.githubConnected ? 'Zapisz i sprawdź' : 'Połącz';
+      btn.disabled = false; btn.textContent = cfg.githubConnected ? 'Save and check' : 'Connect';
       const pub = /^PUBLIC_REPO:/.test(e.message);
       msg.replaceChildren(h('div', { class: 'notice glass err' }, svg('alert'), h('p', {}, e.message.replace(/^PUBLIC_REPO: /, '')),
-        pub ? h('button', { class: 'btn', onclick: () => doConnect(true) }, 'Ustaw jako prywatne') : null));
+        pub ? h('button', { class: 'btn', onclick: () => doConnect(true) }, 'Make private') : null));
     }
   };
-  const btn = h('button', { class: 'btn primary', onclick: () => doConnect(false) }, cfg.githubConnected ? 'Zapisz i sprawdź' : 'Połącz');
+  const btn = h('button', { class: 'btn primary', onclick: () => doConnect(false) }, cfg.githubConnected ? 'Save and check' : 'Connect');
   return h('section', { class: 'panel glass' },
-    h('h2', {}, 'Synchronizacja zapisów (GitHub)'),
-    h('p', { class: 'desc' }, 'Światy trafiają do PRYWATNEGO repozytorium na Twoim koncie. Launcher odmówi pracy z repozytorium publicznym. Cała komunikacja idzie przez Chromium (WebView2), a token jest zapisany tylko w folderze launchera' + ' (w Windows zaszyfrowany kontem użytkownika).'),
-    cfg.githubConnected ? h('div', { class: 'chips' }, chip('Połączono', 'diamond'), chip(`${cfg.githubUser}/${cfg.githubRepo}`, 'accent')) : null,
-    h('div', {}, h('label', { class: 'lbl' }, 'Użytkownik'), user),
-    h('div', {}, h('label', { class: 'lbl' }, 'Repozytorium (utworzę je jako prywatne, jeśli nie istnieje)'), repo),
-    h('div', {}, h('label', { class: 'lbl' }, 'Token dostępu (PAT)'), token),
-    h('div', {}, h('label', { class: 'lbl' }, 'Nazwa tego komputera (widoczna przy wersjach w chmurze)'), device),
+    h('h2', {}, 'Save sync (GitHub)'),
+    h('p', { class: 'desc' }, 'Worlds go to a PRIVATE repository on your account. The launcher refuses to work with a public repository. All traffic goes through Chromium (WebView2), and the token is stored only in the launcher folder' + ' (encrypted with your Windows account).'),
+    cfg.githubConnected ? h('div', { class: 'chips' }, chip('Connected', 'diamond'), chip(`${cfg.githubUser}/${cfg.githubRepo}`, 'accent')) : null,
+    h('div', {}, h('label', { class: 'lbl' }, 'User'), user),
+    h('div', {}, h('label', { class: 'lbl' }, 'Repository (created as private if it does not exist)'), repo),
+    h('div', {}, h('label', { class: 'lbl' }, 'Access token (PAT)'), token),
+    h('div', {}, h('label', { class: 'lbl' }, 'Name of this computer (shown next to cloud versions)'), device),
     msg,
     h('div', { class: 'line wrap' }, btn,
-      cfg.githubConnected ? h('button', { class: 'btn', onclick: async () => { try { S.config = await call('sync:disconnect'); SV.status = null; toast('Odłączono. Token usunięty z launchera; światy i repozytorium bez zmian.', 'ok'); renderRail(); renderView(); } catch {} } }, 'Odłącz i usuń token') : null,
-      h('button', { class: 'btn', onclick: () => call('sync:openBackups').catch(() => {}) }, svg('folder'), 'Folder kopii zapasowych')),
-    h('details', { class: 'help' }, h('summary', {}, 'Jak zdobyć token?'),
+      cfg.githubConnected ? h('button', { class: 'btn', onclick: async () => { try { S.config = await call('sync:disconnect'); SV.status = null; toast('Disconnected. The token was removed from the launcher; worlds and the repository are unchanged.', 'ok'); renderRail(); renderView(); } catch {} } }, 'Disconnect and remove token') : null,
+      h('button', { class: 'btn', onclick: () => call('sync:openBackups').catch(() => {}) }, svg('folder'), 'Backups folder')),
+    h('details', { class: 'help' }, h('summary', {}, 'How do I get a token?'),
       h('ol', { class: 'steps' },
         h('li', {}, 'GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.'),
-        h('li', {}, 'Repository access: „All repositories” (launcher sam założy repo) albo „Only select repositories” – wtedy najpierw utwórz puste PRYWATNE repozytorium i wybierz je.'),
-        h('li', {}, 'Permissions → Repository: Administration = Read and write, Contents = Read and write. (Klasyczny token: zakres „repo”.)'),
-        h('li', {}, 'Wklej token powyżej i kliknij „Połącz”. Na drugim komputerze zrób to samo z tym samym użytkownikiem i repozytorium.')),
-      h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn small', onclick: () => api.invoke('shell:external', { url: 'https://github.com/settings/personal-access-tokens/new' }) }, svg('external'), 'Utwórz token na GitHub'))));
+        h('li', {}, 'Repository access: “All repositories” (the launcher creates the repo itself) or “Only select repositories” – then first create an empty PRIVATE repository and select it.'),
+        h('li', {}, 'Permissions → Repository: Administration = Read and write, Contents = Read and write. (Classic token: the “repo” scope.)'),
+        h('li', {}, 'Paste the token above and click “Connect”. On your other computer do the same with the same user and repository.')),
+      h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn small', onclick: () => api.invoke('shell:external', { url: 'https://github.com/settings/personal-access-tokens/new' }) }, svg('external'), 'Create a token on GitHub'))));
 }
 
-// ---------------------------------------------------------------- widok: ustawienia
+// ---------------------------------------------------------------- view: settings
 function viewSettings() {
   const cfg = S.config;
-  const acc = cfg.account || { type: 'offline', name: 'Gracz' };
+  const acc = cfg.account || { type: 'offline', name: 'Player' };
   const isMs = acc.type === 'microsoft';
   const tabs = [
-    { id: 'account', label: 'Konto', icon: 'user' }, { id: 'game', label: 'Gra', icon: 'sliders' }, { id: 'sync', label: 'Zapisy w chmurze', icon: 'cloud-sync' },
-    { id: 'sources', label: 'Źródła paczek', icon: 'compass' }, { id: 'data', label: 'Dane i diagnostyka', icon: 'folder' },
+    { id: 'account', label: 'Account', icon: 'user' }, { id: 'game', label: 'Game', icon: 'sliders' }, { id: 'sync', label: 'Cloud saves', icon: 'cloud-sync' },
+    { id: 'sources', label: 'Pack sources', icon: 'compass' }, { id: 'data', label: 'Data and diagnostics', icon: 'folder' },
   ];
   const cur = tabs.some((t) => t.id === S.settingsTab) ? S.settingsTab : 'account';
   const row = (title, desc, control) => h('div', { class: 'srow' }, h('div', {}, h('b', {}, title), desc ? h('p', {}, desc) : null), control);
 
   const panes = {
     account: () => [
-      h('section', { class: 'panel glass' }, h('h2', {}, 'Konto Microsoft'),
-        h('p', { class: 'desc' }, 'Potrzebne do gry na serwerach online. Do gry jednoosobowej wystarczy nick offline.'),
-        h('div', { class: 'srow' }, h('div', { class: 'line' }, avatarEl(cfg.msProfile?.name || acc.name, 44), h('div', { class: 'grow' }, h('b', {}, cfg.msProfile ? cfg.msProfile.name : 'Niezalogowany'), h('p', {}, cfg.msProfile ? (isMs ? 'Aktywne konto' : 'Zalogowany, aktywny jest nick offline') : 'Tryb offline'))),
+      h('section', { class: 'panel glass' }, h('h2', {}, 'Microsoft account'),
+        h('p', { class: 'desc' }, 'Needed to play on online servers. For single-player an offline nick is enough.'),
+        h('div', { class: 'srow' }, h('div', { class: 'line' }, avatarEl(cfg.msProfile?.name || acc.name, 44), h('div', { class: 'grow' }, h('b', {}, cfg.msProfile ? cfg.msProfile.name : 'Not signed in'), h('p', {}, cfg.msProfile ? (isMs ? 'Active account' : 'Signed in, an offline nick is active') : 'Offline mode'))),
           cfg.msProfile
-            ? h('button', { class: 'btn', onclick: async () => { try { S.config = await call('auth:logout'); renderRail(); renderView(); } catch {} } }, 'Wyloguj')
-            : h('button', { class: 'btn primary', onclick: async () => { try { const r = await call('auth:microsoft'); S.config = r.config; toast(`Zalogowano jako ${r.name}.`, 'ok'); renderRail(); renderView(); } catch {} } }, 'Zaloguj przez Microsoft'))),
-      h('section', { class: 'panel glass' }, h('h2', {}, 'Nicki offline'),
-        h('p', { class: 'desc' }, 'Zapisz kilka nicków i przełączaj je jednym kliknięciem. Tak samo działa menu pod awatarem w lewym panelu.'),
+            ? h('button', { class: 'btn', onclick: async () => { try { S.config = await call('auth:logout'); renderRail(); renderView(); } catch {} } }, 'Sign out')
+            : h('button', { class: 'btn primary', onclick: async () => { try { const r = await call('auth:microsoft'); S.config = r.config; toast(`Signed in as ${r.name}.`, 'ok'); renderRail(); renderView(); } catch {} } }, 'Sign in with Microsoft'))),
+      h('section', { class: 'panel glass' }, h('h2', {}, 'Offline nicks'),
+        h('p', { class: 'desc' }, 'Save several nicks and switch between them with one click. The menu under the avatar in the left rail works the same way.'),
         accountBody(() => renderView(), false)),
     ],
     game: () => {
       const max = Math.max(2048, Math.min(S.totalRam, 32768));
       const rc = rangeControl({ min: 1024, max, step: 512, value: Math.min(cfg.ram || 4096, max), format: fmtGb, onInput: (v) => saveConfig({ ram: v }) });
-      const args = h('input', { class: 'field', value: cfg.javaArgs || '', placeholder: 'Domyślnie: -XX:+UseG1GC …', spellcheck: 'false', 'aria-label': 'Argumenty Javy' });
+      const args = h('input', { class: 'field', value: cfg.javaArgs || '', placeholder: 'Default: -XX:+UseG1GC …', spellcheck: 'false', 'aria-label': 'Java arguments' });
       args.addEventListener('input', () => saveConfig({ javaArgs: args.value }));
-      return [h('section', { class: 'panel glass' }, h('h2', {}, 'Wydajność'),
-        h('div', { class: 'rangebox' }, h('div', { class: 'val' }, h('span', {}, 'Domyślna pamięć RAM'), rc.out), rc.input,
-          h('p', { class: 'desc', style: 'margin:0' }, `Masz ${fmtGb(S.totalRam)} pamięci. Większe paczki zwykle potrzebują 6–8 GB. Każdą instancję można ustawić osobno.`)),
-        h('div', {}, h('label', { class: 'lbl' }, 'Dodatkowe argumenty Javy'), args)),
-      h('section', { class: 'panel glass' }, h('h2', {}, 'Flagi JVM'),
-        h('p', { class: 'desc' }, 'Zoptymalizowany zestaw (G1GC) zmniejsza przycinki w grach z wieloma modami. Gdy dana Java go nie lubi, przełącz na podstawowy. Własne argumenty powyżej mają pierwszeństwo.'),
-        segmented([{ value: 'tuned', label: 'Zoptymalizowane (zalecane)' }, { value: 'basic', label: 'Podstawowe' }], cfg.jvmProfile || 'tuned', async (v) => { try { S.config = await call('config:set', { jvmProfile: v }); renderView(); } catch { /* błąd pokazany */ } })),
-      h('section', { class: 'panel glass' }, h('h2', {}, 'Zachowanie'),
-        row('Zminimalizuj launcher po starcie gry', 'Okno wróci samo, gdy zamkniesz Minecrafta.', toggle(cfg.minimizeOnPlay !== false, (v) => saveConfig({ minimizeOnPlay: v }), 'Zminimalizuj launcher po starcie gry')),
-        row('Język interfejsu / Interface language', 'Komunikaty techniczne z procesu głównego i opisy projektów mogą pozostać w oryginalnym języku.', segmented([{ value: 'pl', label: 'Polski' }, { value: 'en', label: 'English' }], cfg.lang || 'pl', async (v) => { try { S.config = await call('config:set', { lang: v }); window.I18N && window.I18N.set(v); renderRail(); renderView(); } catch { /* błąd pokazany */ } })))];
+      return [h('section', { class: 'panel glass' }, h('h2', {}, 'Performance'),
+        h('div', { class: 'rangebox' }, h('div', { class: 'val' }, h('span', {}, 'Default RAM'), rc.out), rc.input,
+          h('p', { class: 'desc', style: 'margin:0' }, `You have ${fmtGb(S.totalRam)} of memory. Larger modpacks usually need 6–8 GB. Each instance can be set separately.`)),
+        h('div', {}, h('label', { class: 'lbl' }, 'Additional Java arguments'), args)),
+      h('section', { class: 'panel glass' }, h('h2', {}, 'JVM flags'),
+        h('p', { class: 'desc' }, 'The optimized set (G1GC) reduces stutter in heavily modded games. If a particular Java does not like it, switch to basic. Your own arguments above take precedence.'),
+        segmented([{ value: 'tuned', label: 'Optimized (recommended)' }, { value: 'basic', label: 'Basic' }], cfg.jvmProfile || 'tuned', async (v) => { try { S.config = await call('config:set', { jvmProfile: v }); renderView(); } catch { /* error already shown */ } })),
+      h('section', { class: 'panel glass' }, h('h2', {}, 'Behavior'),
+        row('Minimize the launcher when the game starts', 'The window comes back by itself when you close Minecraft.', toggle(cfg.minimizeOnPlay !== false, (v) => saveConfig({ minimizeOnPlay: v }), 'Minimize the launcher when the game starts')),
+        row('Interface language', 'Technical messages from the backend and project descriptions may stay in their original language.', segmented([{ value: 'pl', label: 'Polski' }, { value: 'en', label: 'English' }], cfg.lang || defaultLang(), async (v) => { try { S.config = await call('config:set', { lang: v }); window.I18N && window.I18N.set(v); renderRail(); renderView(); } catch { /* error already shown */ } })))];
     },
     sync: () => [githubPanel()],
     sources: () => {
-      const key = h('input', { class: 'field', type: 'password', value: cfg.curseforgeApiKey || '', placeholder: 'Wklej klucz API', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Klucz API CurseForge' });
-      const eye = h('button', { class: 'btn icon-btn', type: 'button', 'aria-label': 'Pokaż lub ukryj klucz', onclick: () => { key.type = key.type === 'password' ? 'text' : 'password'; } }, svg('eye'));
+      const key = h('input', { class: 'field', type: 'password', value: cfg.curseforgeApiKey || '', placeholder: 'Paste API key', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'CurseForge API key' });
+      const eye = h('button', { class: 'btn icon-btn', type: 'button', 'aria-label': 'Show or hide key', onclick: () => { key.type = key.type === 'password' ? 'text' : 'password'; } }, svg('eye'));
       return [
-        h('section', { class: 'panel glass' }, h('h2', {}, 'Modrinth'), h('p', { class: 'desc' }, 'Działa od razu, bez klucza i bez konfiguracji.'), h('div', {}, chip('Gotowe', 'diamond'))),
+        h('section', { class: 'panel glass' }, h('h2', {}, 'Modrinth'), h('p', { class: 'desc' }, 'Works right away, with no key and no setup.'), h('div', {}, chip('Ready', 'diamond'))),
         h('section', { class: 'panel glass' }, h('h2', {}, 'CurseForge'),
-          h('p', { class: 'desc' }, 'Potrzebny tylko do przeglądania CurseForge. Klucz jest darmowy i zapisuje się wyłącznie w folderze launchera.'),
+          h('p', { class: 'desc' }, 'Only needed for browsing CurseForge. The key is free and is stored only in the launcher folder.'),
           h('div', { class: 'line' }, h('div', { class: 'grow' }, key), eye),
           h('div', { class: 'line wrap' },
-            h('button', { class: 'btn primary', onclick: async () => { try { S.config = await call('config:set', { curseforgeApiKey: key.value }); toast('Zapisano klucz.', 'ok'); renderRail(); } catch {} } }, 'Zapisz klucz'),
-            h('button', { class: 'btn', onclick: () => api.invoke('shell:external', { url: 'https://console.curseforge.com/' }) }, svg('external'), 'Otwórz konsolę CurseForge')),
-          h('details', { class: 'help' }, h('summary', {}, 'Jak zdobyć klucz?'),
-            h('ol', { class: 'steps' }, h('li', {}, 'Zaloguj się na console.curseforge.com.'), h('li', {}, 'W menu wybierz „API keys”.'), h('li', {}, 'Skopiuj klucz i wklej go powyżej.'))))];
+            h('button', { class: 'btn primary', onclick: async () => { try { S.config = await call('config:set', { curseforgeApiKey: key.value }); toast('Key saved.', 'ok'); renderRail(); } catch {} } }, 'Save key'),
+            h('button', { class: 'btn', onclick: () => api.invoke('shell:external', { url: 'https://console.curseforge.com/' }) }, svg('external'), 'Open the CurseForge console')),
+          h('details', { class: 'help' }, h('summary', {}, 'How do I get a key?'),
+            h('ol', { class: 'steps' }, h('li', {}, 'Sign in at console.curseforge.com.'), h('li', {}, 'In the menu choose “API keys”.'), h('li', {}, 'Copy the key and paste it above.'))))];
     },
     data: () => {
-      const sizes = h('div', { class: 'sizes' }, h('span', { class: 'chip' }, h('span', { class: 'spinner', style: 'width:12px;height:12px;margin:0' }), 'Liczę rozmiar…'));
+      const sizes = h('div', { class: 'sizes' }, h('span', { class: 'chip' }, h('span', { class: 'spinner', style: 'width:12px;height:12px;margin:0' }), 'Calculating size…'));
       api.invoke('storage:size').then((r) => {
         if (!r.ok || S.view !== 'settings') return;
         const d = r.data;
-        sizes.replaceChildren(chip(`Razem ${fmtBytes(d.total)}`, 'accent'), chip(`Instancje ${fmtBytes(d.instances)}`), chip(`Minecraft ${fmtBytes(d.minecraft)}`), chip(`Java ${fmtBytes(d.runtime)}`));
+        sizes.replaceChildren(chip(`Total ${fmtBytes(d.total)}`, 'accent'), chip(`Instances ${fmtBytes(d.instances)}`), chip(`Minecraft ${fmtBytes(d.minecraft)}`), chip(`Java ${fmtBytes(d.runtime)}`));
       });
       const diagBtn = h('button', { class: 'btn primary', onclick: async () => {
-        diagBtn.disabled = true; diagBtn.textContent = 'Testuję…';
+        diagBtn.disabled = true; diagBtn.textContent = 'Testing…';
         setView('console');
-        try { const r = await call('net:diagnose'); toast(r.failed ? `Test zakończony: nieudanych prób: ${r.failed}. Szczegóły w Konsoli.` : 'Wszystkie połączenia działają.', r.failed ? 'warn' : 'ok'); } catch { /* toast pokazany */ }
-      } }, 'Test połączenia');
+        try { const r = await call('net:diagnose'); toast(r.failed ? `Test finished: failed attempts: ${r.failed}. Details in the Console.` : 'All connections work.', r.failed ? 'warn' : 'ok'); } catch { /* toast already shown */ }
+      } }, 'Connection test');
       return [
-        h('section', { class: 'panel glass' }, h('h2', {}, 'Dane launchera'),
-          h('p', { class: 'desc' }, 'Wszystko – Java, Minecraft, mody i światy – leży w jednym folderze obok launchera. Żeby przenieść go na inny komputer lub pendrive, skopiuj cały folder.'),
+        h('section', { class: 'panel glass' }, h('h2', {}, 'Launcher data'),
+          h('p', { class: 'desc' }, 'Everything – Java, Minecraft, mods and worlds – lives in a single folder next to the launcher. To move it to another computer or a USB stick, copy the whole folder.'),
           h('div', { class: 'path' }, S.paths.data || ''), sizes,
-          h('div', {}, h('button', { class: 'btn', onclick: () => call('shell:openData').catch(() => {}) }, svg('folder'), 'Otwórz folder danych'))),
-        h('section', { class: 'panel glass' }, h('h2', {}, 'O launcherze'),
-          h('p', { class: 'desc' }, `Glass Launcher ${S.version || ''}. Aktualizacja podmienia tylko pliki programu – folder data/ zostaje nietknięty.`),
-          (() => { const out = h('span', { class: 'desc', style: 'margin:0' }); const b = h('button', { class: 'btn', onclick: () => checkUpdateNow(b, out) }, 'Sprawdź aktualizacje'); return h('div', { class: 'line wrap' }, b, out); })(),
-          row('Sprawdzaj aktualizacje przy starcie', 'Jedno zapytanie do GitHub po uruchomieniu. Nic nie jest instalowane bez Twojej zgody.', toggle(cfg.checkUpdates !== false, (v) => saveConfig({ checkUpdates: v }), 'Sprawdzaj aktualizacje')),
-          h('div', {}, h('button', { class: 'btn ghost', onclick: () => api.invoke('shell:external', { url: REPO_URL }) }, svg('external'), 'Kod źródłowy na GitHub'))),
-        h('section', { class: 'panel glass' }, h('h2', {}, 'Diagnostyka'),
-          h('p', { class: 'desc' }, 'Gdy wyszukiwanie albo pobieranie nie działa, uruchom test sieci – opisze w Konsoli, co dokładnie zawodzi.'),
-          h('div', { class: 'line wrap' }, diagBtn, h('button', { class: 'btn', onclick: () => call('shell:openLogs').catch(() => {}) }, svg('folder'), 'Folder logów')),
-          row('Szczegółowe logowanie w Konsoli', 'Pokazuje każde żądanie sieciowe. Do pliku logu trafia ono zawsze.', toggle(Boolean(cfg.verboseLog), (v) => saveConfig({ verboseLog: v }), 'Szczegółowe logowanie')))];
+          h('div', {}, h('button', { class: 'btn', onclick: () => call('shell:openData').catch(() => {}) }, svg('folder'), 'Open data folder'))),
+        h('section', { class: 'panel glass' }, h('h2', {}, 'About'),
+          h('p', { class: 'desc' }, `Glass Launcher ${S.version || ''}. Updating replaces only the program files – the data/ folder is left untouched.`),
+          (() => { const out = h('span', { class: 'desc', style: 'margin:0' }); const b = h('button', { class: 'btn', onclick: () => checkUpdateNow(b, out) }, 'Check for updates'); return h('div', { class: 'line wrap' }, b, out); })(),
+          row('Check for updates on startup', 'One request to GitHub after startup. Nothing is installed without your consent.', toggle(cfg.checkUpdates !== false, (v) => saveConfig({ checkUpdates: v }), 'Check for updates')),
+          h('div', {}, h('button', { class: 'btn ghost', onclick: () => api.invoke('shell:external', { url: REPO_URL }) }, svg('external'), 'Source code on GitHub'))),
+        h('section', { class: 'panel glass' }, h('h2', {}, 'Diagnostics'),
+          h('p', { class: 'desc' }, 'When searching or downloading does not work, run the network test – it describes in the Console what exactly fails.'),
+          h('div', { class: 'line wrap' }, diagBtn, h('button', { class: 'btn', onclick: () => call('shell:openLogs').catch(() => {}) }, svg('folder'), 'Logs folder')),
+          row('Verbose logging in the Console', 'Shows every network request. It always goes to the log file.', toggle(Boolean(cfg.verboseLog), (v) => saveConfig({ verboseLog: v }), 'Verbose logging')))];
     },
   };
-  const nav = h('nav', { class: 'set-nav', 'aria-label': 'Sekcje ustawień' }, tabs.map((t) => h('button', { class: cur === t.id ? 'active' : '', onclick: () => { S.settingsTab = t.id; renderView(); } }, svg(t.icon), t.label)));
-  return h('div', {}, pageHead('Ustawienia'), h('div', { class: 'set-layout' }, nav, h('div', { class: 'set-pane fade-swap' }, ...panes[cur]())));
+  const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings sections' }, tabs.map((t) => h('button', { class: cur === t.id ? 'active' : '', onclick: () => { S.settingsTab = t.id; renderView(); } }, svg(t.icon), t.label)));
+  return h('div', {}, pageHead('Settings'), h('div', { class: 'set-layout' }, nav, h('div', { class: 'set-pane fade-swap' }, ...panes[cur]())));
 }
 
-// ---------------------------------------------------------------- pasek zadań
+// ---------------------------------------------------------------- task bar
 let tb = null; // {mode, els}
 const PHASES = [
-  { test: /^Przygotowanie:/, steps: [['Java', 0, .075], ['Loader', .075, .28], ['Pliki Minecrafta', .28, .75], ['Mody', .75, .94], ['Logowanie', .94, 1]] },
-  { test: /^Sprawdzanie plików/, steps: [['Java', 0, .08], ['Loader', .08, .3], ['Pliki Minecrafta', .3, .8], ['Mody', .8, 1]] },
-  { test: /^Instalacja:/, steps: [['Pobranie paczki', 0, .075], ['Java i Minecraft', .075, .6], ['Mody', .6, .95], ['Konfiguracja', .95, 1]] },
-  { test: /^Wysyłanie zapisów/, steps: [['Skanowanie', 0, .1], ['Wysyłanie plików', .1, .8], ['Commit', .8, 1]] },
-  { test: /^Pobieranie zapisu/, steps: [['Łączenie', 0, .05], ['Pobieranie plików', .05, .9], ['Zapisywanie', .9, 1]] },
-  { test: /^Sprawdzanie zapisów/, steps: [['Łączenie z GitHub', 0, .1], ['Porównywanie światów', .1, 1]] },
+  { test: /^Preparing:/, steps: [['Java', 0, .075], ['Loader', .075, .28], ['Minecraft files', .28, .75], ['Mods', .75, .94], ['Signing in', .94, 1]] },
+  { test: /^Verifying files/, steps: [['Java', 0, .08], ['Loader', .08, .3], ['Minecraft files', .3, .8], ['Mods', .8, 1]] },
+  { test: /^Installing:/, steps: [['Downloading the pack', 0, .075], ['Java and Minecraft', .075, .6], ['Mods', .6, .95], ['Configuration', .95, 1]] },
+  { test: /^Uploading saves/, steps: [['Scanning', 0, .1], ['Uploading files', .1, .8], ['Commit', .8, 1]] },
+  { test: /^Downloading save/, steps: [['Connecting', 0, .05], ['Downloading files', .05, .9], ['Saving', .9, 1]] },
+  { test: /^Checking saves/, steps: [['Connecting to GitHub', 0, .1], ['Comparing worlds', .1, 1]] },
 ];
 const fmtSpeed = (bps) => (bps >= 1048576 ? (bps / 1048576).toLocaleString(LOC(), { maximumFractionDigits: 1, minimumFractionDigits: 1 }) + ' MB/s' : Math.max(1, Math.round(bps / 1024)).toLocaleString(LOC()) + ' KB/s');
 const fmtElapsed = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
-/** Karta postępu: tytuł, bieżący krok z nazwą, szczegół od procesu głównego, segmenty kroków, pasek i czas. */
+/** Progress card: title, current step name, detail from the backend, step segments, bar and elapsed time. */
 function taskCard(withTitle = true) {
   const title = h('span', { class: 't-title' });
-  const cancel = h('button', { class: 'btn small', onclick: () => api.invoke('task:cancel') }, 'Anuluj');
+  const cancel = h('button', { class: 'btn small', onclick: () => api.invoke('task:cancel') }, 'Cancel');
   const phaseB = h('b'), phaseS = h('span');
   const steps = h('div', { class: 't-steps' }), names = h('div', { class: 't-names' });
   const fill = h('i'), pct = h('span', { class: 't-pct' });
@@ -1504,7 +1506,7 @@ function taskCard(withTitle = true) {
   const tick = () => {
     if (!last) return;
     const dl = last.speed > 0 ? ` · ↓ ${fmtSpeed(last.speed)}` : '';
-    metaR.textContent = 'Czas: ' + fmtElapsed(Date.now() - t0) + dl + (last.downloaded > 1048576 ? ` · pobrano ${fmtBytes(last.downloaded)}` : '');
+    metaR.textContent = 'Time: ' + fmtElapsed(Date.now() - t0) + dl + (last.downloaded > 1048576 ? ` · downloaded ${fmtBytes(last.downloaded)}` : '');
     metaR.classList.toggle('dl', last.speed > 0);
   };
   const api_ = {
@@ -1513,7 +1515,7 @@ function taskCard(withTitle = true) {
     setQueue(q) {
       queueBox.hidden = !q.length || !withTitle;
       if (queueBox.hidden) return;
-      queueBox.replaceChildren(h('b', {}, `W kolejce (${q.length})`), ...q.map((x) => h('div', { class: 'q-item' }, h('span', { title: x.title }, x.title), h('button', { class: 'btn icon-btn ghost', 'aria-label': 'Usuń z kolejki: ' + x.title, title: 'Usuń z kolejki', onclick: () => api.invoke('queue:cancel', { id: x.id }) }, svg('x')))));
+      queueBox.replaceChildren(h('b', {}, `Queued (${q.length})`), ...q.map((x) => h('div', { class: 'q-item' }, h('span', { title: x.title }, x.title), h('button', { class: 'btn icon-btn ghost', 'aria-label': 'Remove from queue: ' + x.title, title: 'Remove from queue', onclick: () => api.invoke('queue:cancel', { id: x.id }) }, svg('x')))));
     },
     update(t) {
       if (!t) return;
@@ -1533,10 +1535,10 @@ function taskCard(withTitle = true) {
         [...names.children].forEach((e, n) => { e.className = n < idx ? 'done' : n === idx ? 'active' : ''; });
         phaseB.textContent = ph[idx][0];
         phaseS.textContent = t.label || '';
-        metaL.textContent = `Krok ${idx + 1} z ${ph.length}`;
+        metaL.textContent = `Step ${idx + 1} of ${ph.length}`;
       } else {
         steps.replaceChildren(); names.replaceChildren();
-        phaseB.textContent = t.label || 'Trwa…'; phaseS.textContent = '';
+        phaseB.textContent = t.label || 'Working…'; phaseS.textContent = '';
         metaL.textContent = '';
       }
       pct.textContent = p + '%';
@@ -1565,45 +1567,45 @@ function renderTask() {
     else {
       const inst = instById(S.running);
       el.append(h('div', { class: 't-row' },
-        h('span', { class: 't-title grow', style: 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, h('span', { class: 'dot' }), `Gra działa: ${inst ? inst.name : S.running}`),
-        h('button', { class: 'btn small', onclick: () => setView('game') }, svg('gamepad'), 'Pokaż'),
-        h('button', { class: 'btn danger small', onclick: () => call('instance:stop').catch(() => {}) }, svg('stop'), 'Zamknij grę')));
+        h('span', { class: 't-title grow', style: 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, h('span', { class: 'dot' }), `Game running: ${inst ? inst.name : S.running}`),
+        h('button', { class: 'btn small', onclick: () => setView('game') }, svg('gamepad'), 'Show'),
+        h('button', { class: 'btn danger small', onclick: () => call('instance:stop').catch(() => {}) }, svg('stop'), 'Stop game')));
     }
   }
   if (mode === 'task' && tcard) { tcard.update(S.task); tcard.setQueue(S.queue || []); }
 }
 
-// ---------------------------------------------------------------- widok: gra
+// ---------------------------------------------------------------- view: game
 function viewGame() {
   const id = S.running || S.launching;
   const inst = instById(id);
   if (!inst) { queueMicrotask(() => setView('library')); return h('div'); }
-  const acc = S.config.account || { name: 'Gracz' };
+  const acc = S.config.account || { name: 'Player' };
   const pill = h('div', { class: 'status-pill' }), timeEl = h('div', { class: 'timer' }), timeSub = h('small');
   const stepper = h('div', { class: 'stepper' }), logBox = h('div', { class: 'mini-log' }), taskHolder = h('div');
   const card = taskCard(false);
   taskHolder.append(card.el);
-  const stop = h('button', { class: 'btn danger big' }, svg('stop'), 'Zamknij grę');
+  const stop = h('button', { class: 'btn danger big' }, svg('stop'), 'Stop game');
   stop.addEventListener('click', () => (S.running ? call('instance:stop').catch(() => {}) : api.invoke('task:cancel')));
   const hero = h('section', { class: 'game-hero glass', style: `--h:${hueOf(inst.id)}` },
     logoEl(inst.logo, inst.name),
     h('div', { class: 'grow' }, pill, h('h1', { title: inst.name }, inst.name),
-      h('div', { class: 'game-meta' }, chip(inst.mcVersion, 'accent'), chip(loaderLabel(inst), inst.loader ? 'diamond' : ''), h('span', { class: 'player-chip' }, avatarEl(acc.name, 24), h('span', {}, acc.name || 'Gracz')))),
+      h('div', { class: 'game-meta' }, chip(inst.mcVersion, 'accent'), chip(loaderLabel(inst), inst.loader ? 'diamond' : ''), h('span', { class: 'player-chip' }, avatarEl(acc.name, 24), h('span', {}, acc.name || 'Player')))),
     h('div', {}, timeEl, timeSub));
   let shown = -1;
   const paint = () => {
     const running = Boolean(S.running);
     const stage = S.task ? 0 : !running ? 1 : S.gameReady ? 3 : 2;
     pill.className = 'status-pill' + (stage === 3 ? ' ok' : '');
-    pill.replaceChildren(h('i'), stage === 3 ? 'Jesteś w grze' : stage === 2 ? 'Minecraft się wczytuje…' : stage === 1 ? 'Uruchamiam Javę…' : 'Sprawdzam i przygotowuję pliki…');
+    pill.replaceChildren(h('i'), stage === 3 ? 'You are in the game' : stage === 2 ? 'Minecraft is loading…' : stage === 1 ? 'Starting Java…' : 'Checking and preparing files…');
     timeEl.textContent = running ? fmtElapsed(Date.now() - (S.gameSince || Date.now())) : 'Start';
-    timeSub.textContent = running ? 'czas od uruchomienia' : 'przygotowanie gry';
+    timeSub.textContent = running ? 'time since launch' : 'preparing the game';
     const last = S.gameLines[S.gameLines.length - 1] || '';
     const defs = [
-      ['Sprawdzenie plików', stage > 0 ? 'Java, Minecraft, loader i mody w porządku' : (S.task?.label || 'Trwa weryfikacja…')],
-      ['Start Javy', stage > 1 ? 'Proces gry uruchomiony' : stage === 1 ? 'Za chwilę pojawi się okno gry' : ''],
-      ['Wczytywanie Minecrafta', stage === 2 ? (last.slice(0, 90) || 'Ładowanie modów i zasobów — przy dużych paczkach to nawet kilka minut') : stage > 2 ? 'Zasoby i mody wczytane' : ''],
-      ['Gra działa', stage === 3 ? 'Miłej gry! Okno Minecrafta jest otwarte' : ''],
+      ['File check', stage > 0 ? 'Java, Minecraft, loader and mods are fine' : (S.task?.label || 'Verifying…')],
+      ['Starting Java', stage > 1 ? 'Game process started' : stage === 1 ? 'The game window will appear shortly' : ''],
+      ['Loading Minecraft', stage === 2 ? (last.slice(0, 90) || 'Loading mods and resources – with large modpacks this can take several minutes') : stage > 2 ? 'Resources and mods loaded' : ''],
+      ['Game running', stage === 3 ? 'Have fun! The Minecraft window is open' : ''],
     ];
     stepper.replaceChildren(...defs.map((d, n) => h('div', { class: 'step' + (n < stage || stage === 3 && n === 3 ? ' done' : n === stage ? ' active' : '') },
       h('span', { class: 'dot-s' }, n < stage || (stage === 3 && n === 3) ? svg('check') : null), h('div', { class: 'grow' }, h('span', {}, d[0]), d[1] ? h('small', {}, d[1]) : null))));
@@ -1612,36 +1614,36 @@ function viewGame() {
     if (S.gameLines.length !== shown) {
       shown = S.gameLines.length;
       const atEnd = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 40;
-      logBox.replaceChildren(...(S.gameLines.length ? S.gameLines.slice(-60).map((l) => h('div', { class: /ERROR|Exception/.test(l) ? 'ln-err' : /WARN/.test(l) ? 'ln-warn' : '' }, l)) : [h('div', { class: 'dim' }, 'Tu pojawi się komunikat gry, gdy tylko wystartuje.')]));
+      logBox.replaceChildren(...(S.gameLines.length ? S.gameLines.slice(-60).map((l) => h('div', { class: /ERROR|Exception/.test(l) ? 'ln-err' : /WARN/.test(l) ? 'ln-warn' : '' }, l)) : [h('div', { class: 'dim' }, 'Game output will appear here as soon as it starts.')]));
       if (atEnd) logBox.scrollTop = logBox.scrollHeight;
     }
     stop.hidden = !(S.running || S.task);
-    stop.lastChild.textContent = S.running ? 'Zamknij grę' : 'Anuluj start';
+    stop.lastChild.textContent = S.running ? 'Stop game' : 'Cancel launch';
   };
   G.paint = paint; G.timer = setInterval(paint, 1000);
-  const root = h('div', {}, pageHead('Gra', null), hero,
+  const root = h('div', {}, pageHead('Game', null), hero,
     h('div', { class: 'game-grid' },
-      h('section', { class: 'game-card glass' }, h('h2', {}, 'Co się dzieje'), taskHolder, stepper),
-      h('section', { class: 'game-card glass' }, h('h2', {}, 'Komunikaty gry'), logBox)),
+      h('section', { class: 'game-card glass' }, h('h2', {}, 'What is happening'), taskHolder, stepper),
+      h('section', { class: 'game-card glass' }, h('h2', {}, 'Game output'), logBox)),
     h('div', { class: 'game-actions' }, stop,
-      h('button', { class: 'btn', onclick: () => setView('console') }, svg('console'), 'Pełna konsola'),
-      h('button', { class: 'btn', onclick: () => call('instance:folder', { id: inst.id }).catch(() => {}) }, svg('folder'), 'Folder gry')),
-    svConnected() ? h('div', { class: 'tip glass' }, svg('cloud-sync'), h('p', {}, 'Po zakończeniu gry wejdź w „Zapisy” i wyślij światy do chmury, żeby kontynuować na innym komputerze.')) : null);
+      h('button', { class: 'btn', onclick: () => setView('console') }, svg('console'), 'Full console'),
+      h('button', { class: 'btn', onclick: () => call('instance:folder', { id: inst.id }).catch(() => {}) }, svg('folder'), 'Game folder')),
+    svConnected() ? h('div', { class: 'tip glass' }, svg('cloud-sync'), h('p', {}, 'When you finish playing, open “Saves” and upload your worlds to the cloud so you can continue on another computer.')) : null);
   paint();
   return root;
 }
 
 // ---------------------------------------------------------------- start
-// ================================================================ nowe funkcje (2.4)
+// ================================================================ features added in 2.4
 const fmtPlay = (sec) => {
   sec = Math.round(sec || 0);
-  if (sec < 60) return sec ? 'mniej niż minuta' : '0 min';
+  if (sec < 60) return sec ? 'less than a minute' : '0 min';
   const m = Math.floor(sec / 60), hh = Math.floor(m / 60);
   return hh ? `${hh} h ${m % 60} min` : `${m} min`;
 };
 const spinner = (text) => h('div', { class: 'wait' }, h('i', { class: 'spin' }), h('span', {}, text));
 
-// ---- aktualizacja paczki
+// ---- modpack update
 async function checkPackUpdate(inst, force) {
   if (!inst || inst.origin === 'custom' || (!inst.cf && !inst.mr)) return null;
   const cached = S.packUpd[inst.id];
@@ -1659,9 +1661,9 @@ function packBanner(inst) {
   if (!info || !info.available || !info.latest) return null;
   return h('div', { class: 'banner glass' },
     h('div', { class: 'b-ico' }, svg('arrow-up')),
-    h('div', { class: 'grow' }, h('b', {}, 'Dostępna nowa wersja paczki'),
-      h('p', {}, `${info.current || 'Obecna wersja'} → ${info.latest.name}. Zobaczysz, co się zmieni, zanim cokolwiek ruszymy – a przed aktualizacją powstanie migawka do cofnięcia.`)),
-    h('button', { class: 'btn primary', 'data-idle': 'game', onclick: () => openPackUpdate(inst) }, 'Zobacz zmiany'));
+    h('div', { class: 'grow' }, h('b', {}, 'A new modpack version is available'),
+      h('p', {}, `${info.current || 'Current version'} → ${info.latest.name}. You will see what changes before we touch anything – and a snapshot is taken before updating so you can roll back.`)),
+    h('button', { class: 'btn primary', 'data-idle': 'game', onclick: () => openPackUpdate(inst) }, 'See changes'));
 }
 
 function diffList(title, items, kind) {
@@ -1671,13 +1673,13 @@ function diffList(title, items, kind) {
     h('div', { class: 'diff-list' }, items.slice(0, 60).map((x, i) => h('div', { class: 'diff-row', style: i >= MAX ? '' : '' },
       h('span', { class: 'dn', title: x.name }, x.name),
       x.from && x.to ? h('span', { class: 'dv' }, `${x.from} → ${x.to}`) : h('span', { class: 'dv' }, x.to || x.from || '')))),
-    items.length > 60 ? h('p', { class: 'hint' }, `…i ${items.length - 60} więcej`) : null);
+    items.length > 60 ? h('p', { class: 'hint' }, `…and ${items.length - 60} more`) : null);
   return box;
 }
 
 async function openPackUpdate(inst) {
   const info = (await checkPackUpdate(inst, true)) || (S.packUpd[inst.id] && S.packUpd[inst.id].info);
-  if (!info || !info.supported) { toast('Ta instancja nie pochodzi z paczki, którą da się aktualizować.', 'warn'); return; }
+  if (!info || !info.supported) { toast('This instance does not come from a modpack that can be updated.', 'warn'); return; }
   let versionId = (info.latest && info.latest.id) || '';
   let overwrite = false;
   openModal((m, close) => {
@@ -1685,83 +1687,83 @@ async function openPackUpdate(inst) {
     const body = h('div', { class: 'upd-body' });
     const foot = h('div', { class: 'foot' });
     const paintChoose = () => {
-      const items = info.versions.map((v) => ({ value: v.id, label: v.name + (v.id === info.currentId ? ' (obecna)' : ''), sub: [v.release !== 'Release' ? v.release : '', fmtDate(v.date)].filter(Boolean).join(' · ') }));
+      const items = info.versions.map((v) => ({ value: v.id, label: v.name + (v.id === info.currentId ? ' (current)' : ''), sub: [v.release !== 'Release' ? v.release : '', fmtDate(v.date)].filter(Boolean).join(' · ') }));
       body.replaceChildren(
-        h('p', {}, `Obecna wersja: `, h('b', {}, info.current || '—')),
-        h('div', {}, h('label', { class: 'lbl' }, 'Zaktualizuj do'), dropdown({ items, value: versionId, onChange: (v) => { versionId = v; paintChoose(); } })),
-        h('p', { class: 'hint' }, 'Najpierw pokażemy listę zmian – nic nie zostanie zmienione, dopóki nie zatwierdzisz.'));
-      foot.replaceChildren(h('button', { class: 'btn ghost', onclick: close }, 'Anuluj'),
-        h('button', { class: 'btn primary', disabled: !versionId || versionId === info.currentId, onclick: preview }, 'Sprawdź zmiany'));
+        h('p', {}, `Current version: `, h('b', {}, info.current || '—')),
+        h('div', {}, h('label', { class: 'lbl' }, 'Update to'), dropdown({ items, value: versionId, onChange: (v) => { versionId = v; paintChoose(); } })),
+        h('p', { class: 'hint' }, 'We first show the list of changes – nothing is changed until you confirm.'));
+      foot.replaceChildren(h('button', { class: 'btn ghost', onclick: close }, 'Cancel'),
+        h('button', { class: 'btn primary', disabled: !versionId || versionId === info.currentId, onclick: preview }, 'Check changes'));
     };
     const preview = async () => {
-      body.replaceChildren(spinner('Pobieram nową wersję paczki i porównuję mody…'));
-      foot.replaceChildren(h('button', { class: 'btn ghost', onclick: () => { call('task:cancel').catch(() => {}); close(); } }, 'Anuluj'));
+      body.replaceChildren(spinner('Downloading the new modpack version and comparing mods…'));
+      foot.replaceChildren(h('button', { class: 'btn ghost', onclick: () => { call('task:cancel').catch(() => {}); close(); } }, 'Cancel'));
       let d;
       try { d = await call('update:pack', { id: inst.id, versionId, apply: false }); } catch { close(); return; }
       const mcChange = d.mcFrom !== d.mcTo;
       const ldChange = d.loaderFrom !== d.loaderTo;
       body.replaceChildren(
         h('div', { class: 'diff-sum' },
-          h('div', { class: 'ds add' }, h('b', {}, String(d.added.length)), h('span', {}, 'nowe')),
-          h('div', { class: 'ds upd' }, h('b', {}, String(d.updated.length)), h('span', {}, 'zaktualizowane')),
-          h('div', { class: 'ds rem' }, h('b', {}, String(d.removed.length)), h('span', {}, 'usunięte')),
-          h('div', { class: 'ds keep' }, h('b', {}, String(d.keptUser)), h('span', {}, 'Twoje zostają'))),
-        (mcChange || ldChange) ? h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, `Ta wersja zmienia ${mcChange ? `Minecrafta (${d.mcFrom} → ${d.mcTo})` : ''}${mcChange && ldChange ? ' i ' : ''}${ldChange ? `loader (${d.loaderFrom || 'brak'} → ${d.loaderTo || 'brak'})` : ''}. Światy zapisane w starszej wersji mogą się nie wczytać albo zostać zmodyfikowane – zrób kopię w Zapisach.`)) : null,
-        diffList('Nowe', d.added, 'add'), diffList('Zaktualizowane', d.updated, 'upd'), diffList('Usunięte z paczki', d.removed, 'rem'),
-        d.failures.length ? h('p', { class: 'hint warn' }, `${d.failures.length} ${plural(d.failures.length, 'plik', 'pliki', 'plików')} z nowej wersji trzeba będzie pobrać ręcznie.`) : null,
-        h('label', { class: 'chk' }, h('input', { type: 'checkbox', onchange: (e) => { overwrite = e.target.checked; } }), 'Nadpisz też moje zmiany w konfiguracji ustawieniami z nowej wersji'),
-        h('p', { class: 'hint' }, 'Twoje własne mody, światy i opcje gry zostają. Przed zmianą launcher zrobi migawkę, którą można przywrócić jednym kliknięciem.'));
-      foot.replaceChildren(h('button', { class: 'btn ghost', onclick: close }, 'Anuluj'),
+          h('div', { class: 'ds add' }, h('b', {}, String(d.added.length)), h('span', {}, 'new')),
+          h('div', { class: 'ds upd' }, h('b', {}, String(d.updated.length)), h('span', {}, 'updated')),
+          h('div', { class: 'ds rem' }, h('b', {}, String(d.removed.length)), h('span', {}, 'removed')),
+          h('div', { class: 'ds keep' }, h('b', {}, String(d.keptUser)), h('span', {}, 'yours kept'))),
+        (mcChange || ldChange) ? h('div', { class: 'notice glass' }, svg('alert'), h('p', {}, `This version changes ${mcChange ? `Minecraft (${d.mcFrom} → ${d.mcTo})` : ''}${mcChange && ldChange ? ' and ' : ''}${ldChange ? `the loader (${d.loaderFrom || 'none'} → ${d.loaderTo || 'none'})` : ''}. Worlds saved in an older version may not load or may get modified – make a backup in Saves.`)) : null,
+        diffList('New', d.added, 'add'), diffList('Updated', d.updated, 'upd'), diffList('Removed from the pack', d.removed, 'rem'),
+        d.failures.length ? h('p', { class: 'hint warn' }, `${d.failures.length} ${plural(d.failures.length, 'file', 'files')} from the new version will have to be downloaded manually.`) : null,
+        h('label', { class: 'chk' }, h('input', { type: 'checkbox', onchange: (e) => { overwrite = e.target.checked; } }), 'Also overwrite my config changes with the settings from the new version'),
+        h('p', { class: 'hint' }, 'Your own mods, worlds and game options stay. Before the change the launcher takes a snapshot you can restore with one click.'));
+      foot.replaceChildren(h('button', { class: 'btn ghost', onclick: close }, 'Cancel'),
         h('button', { class: 'btn primary', 'data-idle': 'game', onclick: async () => {
           close();
           try {
             const r = await call('update:pack', { id: inst.id, versionId, apply: true, overwriteConfig: overwrite });
             delete S.packUpd[inst.id];
             await loadMods(inst.id);
-            toast(`Paczka zaktualizowana do ${r.versionName}.`, 'ok', r.snapshot ? { label: 'Cofnij', run: () => restoreSnapshot(inst, r.snapshot) } : null);
+            toast(`Modpack updated to ${r.versionName}.`, 'ok', r.snapshot ? { label: 'Undo', run: () => restoreSnapshot(inst, r.snapshot) } : null);
             if (S.view === 'instance') { renderView(); }
-          } catch { /* błąd pokazany */ }
-        } }, svg('arrow-up'), 'Zaktualizuj paczkę'));
+          } catch { /* error already shown */ }
+        } }, svg('arrow-up'), 'Update modpack'));
     };
-    m.append(h('h2', {}, 'Aktualizacja paczki'), body, foot);
+    m.append(h('h2', {}, 'Modpack update'), body, foot);
     paintChoose();
   });
 }
 
-// ---- aktualizacja modów
+// ---- mod updates
 function openModUpdates(inst) {
   openModal((m, close) => {
     m.classList.add('wide');
-    const body = h('div', { class: 'upd-body' }, spinner('Sprawdzam, czy są nowsze wersje modów…'));
-    const foot = h('div', { class: 'foot' }, h('button', { class: 'btn ghost', onclick: close }, 'Zamknij'));
-    m.append(h('h2', {}, 'Aktualizacje modów'), body, foot);
+    const body = h('div', { class: 'upd-body' }, spinner('Checking for newer mod versions…'));
+    const foot = h('div', { class: 'foot' }, h('button', { class: 'btn ghost', onclick: close }, 'Close'));
+    m.append(h('h2', {}, 'Mod updates'), body, foot);
     call('update:checkMods', { id: inst.id }, { quiet: true }).then((list) => {
-      if (!list.length) { body.replaceChildren(h('div', { class: 'empty small' }, h('div', { class: 'gem' }, svg('check')), h('h3', {}, 'Wszystko jest aktualne'), h('p', {}, `Mody w „${inst.name}” są w najnowszych wersjach pasujących do Minecrafta ${inst.mcVersion}.`))); return; }
+      if (!list.length) { body.replaceChildren(h('div', { class: 'empty small' }, h('div', { class: 'gem' }, svg('check')), h('h3', {}, 'Everything is up to date'), h('p', {}, `The mods in “${inst.name}” are at the latest versions matching Minecraft ${inst.mcVersion}.`))); return; }
       const sel = new Set(list.map((u) => u.fileName));
       const run = async (only) => {
         close();
         try {
           const r = await call('update:mods', { id: inst.id, only });
           await loadMods(inst.id);
-          toast(r.updated.length ? `Zaktualizowano ${r.updated.length} ${modsWord(r.updated.length)}.` : 'Nic nie zaktualizowano.', r.failures.length ? 'warn' : 'ok', r.snapshot ? { label: 'Cofnij', run: () => restoreSnapshot(inst, r.snapshot) } : null);
+          toast(r.updated.length ? `Updated ${r.updated.length} ${modsWord(r.updated.length)}.` : 'Nothing was updated.', r.failures.length ? 'warn' : 'ok', r.snapshot ? { label: 'Undo', run: () => restoreSnapshot(inst, r.snapshot) } : null);
           if (S.view === 'instance') renderInstPane();
-        } catch { /* błąd pokazany */ }
+        } catch { /* error already shown */ }
       };
-      const btn = h('button', { class: 'btn primary', 'data-idle': 'game', onclick: () => run([...sel]) }, svg('arrow-up'), `Zaktualizuj (${sel.size})`);
-      const upd = () => { btn.lastChild.textContent = `Zaktualizuj (${sel.size})`; btn.disabled = !sel.size; };
-      body.replaceChildren(h('p', {}, `Dostępne aktualizacje: ${list.length}. Wersje są dobrane do Minecrafta ${inst.mcVersion}${inst.loader ? ' i loadera ' + loaderName(inst.loader.type) : ''}. Przed zmianą powstanie migawka.`),
+      const btn = h('button', { class: 'btn primary', 'data-idle': 'game', onclick: () => run([...sel]) }, svg('arrow-up'), `Update (${sel.size})`);
+      const upd = () => { btn.lastChild.textContent = `Update (${sel.size})`; btn.disabled = !sel.size; };
+      body.replaceChildren(h('p', {}, `Updates available: ${list.length}. Versions are matched to Minecraft ${inst.mcVersion}${inst.loader ? ' and the ' + loaderName(inst.loader.type) + ' loader' : ''}. A snapshot is taken before the change.`),
         h('div', { class: 'mlist' }, list.map((u) => h('label', { class: 'mrow upd' },
           h('input', { type: 'checkbox', checked: true, onchange: (e) => { e.target.checked ? sel.add(u.fileName) : sel.delete(u.fileName); upd(); } }),
-          logoEl(u.icon, u.name), h('div', { class: 'mi' }, h('b', { title: u.name }, u.name), h('span', {}, `${u.current} → ${u.latest}`), u.changelog ? h('details', { class: 'chlog', onclick: (e) => e.stopPropagation() }, h('summary', {}, 'Co nowego'), h('pre', {}, u.changelog)) : null),
+          logoEl(u.icon, u.name), h('div', { class: 'mi' }, h('b', { title: u.name }, u.name), h('span', {}, `${u.current} → ${u.latest}`), u.changelog ? h('details', { class: 'chlog', onclick: (e) => e.stopPropagation() }, h('summary', {}, 'What’s new'), h('pre', {}, u.changelog)) : null),
           u.release !== 'Release' ? chip(u.release, 'warn') : null))));
-      foot.replaceChildren(h('button', { class: 'btn ghost', onclick: close }, 'Zamknij'), btn);
-    }).catch((e) => { body.replaceChildren(h('div', { class: 'notice err glass' }, svg('alert'), h('p', {}, e.message || 'Nie udało się sprawdzić aktualizacji.'))); });
+      foot.replaceChildren(h('button', { class: 'btn ghost', onclick: close }, 'Close'), btn);
+    }).catch((e) => { body.replaceChildren(h('div', { class: 'notice err glass' }, svg('alert'), h('p', {}, e.message || 'Could not check for updates.'))); });
   });
 }
 
-// ---- migawki
+// ---- snapshots
 async function restoreSnapshot(inst, id) {
-  try { await call('snapshot:restore', { id: inst.id, snapshot: id }); await loadMods(inst.id); delete S.snaps[inst.id]; toast('Przywrócono migawkę.', 'ok'); if (S.view === 'instance') renderView(); } catch { /* błąd pokazany */ }
+  try { await call('snapshot:restore', { id: inst.id, snapshot: id }); await loadMods(inst.id); delete S.snaps[inst.id]; toast('Snapshot restored.', 'ok'); if (S.view === 'instance') renderView(); } catch { /* error already shown */ }
 }
 async function loadSnaps(inst) {
   try { S.snaps[inst.id] = await call('snapshot:list', { id: inst.id }, { quiet: true }); } catch { S.snaps[inst.id] = []; }
@@ -1769,84 +1771,84 @@ async function loadSnaps(inst) {
 function snapshotsPane(inst) {
   const pane = h('div', { class: 'snap-pane' });
   const list = S.snaps[inst.id];
-  if (!list) { loadSnaps(inst).then(() => { if (S.view === 'instance' && S.openInstance === inst.id && S.instTab === 'snapshots') renderInstPane(); }); pane.append(spinner('Wczytuję migawki…')); return pane; }
+  if (!list) { loadSnaps(inst).then(() => { if (S.view === 'instance' && S.openInstance === inst.id && S.instTab === 'snapshots') renderInstPane(); }); pane.append(spinner('Loading snapshots…')); return pane; }
   pane.append(h('section', { class: 'panel glass' },
-    h('h2', {}, 'Migawki instancji'),
-    h('p', { class: 'desc' }, 'Migawka to kopia modów, konfiguracji, shaderów i opcji gry (bez światów – te są w Zapisach). Launcher robi ją sam przed aktualizacją paczki, aktualizacją modów i każdym przywracaniem, więc zawsze możesz wrócić do stanu, w którym wszystko działało.'),
+    h('h2', {}, 'Instance snapshots'),
+    h('p', { class: 'desc' }, 'A snapshot is a copy of the mods, configuration, shaders and game options (without worlds – those are in Saves). The launcher takes one by itself before a modpack update, a mod update and every restore, so you can always go back to a state where everything worked.'),
     h('div', { class: 'line wrap' },
       h('button', { class: 'btn primary', 'data-idle': 'game', onclick: () => {
-        const f = h('input', { class: 'field', placeholder: 'Np. „Działa z shaderami”', maxlength: 60 });
-        openModal((m, close) => m.append(h('h2', {}, 'Nowa migawka'), h('p', {}, 'Dodaj krótki opis, żeby wiedzieć, do czego wracasz (opcjonalnie).'), f,
-          h('div', { class: 'foot' }, h('button', { class: 'btn ghost', onclick: close }, 'Anuluj'),
-            h('button', { class: 'btn primary', onclick: async () => { close(); try { await call('snapshot:create', { id: inst.id, reason: f.value }); delete S.snaps[inst.id]; toast('Migawka zapisana.', 'ok'); renderInstPane(); } catch { /* błąd pokazany */ } } }, 'Zapisz migawkę'))));
+        const f = h('input', { class: 'field', placeholder: 'E.g. “Works with shaders”', maxlength: 60 });
+        openModal((m, close) => m.append(h('h2', {}, 'New snapshot'), h('p', {}, 'Add a short description so you know what you are returning to (optional).'), f,
+          h('div', { class: 'foot' }, h('button', { class: 'btn ghost', onclick: close }, 'Cancel'),
+            h('button', { class: 'btn primary', onclick: async () => { close(); try { await call('snapshot:create', { id: inst.id, reason: f.value }); delete S.snaps[inst.id]; toast('Snapshot saved.', 'ok'); renderInstPane(); } catch { /* error already shown */ } } }, 'Save snapshot'))));
         setTimeout(() => f.focus(), 50);
-      } }, svg('plus'), 'Zrób migawkę teraz'))));
-  if (!list.length) { pane.append(h('div', { class: 'empty small glass' }, h('div', { class: 'gem' }, svg('history')), h('h3', {}, 'Brak migawek'), h('p', {}, 'Pojawią się tu automatycznie przy pierwszej aktualizacji.'))); return pane; }
+      } }, svg('plus'), 'Take a snapshot now'))));
+  if (!list.length) { pane.append(h('div', { class: 'empty small glass' }, h('div', { class: 'gem' }, svg('history')), h('h3', {}, 'No snapshots'), h('p', {}, 'They will appear here automatically at the first update.'))); return pane; }
   pane.append(h('div', { class: 'mlist' }, list.map((s) => {
-    const del = h('button', { class: 'btn icon-btn ghost', title: 'Usuń migawkę', 'aria-label': 'Usuń migawkę', onclick: async () => { try { await call('snapshot:delete', { id: inst.id, snapshot: s.id }); delete S.snaps[inst.id]; renderInstPane(); } catch { /* błąd pokazany */ } } }, svg('trash'));
+    const del = h('button', { class: 'btn icon-btn ghost', title: 'Delete snapshot', 'aria-label': 'Delete snapshot', onclick: async () => { try { await call('snapshot:delete', { id: inst.id, snapshot: s.id }); delete S.snaps[inst.id]; renderInstPane(); } catch { /* error already shown */ } } }, svg('trash'));
     return h('div', { class: 'mrow snap' },
       h('div', { class: 'logo snap-ico' }, svg('history')),
-      h('div', { class: 'mi' }, h('b', { title: s.reason }, s.reason || 'Migawka'), h('span', {}, `${fmtWhen(s.created)} · ${s.mods} ${modsWord(s.mods)} · ${fmtBytes(s.size)}${s.packVersion ? ' · ' + s.packVersion : ''}`)),
-      s.manual ? chip('ręczna') : null,
-      h('button', { class: 'btn', 'data-idle': 'game', onclick: () => askModal({ title: 'Przywrócić tę migawkę?', body: [`Mody, konfiguracja i opcje wrócą do stanu z ${fmtWhen(s.created)}. Obecny stan zostanie najpierw zapisany jako osobna migawka, więc możesz to cofnąć. Światy nie są ruszane.`], confirm: 'Przywróć', onConfirm: () => restoreSnapshot(inst, s.id) }) }, svg('refresh'), 'Przywróć'),
+      h('div', { class: 'mi' }, h('b', { title: s.reason }, s.reason || 'Snapshot'), h('span', {}, `${fmtWhen(s.created)} · ${s.mods} ${modsWord(s.mods)} · ${fmtBytes(s.size)}${s.packVersion ? ' · ' + s.packVersion : ''}`)),
+      s.manual ? chip('manual') : null,
+      h('button', { class: 'btn', 'data-idle': 'game', onclick: () => askModal({ title: 'Restore this snapshot?', body: [`Mods, configuration and options will go back to the state from ${fmtWhen(s.created)}. The current state is first saved as a separate snapshot, so you can undo this. Worlds are not touched.`], confirm: 'Restore', onConfirm: () => restoreSnapshot(inst, s.id) }) }, svg('refresh'), 'Restore'),
       del);
   })));
   return pane;
 }
 
-// ---- eksport / import
+// ---- export / import
 function openExport(inst) {
   let fmt = 'glass', light = true, saves = false;
   openModal((m, close) => {
     const opts = h('div', { class: 'exp-opts' });
     const paint = () => opts.replaceChildren(
       segmented([{ value: 'glass', label: 'Glass (.zip)' }, { value: 'mrpack', label: 'Modrinth (.mrpack)' }], fmt, (v) => { fmt = v; paint(); }),
-      h('p', { class: 'hint' }, fmt === 'glass' ? 'Pełny format launchera – zachowuje listę modów, ustawienia i (opcjonalnie) światy. Najlepszy do przenoszenia między swoimi komputerami.' : 'Standard czytany przez Modrinth App, Prism, ATLauncher i inne. Mody z CurseForge trafią do paczki jako pliki.'),
-      h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: light, onchange: (e) => { light = e.target.checked; } }), 'Lekki plik – bez modów, które da się pobrać z internetu'),
-      fmt === 'glass' ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: saves, onchange: (e) => { saves = e.target.checked; } }), 'Dołącz światy (zapisy)') : null);
+      h('p', { class: 'hint' }, fmt === 'glass' ? 'The launcher’s full format – keeps the mod list, settings and (optionally) worlds. Best for moving between your own computers.' : 'A standard read by the Modrinth App, Prism, ATLauncher and others. CurseForge mods are included in the pack as files.'),
+      h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: light, onchange: (e) => { light = e.target.checked; } }), 'Light file – without mods that can be downloaded from the internet'),
+      fmt === 'glass' ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: saves, onchange: (e) => { saves = e.target.checked; } }), 'Include worlds (saves)') : null);
     paint();
-    m.append(h('h2', {}, `Eksport: ${inst.name}`), opts,
-      h('div', { class: 'foot' }, h('button', { class: 'btn ghost', onclick: close }, 'Anuluj'),
+    m.append(h('h2', {}, `Export: ${inst.name}`), opts,
+      h('div', { class: 'foot' }, h('button', { class: 'btn ghost', onclick: close }, 'Cancel'),
         h('button', { class: 'btn primary', 'data-idle': 'game', onclick: async () => {
           close();
           try {
             const r = await call('transfer:export', { id: inst.id, format: fmt, light, saves });
-            toast(`Gotowe: ${r.path.split(/[\\/]/).pop()} (${fmtBytes(r.size)}).`, 'ok', { label: 'Pokaż', run: () => call('transfer:openFolder', { which: 'export' }).catch(() => {}) });
-          } catch { /* błąd pokazany */ }
-        } }, svg('arrow-up'), 'Eksportuj')));
+            toast(`Done: ${r.path.split(/[\\/]/).pop()} (${fmtBytes(r.size)}).`, 'ok', { label: 'Show', run: () => call('transfer:openFolder', { which: 'export' }).catch(() => {}) });
+          } catch { /* error already shown */ }
+        } }, svg('arrow-up'), 'Export')));
   });
 }
 
 function openImport() {
   openModal((m, close) => {
     m.classList.add('wide');
-    const body = h('div', { class: 'imp-body' }, spinner('Szukam plików do zaimportowania…'));
+    const body = h('div', { class: 'imp-body' }, spinner('Looking for files to import…'));
     const scan = async () => {
-      body.replaceChildren(spinner('Szukam plików do zaimportowania…'));
+      body.replaceChildren(spinner('Looking for files to import…'));
       let list = [];
-      try { list = await call('transfer:scan', {}, { quiet: true }); } catch { /* pusta lista */ }
+      try { list = await call('transfer:scan', {}, { quiet: true }); } catch { /* empty list */ }
       body.replaceChildren(
-        h('p', {}, 'Wybierz plik (.zip z eksportu Glass, .mrpack, paczka CurseForge .zip) albo folder instancji Prism/MultiMC – możesz też po prostu przeciągnąć go na okno launchera. Znalezione automatycznie instancje Prism/MultiMC pojawią się poniżej.'),
+        h('p', {}, 'Choose a file (a Glass export .zip, .mrpack, a CurseForge pack .zip) or a Prism/MultiMC instance folder – or simply drag it onto the launcher window. Prism/MultiMC instances found automatically appear below.'),
         list.length ? h('div', { class: 'mlist' }, list.map((c) => h('div', { class: 'mrow' },
           h('div', { class: 'logo snap-ico' }, svg('cube')),
           h('div', { class: 'mi' }, h('b', { title: c.name }, c.name), h('span', { title: c.path }, c.label)),
           h('button', { class: 'btn primary', 'data-idle': '1', onclick: async () => {
             close();
-            try { const r = await call('transfer:import', { path: c.path }); toast(`Zaimportowano „${r.instance.name}”.`, 'ok'); setView('instance', { id: r.instance.id }); } catch { /* błąd pokazany */ }
-          } }, 'Importuj')))) : h('div', { class: 'empty small' }, h('div', { class: 'gem' }, svg('download')), h('h3', {}, 'Nic tu jeszcze nie ma'), h('p', {}, 'Użyj „Wybierz plik…” albo przeciągnij paczkę na okno launchera.')));
+            try { const r = await call('transfer:import', { path: c.path }); toast(`Imported “${r.instance.name}”.`, 'ok'); setView('instance', { id: r.instance.id }); } catch { /* error already shown */ }
+          } }, 'Import')))) : h('div', { class: 'empty small' }, h('div', { class: 'gem' }, svg('download')), h('h3', {}, 'Nothing here yet'), h('p', {}, 'Use “Choose file…” or drag a pack onto the launcher window.')));
     };
-    m.append(h('h2', {}, 'Import instancji'), body,
+    m.append(h('h2', {}, 'Import instance'), body,
       h('div', { class: 'foot' },
-        h('button', { class: 'btn primary', onclick: () => pickAndImport('file', close) }, svg('download'), 'Wybierz plik…'),
-        h('button', { class: 'btn', onclick: () => pickAndImport('folder', close) }, svg('folder'), 'Wybierz folder…'),
-        h('button', { class: 'btn', onclick: () => call('transfer:openFolder', { which: 'import' }).catch(() => {}) }, svg('folder'), 'Folder importu'),
-        h('button', { class: 'btn', onclick: scan }, svg('refresh'), 'Odśwież'),
-        h('button', { class: 'btn ghost', onclick: close }, 'Zamknij')));
+        h('button', { class: 'btn primary', onclick: () => pickAndImport('file', close) }, svg('download'), 'Choose file…'),
+        h('button', { class: 'btn', onclick: () => pickAndImport('folder', close) }, svg('folder'), 'Choose folder…'),
+        h('button', { class: 'btn', onclick: () => call('transfer:openFolder', { which: 'import' }).catch(() => {}) }, svg('folder'), 'Import folder'),
+        h('button', { class: 'btn', onclick: scan }, svg('refresh'), 'Refresh'),
+        h('button', { class: 'btn ghost', onclick: close }, 'Close')));
     scan();
   });
 }
 
-// ---- diagnoza crasha
+// ---- crash diagnosis
 function openCrash(data) {
   const inst = instById(data.id);
   const rep = data.report;
@@ -1854,41 +1856,41 @@ function openCrash(data) {
     m.classList.add('wide');
     const act = async (a) => {
       try {
-        if (a.kind === 'ram') { await call('instance:update', { id: data.id, patch: { ram: a.arg.mb } }); toast(`Ustawiono ${fmtGb(a.arg.mb)} RAM. Spróbuj uruchomić grę ponownie.`, 'ok'); close(); }
+        if (a.kind === 'ram') { await call('instance:update', { id: data.id, patch: { ram: a.arg.mb } }); toast(`Set ${fmtGb(a.arg.mb)} of RAM. Try launching the game again.`, 'ok'); close(); }
         else if (a.kind === 'repair') { close(); if (inst) repair(inst); }
         else if (a.kind === 'search') { close(); if (inst) openDiscover({ kind: 'mod', inst, query: a.arg.query }); }
-        else if (a.kind === 'disable') { await call('mods:toggle', { id: data.id, folder: 'mods', fileName: a.arg.fileName, enabled: false }); await loadMods(data.id); toast('Mod wyłączony. Spróbuj uruchomić grę ponownie.', 'ok'); close(); }
-        else if (a.kind === 'clearJavaArgs') { await call('instance:update', { id: data.id, patch: { javaArgs: '' } }); toast('Usunięto własne argumenty Javy.', 'ok'); close(); }
+        else if (a.kind === 'disable') { await call('mods:toggle', { id: data.id, folder: 'mods', fileName: a.arg.fileName, enabled: false }); await loadMods(data.id); toast('Mod disabled. Try launching the game again.', 'ok'); close(); }
+        else if (a.kind === 'clearJavaArgs') { await call('instance:update', { id: data.id, patch: { javaArgs: '' } }); toast('Custom Java arguments removed.', 'ok'); close(); }
         else if (a.kind === 'openCrash') await call('crash:openReport', { id: data.id, what: 'crash' });
         else if (a.kind === 'openLogs') await call('crash:openReport', { id: data.id, what: 'logs' });
         else if (a.kind === 'openMods') { close(); setView('instance', { id: data.id, tab: 'mod' }); }
-      } catch { /* błąd pokazany */ }
+      } catch { /* error already shown */ }
     };
     const main = rep.findings.filter((f) => f.id !== 'report');
     m.append(
-      h('div', { class: 'crash-head' }, h('div', { class: 'crash-ico' }, svg('alert')), h('div', {}, h('h2', {}, 'Gra się wywaliła'), h('p', {}, `${data.name}${rep.code != null ? ` · kod wyjścia ${rep.code}` : ''}`))),
+      h('div', { class: 'crash-head' }, h('div', { class: 'crash-ico' }, svg('alert')), h('div', {}, h('h2', {}, 'The game crashed'), h('p', {}, `${data.name}${rep.code != null ? ` · exit code ${rep.code}` : ''}`))),
       main.length ? h('div', { class: 'findings' }, main.map((f) => h('div', { class: 'finding ' + f.severity },
         h('div', {}, h('b', {}, f.title), h('p', {}, f.detail)),
         f.actions.length ? h('div', { class: 'line wrap' }, f.actions.map((a, i) => h('button', { class: 'btn' + (i === 0 ? ' primary' : ''), onclick: () => act(a) }, a.label))) : null)))
-        : h('p', {}, 'Nie znalazłem konkretnej przyczyny. Poniżej koniec logu gry.'),
-      rep.tail && rep.tail.length ? h('details', { class: 'diff' }, h('summary', {}, h('b', {}, 'Koniec logu gry')), h('pre', { class: 'mini-log' }, rep.tail.join('\n'))) : null,
+        : h('p', {}, 'I could not find a specific cause. The end of the game log is below.'),
+      rep.tail && rep.tail.length ? h('details', { class: 'diff' }, h('summary', {}, h('b', {}, 'End of the game log')), h('pre', { class: 'mini-log' }, rep.tail.join('\n'))) : null,
       h('div', { class: 'foot' },
-        rep.findings.some((f) => f.id === 'report') ? h('button', { class: 'btn', onclick: () => act({ kind: 'openCrash' }) }, svg('folder'), 'Raport awarii') : null,
-        h('button', { class: 'btn', onclick: () => { close(); setView('instance', { id: data.id, tab: 'snapshots' }); } }, svg('history'), 'Cofnij zmiany (migawki)'),
-        h('button', { class: 'btn ghost', onclick: close }, 'Zamknij')));
+        rep.findings.some((f) => f.id === 'report') ? h('button', { class: 'btn', onclick: () => act({ kind: 'openCrash' }) }, svg('folder'), 'Crash report') : null,
+        h('button', { class: 'btn', onclick: () => { close(); setView('instance', { id: data.id, tab: 'snapshots' }); } }, svg('history'), 'Roll back changes (snapshots)'),
+        h('button', { class: 'btn ghost', onclick: close }, 'Close')));
   });
 }
 
-// ---- rekomendacja RAM
+// ---- RAM recommendation
 async function ramHint(inst, box, onApply) {
   let r;
   try { r = await call('ram:recommend', { id: inst.id }, { quiet: true }); } catch { return; }
   const cur = inst.ram || S.config.ram || 4096;
-  const text = r.mods ? `Dla ${r.mods} ${modsWord(r.mods)} i ${fmtGb(r.totalMb)} pamięci komputera zalecamy ${fmtGb(r.mb)}.` : `Dla czystej gry zalecamy ${fmtGb(r.mb)}.`;
-  box.replaceChildren(svg('info'), h('span', {}, text), cur !== r.mb ? h('button', { class: 'btn', onclick: () => onApply(r.mb) }, 'Zastosuj') : h('b', { class: 'ok' }, 'Masz tyle ustawione'));
+  const text = r.mods ? `For ${r.mods} ${modsWord(r.mods)} and ${fmtGb(r.totalMb)} of system memory we recommend ${fmtGb(r.mb)}.` : `For vanilla we recommend ${fmtGb(r.mb)}.`;
+  box.replaceChildren(svg('info'), h('span', {}, text), cur !== r.mb ? h('button', { class: 'btn', onclick: () => onApply(r.mb) }, 'Apply') : h('b', { class: 'ok' }, 'Already set to this'));
 }
 
-// ---- widok: serwery
+// ---- view: servers
 async function loadServers() { try { S.servers = await call('servers:list', {}, { quiet: true }); } catch { S.servers = S.servers || []; } }
 function pingAll() {
   (S.servers || []).forEach((s) => {
@@ -1898,18 +1900,18 @@ function pingAll() {
 }
 function joinServer(s) {
   const inst = instById(s.instance) || [...S.instances].sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0))[0];
-  if (!inst) { toast('Najpierw utwórz instancję, którą uruchomię.', 'warn'); return; }
+  if (!inst) { toast('First create an instance for me to launch.', 'warn'); return; }
   play_(inst, s.address);
 }
 function paintServers() {
   const box = $('#srv-list');
   if (!box) return;
   const list = S.servers || [];
-  if (!list.length) { box.replaceChildren(h('div', { class: 'empty small glass' }, h('div', { class: 'gem' }, svg('server')), h('h3', {}, 'Brak ulubionych serwerów'), h('p', {}, 'Dodaj adres serwera powyżej – zobaczysz, czy działa i ilu jest graczy, a „Dołącz” uruchomi grę i wejdzie od razu na serwer.'))); return; }
+  if (!list.length) { box.replaceChildren(h('div', { class: 'empty small glass' }, h('div', { class: 'gem' }, svg('server')), h('h3', {}, 'No favourite servers'), h('p', {}, 'Add a server address above – you will see whether it is online and how many players there are, and “Join” launches the game and connects straight to the server.'))); return; }
   box.replaceChildren(...list.map((s) => {
     const st = S.srvStatus[s.id] || {};
     const inst = instById(s.instance);
-    const status = st.loading ? h('span', { class: 'chip' }, 'sprawdzam…') : st.online ? h('span', { class: 'chip ok' }, `${st.players.toLocaleString(LOC())}/${st.max.toLocaleString(LOC())} graczy · ${st.pingMs} ms`) : h('span', { class: 'chip warn', title: st.error || '' }, 'offline');
+    const status = st.loading ? h('span', { class: 'chip' }, 'checking…') : st.online ? h('span', { class: 'chip ok' }, `${st.players.toLocaleString(LOC())}/${st.max.toLocaleString(LOC())} players · ${st.pingMs} ms`) : h('span', { class: 'chip warn', title: st.error || '' }, 'offline');
     return h('div', { class: 'srv glass' },
       h('div', { class: 'srv-ico ' + (st.online ? 'on' : '') }, svg('server')),
       h('div', { class: 'grow' }, h('h3', { title: s.name }, s.name),
@@ -1917,25 +1919,25 @@ function paintServers() {
         st.online && st.motd ? h('p', { class: 'srv-motd', title: st.motd }, st.motd) : null),
       h('div', { class: 'chips' }, status, st.online && st.version ? chip(st.version) : null),
       h('div', { class: 'line' },
-        h('button', { class: 'btn primary', 'data-idle': 'game', onclick: () => joinServer(s) }, svg('play'), 'Dołącz'),
-        h('button', { class: 'btn icon-btn ghost', title: 'Odśwież status', 'aria-label': 'Odśwież status', onclick: () => { S.srvStatus[s.id] = { loading: true }; paintServers(); api.invoke('servers:ping', { address: s.address }).then((r) => { S.srvStatus[s.id] = r.ok ? r.data : { online: false, error: r.error }; paintServers(); }); } }, svg('refresh')),
-        h('button', { class: 'btn icon-btn ghost', title: 'Usuń z listy', 'aria-label': 'Usuń z listy', onclick: async () => { try { S.servers = await call('servers:remove', { id: s.id }); paintServers(); } catch { /* błąd pokazany */ } } }, svg('trash'))));
+        h('button', { class: 'btn primary', 'data-idle': 'game', onclick: () => joinServer(s) }, svg('play'), 'Join'),
+        h('button', { class: 'btn icon-btn ghost', title: 'Refresh status', 'aria-label': 'Refresh status', onclick: () => { S.srvStatus[s.id] = { loading: true }; paintServers(); api.invoke('servers:ping', { address: s.address }).then((r) => { S.srvStatus[s.id] = r.ok ? r.data : { online: false, error: r.error }; paintServers(); }); } }, svg('refresh')),
+        h('button', { class: 'btn icon-btn ghost', title: 'Remove from list', 'aria-label': 'Remove from list', onclick: async () => { try { S.servers = await call('servers:remove', { id: s.id }); paintServers(); } catch { /* error already shown */ } } }, svg('trash'))));
   }));
   syncBusy();
 }
 function viewServers() {
-  const nameF = h('input', { class: 'field', placeholder: 'Nazwa (opcjonalnie)', maxlength: 40 });
-  const addrF = h('input', { class: 'field', placeholder: 'Adres, np. mc.example.pl lub mc.example.pl:25566' });
+  const nameF = h('input', { class: 'field', placeholder: 'Name (optional)', maxlength: 40 });
+  const addrF = h('input', { class: 'field', placeholder: 'Address, e.g. mc.example.com or mc.example.com:25566' });
   let instSel = '';
   const ddHost = h('div', { class: 'dd-host' });
-  const paintDd = () => ddHost.replaceChildren(dropdown({ items: [{ value: '', label: 'Ostatnio grana instancja' }, ...S.instances.map((i) => ({ value: i.id, label: i.name, sub: `${loaderLabel(i)} · ${i.mcVersion}` }))], value: instSel, onChange: (v) => { instSel = v; paintDd(); } }));
+  const paintDd = () => ddHost.replaceChildren(dropdown({ items: [{ value: '', label: 'Last played instance' }, ...S.instances.map((i) => ({ value: i.id, label: i.name, sub: `${loaderLabel(i)} · ${i.mcVersion}` }))], value: instSel, onChange: (v) => { instSel = v; paintDd(); } }));
   paintDd();
   const add = async () => {
-    try { S.servers = await call('servers:save', { name: nameF.value, address: addrF.value, instance: instSel }); nameF.value = ''; addrF.value = ''; pingAll(); paintServers(); } catch { /* błąd pokazany */ }
+    try { S.servers = await call('servers:save', { name: nameF.value, address: addrF.value, instance: instSel }); nameF.value = ''; addrF.value = ''; pingAll(); paintServers(); } catch { /* error already shown */ }
   };
   addrF.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
-  const root = h('div', {}, pageHead('Serwery', 'Ulubione serwery z podglądem statusu i wejściem jednym kliknięciem.', h('div', { class: 'actions' }, h('button', { class: 'btn', id: 'srv-import', onclick: (e) => importServersMenu(e.currentTarget) }, svg('download'), 'Importuj z gry'))),
-    h('section', { class: 'panel glass srv-add' }, h('div', { class: 'srv-form' }, nameF, addrF, ddHost, h('button', { class: 'btn primary', onclick: add }, svg('plus'), 'Dodaj'))),
+  const root = h('div', {}, pageHead('Servers', 'Favourite servers with a status preview and one-click join.', h('div', { class: 'actions' }, h('button', { class: 'btn', id: 'srv-import', onclick: (e) => importServersMenu(e.currentTarget) }, svg('download'), 'Import from game'))),
+    h('section', { class: 'panel glass srv-add' }, h('div', { class: 'srv-form' }, nameF, addrF, ddHost, h('button', { class: 'btn primary', onclick: add }, svg('plus'), 'Add'))),
     h('div', { id: 'srv-list', class: 'srv-list' }));
   loadServers().then(() => { paintServers(); pingAll(); });
   return root;
@@ -1960,51 +1962,51 @@ function openAppearance(inst) {
     let custom = inst.accent != null;
     let emoji = inst.emoji || '';
     const prev = h('div', { class: 'ap-prev' });
-    const emojiF = h('input', { class: 'field emoji-in', value: emoji, maxlength: 2, 'aria-label': 'Emoji instancji', placeholder: '—' });
-    const groupF = h('input', { class: 'field', value: inst.group || '', maxlength: 40, list: 'groups-dl', placeholder: 'np. Survival, Z kumplami', 'aria-label': 'Grupa' });
+    const emojiF = h('input', { class: 'field emoji-in', value: emoji, maxlength: 2, 'aria-label': 'Instance emoji', placeholder: '—' });
+    const groupF = h('input', { class: 'field', value: inst.group || '', maxlength: 40, list: 'groups-dl', placeholder: 'e.g. Survival, With friends', 'aria-label': 'Group' });
     const dl = h('datalist', { id: 'groups-dl' }, [...new Set(S.instances.map((i) => i.group).filter(Boolean))].map((g) => h('option', { value: g })));
     const paint = () => prev.replaceChildren(h('div', { class: 'tile glass ap-tile', style: `--h:${hue}` }, h('div', { class: 't-top' }, logoEl(inst.logo, inst.name, emoji, custom ? hue : null), h('div', { class: 't-name' }, h('h3', {}, inst.name), h('span', {}, `${loaderLabel(inst)} · ${inst.mcVersion}`)))));
     const rc = rangeControl({ min: 0, max: 359, step: 1, value: hue, format: (v) => v + '°', onInput: (v) => { hue = v; custom = true; paint(); } });
     rc.input.classList.add('hue');
     emojiF.addEventListener('input', () => { emoji = emojiF.value; paint(); });
     paint();
-    m.append(h('h2', {}, 'Wygląd i grupa'), prev,
-      h('div', {}, h('label', { class: 'lbl' }, 'Kolor'), h('div', { class: 'rangebox' }, rc.input, h('div', { class: 'val' }, h('span', {}, 'Odcień'), rc.out))),
-      h('div', {}, h('label', { class: 'lbl' }, 'Ikona (emoji), gdy paczka nie ma własnej'), h('div', { class: 'line wrap emoji-row' }, emojiF, EMOJIS.map((e) => h('button', { class: 'btn icon-btn ghost', type: 'button', 'aria-label': 'Emoji ' + e, onclick: () => { emoji = e; emojiF.value = e; paint(); } }, e)))),
-      h('div', {}, h('label', { class: 'lbl' }, 'Grupa (porządkuje bibliotekę)'), groupF, dl),
+    m.append(h('h2', {}, 'Appearance and group'), prev,
+      h('div', {}, h('label', { class: 'lbl' }, 'Color'), h('div', { class: 'rangebox' }, rc.input, h('div', { class: 'val' }, h('span', {}, 'Hue'), rc.out))),
+      h('div', {}, h('label', { class: 'lbl' }, 'Icon (emoji) when the pack has none of its own'), h('div', { class: 'line wrap emoji-row' }, emojiF, EMOJIS.map((e) => h('button', { class: 'btn icon-btn ghost', type: 'button', 'aria-label': 'Emoji ' + e, onclick: () => { emoji = e; emojiF.value = e; paint(); } }, e)))),
+      h('div', {}, h('label', { class: 'lbl' }, 'Group (organizes the library)'), groupF, dl),
       h('div', { class: 'foot' },
-        h('button', { class: 'btn ghost', onclick: () => { hue = hueOf(inst.id); custom = false; emoji = ''; emojiF.value = ''; rc.input.value = hue; rc.input.dispatchEvent(new Event('input')); custom = false; paint(); } }, 'Domyślny wygląd'),
-        h('button', { class: 'btn', onclick: close }, 'Anuluj'),
+        h('button', { class: 'btn ghost', onclick: () => { hue = hueOf(inst.id); custom = false; emoji = ''; emojiF.value = ''; rc.input.value = hue; rc.input.dispatchEvent(new Event('input')); custom = false; paint(); } }, 'Default look'),
+        h('button', { class: 'btn', onclick: close }, 'Cancel'),
         h('button', { class: 'btn primary', onclick: async () => {
-          try { await call('instance:update', { id: inst.id, patch: { accent: custom ? hue : null, emoji, group: groupF.value } }); close(); toast('Zapisano wygląd.', 'ok'); } catch { /* błąd pokazany */ }
-        } }, 'Zapisz')));
+          try { await call('instance:update', { id: inst.id, patch: { accent: custom ? hue : null, emoji, group: groupF.value } }); close(); toast('Appearance saved.', 'ok'); } catch { /* error already shown */ }
+        } }, 'Save')));
   });
 }
 
 function openDuplicate(inst) {
   openModal((m, close) => {
-    const nameF = h('input', { class: 'field', value: `${inst.name} (kopia)`, maxlength: 60, 'aria-label': 'Nazwa kopii' });
+    const nameF = h('input', { class: 'field', value: `${inst.name} (copy)`, maxlength: 60, 'aria-label': 'Copy name' });
     const sv = h('input', { type: 'checkbox' });
-    m.append(h('h2', {}, 'Duplikuj instancję'),
-      h('p', {}, 'Kopia dostaje te same mody, konfigurację i opcje gry – dobra do testowania nowych modów bez ryzyka dla oryginału. Logi i zrzuty ekranu nie są kopiowane.'),
-      h('div', {}, h('label', { class: 'lbl' }, 'Nazwa kopii'), nameF),
-      h('label', { class: 'chk' }, sv, 'Skopiuj też światy (zajmie więcej miejsca)'),
-      h('div', { class: 'foot' }, h('button', { class: 'btn ghost', onclick: close }, 'Anuluj'),
+    m.append(h('h2', {}, 'Duplicate instance'),
+      h('p', {}, 'The copy gets the same mods, configuration and game options – good for testing new mods without risk to the original. Logs and screenshots are not copied.'),
+      h('div', {}, h('label', { class: 'lbl' }, 'Copy name'), nameF),
+      h('label', { class: 'chk' }, sv, 'Also copy worlds (takes more space)'),
+      h('div', { class: 'foot' }, h('button', { class: 'btn ghost', onclick: close }, 'Cancel'),
         h('button', { class: 'btn primary', onclick: async () => {
           close();
-          try { const r = await call('instance:duplicate', { id: inst.id, name: nameF.value, saves: sv.checked }); toast(`Utworzono „${r.instance.name}”.`, 'ok'); setView('instance', { id: r.instance.id }); } catch { /* błąd pokazany */ }
-        } }, svg('copy'), 'Duplikuj')));
+          try { const r = await call('instance:duplicate', { id: inst.id, name: nameF.value, saves: sv.checked }); toast(`Created “${r.instance.name}”.`, 'ok'); setView('instance', { id: r.instance.id }); } catch { /* error already shown */ }
+        } }, svg('copy'), 'Duplicate')));
     setTimeout(() => { nameF.focus(); nameF.select(); }, 30);
   });
 }
 
-// ---- galeria zrzutów ekranu
+// ---- screenshot gallery
 function screensPane(inst) {
   const pane = h('div', { class: 'content-pane' });
   const grid = h('div', { class: 'shots' });
-  const more = h('button', { class: 'btn', hidden: true }, 'Pokaż więcej');
+  const more = h('button', { class: 'btn', hidden: true }, 'Show more');
   const count = h('span', { class: 'summary-line grow' }, '');
-  pane.append(h('div', { class: 'toolbar' }, count, h('button', { class: 'btn', onclick: () => call('screens:folder', { id: inst.id }).catch(() => {}) }, svg('folder'), 'Folder zrzutów')), grid, h('div', { class: 'line center' }, more));
+  pane.append(h('div', { class: 'toolbar' }, count, h('button', { class: 'btn', onclick: () => call('screens:folder', { id: inst.id }).catch(() => {}) }, svg('folder'), 'Screenshots folder')), grid, h('div', { class: 'line center' }, more));
   let list = [], shown = 0;
   const io = 'IntersectionObserver' in window ? new IntersectionObserver((ents) => ents.forEach((en) => {
     if (!en.isIntersecting) return;
@@ -2014,32 +2016,32 @@ function screensPane(inst) {
   }), { rootMargin: '200px' }) : null;
   const addPage = () => {
     list.slice(shown, shown + 24).forEach((sh) => {
-      const fig = h('button', { class: 'shot', 'data-name': sh.name, title: 'Otwórz w przeglądarce obrazów', 'aria-label': `Otwórz zrzut z ${fmtWhen(sh.mtime)}`, onclick: () => call('screens:open', { id: inst.id, name: sh.name }).catch(() => {}) }, h('img', { alt: '' }), h('span', {}, fmtWhen(sh.mtime)));
+      const fig = h('button', { class: 'shot', 'data-name': sh.name, title: 'Open in the image viewer', 'aria-label': `Open screenshot from ${fmtWhen(sh.mtime)}`, onclick: () => call('screens:open', { id: inst.id, name: sh.name }).catch(() => {}) }, h('img', { alt: '' }), h('span', {}, fmtWhen(sh.mtime)));
       grid.append(fig);
       if (io) io.observe(fig);
     });
     shown = Math.min(list.length, shown + 24);
     more.hidden = shown >= list.length;
-    more.textContent = `Pokaż więcej (${list.length - shown})`;
+    more.textContent = `Show more (${list.length - shown})`;
   };
   more.addEventListener('click', addPage);
-  grid.append(spinner('Wczytuję zrzuty…'));
+  grid.append(spinner('Loading screenshots…'));
   call('screens:list', { id: inst.id }, { quiet: true }).then((l) => {
     list = l; grid.replaceChildren();
-    count.textContent = l.length ? `${l.length} ${plural(l.length, 'zrzut', 'zrzuty', 'zrzutów')}` : '';
-    if (!l.length) { grid.replaceChildren(h('div', { class: 'empty small glass' }, h('div', { class: 'gem' }, svg('image')), h('h3', {}, 'Brak zrzutów ekranu'), h('p', {}, 'Zrobisz je w grze klawiszem F2 – pojawią się tutaj, a kliknięcie otworzy pełny obraz.'))); return; }
+    count.textContent = l.length ? `${l.length} ${plural(l.length, 'screenshot', 'screenshots')}` : '';
+    if (!l.length) { grid.replaceChildren(h('div', { class: 'empty small glass' }, h('div', { class: 'gem' }, svg('image')), h('h3', {}, 'No screenshots'), h('p', {}, 'Take them in the game with the F2 key – they appear here, and clicking opens the full image.'))); return; }
     addPage();
-  }).catch(() => grid.replaceChildren(h('p', { class: 'hint' }, 'Nie udało się wczytać zrzutów.')));
+  }).catch(() => grid.replaceChildren(h('p', { class: 'hint' }, 'Could not load screenshots.')));
   return pane;
 }
 
-// ---- import: wybór pliku / folderu / przeciągnięcie
+// ---- import: pick a file / folder / drag and drop
 async function importPath(path) {
-  try { const r = await call('transfer:import', { path }); toast(`Zaimportowano „${r.instance.name}”.`, 'ok'); setView('instance', { id: r.instance.id }); } catch { /* błąd pokazany */ }
+  try { const r = await call('transfer:import', { path }); toast(`Imported “${r.instance.name}”.`, 'ok'); setView('instance', { id: r.instance.id }); } catch { /* error already shown */ }
 }
 async function pickAndImport(kind, close) {
   let p = null;
-  try { p = await call('dialog:pick', { kind }, { quiet: true }); } catch { /* anulowano */ }
+  try { p = await call('dialog:pick', { kind }, { quiet: true }); } catch { /* cancelled */ }
   if (!p) return;
   close();
   importPath(p);
@@ -2048,19 +2050,19 @@ function onFilesDropped(paths) {
   if (!Array.isArray(paths) || !paths.length) return;
   const p = paths[0];
   const name = p.split(/[\\/]/).pop();
-  askModal({ title: 'Zaimportować przeciągnięty element?', body: [`„${name}” – launcher rozpozna format (eksport Glass, .mrpack, paczka CurseForge .zip lub folder Prism/MultiMC) i utworzy z niego nową instancję. Pliki pozostaną na swoim miejscu.`], confirm: 'Importuj', onConfirm: () => importPath(p) });
+  askModal({ title: 'Import the dropped item?', body: [`“${name}” – the launcher will detect the format (Glass export, .mrpack, CurseForge pack .zip or a Prism/MultiMC folder) and create a new instance from it. The files stay where they are.`], confirm: 'Import', onConfirm: () => importPath(p) });
 }
 
-// ---- serwery: import z gry
+// ---- servers: import from the game
 function importServersMenu(anchor) {
   const list = S.instances;
-  if (!list.length) { toast('Najpierw utwórz instancję.', 'warn'); return; }
+  if (!list.length) { toast('First create an instance.', 'warn'); return; }
   openMenu(anchor, list.map((i) => ({ icon: 'cube', label: i.name, run: async () => {
-    try { const r = await call('servers:importDat', { id: i.id }); S.servers = r.list; toast(r.added ? `Dodano ${r.added} ${plural(r.added, 'serwer', 'serwery', 'serwerów')} z „${i.name}”.` : 'Wszystkie serwery z tej instancji są już na liście.', r.added ? 'ok' : 'info'); pingAll(); paintServers(); } catch { /* błąd pokazany */ }
+    try { const r = await call('servers:importDat', { id: i.id }); S.servers = r.list; toast(r.added ? `Added ${r.added} ${plural(r.added, 'server', 'servers')} from “${i.name}”.` : 'All servers from this instance are already on the list.', r.added ? 'ok' : 'info'); pingAll(); paintServers(); } catch { /* error already shown */ }
   } })));
 }
 
-// ---------------------------------------------------------------- aktualizacje launchera
+// ---------------------------------------------------------------- launcher updates
 const REPO_URL = 'https://github.com/MDevSolutions/glass-launcher';
 
 function updBanner() {
@@ -2068,48 +2070,48 @@ function updBanner() {
   if (!u || !u.available) return null;
   return h('div', { class: 'banner glass', role: 'status' },
     h('div', { class: 'b-ico' }, svg('download')),
-    h('div', { class: 'grow' }, h('b', {}, `Dostępna nowa wersja launchera: ${u.latest}`), h('p', {}, `Masz ${u.current}. Aktualizacja nie rusza Twoich światów, instancji ani ustawień.`)),
-    h('button', { class: 'btn primary', onclick: () => openUpdate(u) }, 'Zobacz i zaktualizuj'));
+    h('div', { class: 'grow' }, h('b', {}, `A new launcher version is available: ${u.latest}`), h('p', {}, `You have ${u.current}. Updating does not touch your worlds, instances or settings.`)),
+    h('button', { class: 'btn primary', onclick: () => openUpdate(u) }, 'View and update'));
 }
 
 function openUpdate(u) {
   openModal((modal, close) => {
     const notes = (u.notes || '').trim();
     const status = h('p', { class: 'desc', style: 'margin:0' });
-    const go = h('button', { class: 'btn primary' }, svg('download'), 'Zaktualizuj teraz');
-    const later = h('button', { class: 'btn ghost', onclick: close }, 'Później');
+    const go = h('button', { class: 'btn primary' }, svg('download'), 'Update now');
+    const later = h('button', { class: 'btn ghost', onclick: close }, 'Later');
     go.onclick = async () => {
       go.disabled = true; later.disabled = true;
-      status.textContent = 'Pobieram i sprawdzam paczkę… postęp widać na dolnym pasku.';
+      status.textContent = 'Downloading and verifying the package… progress is shown in the bottom bar.';
       try {
         const r = await call('selfupdate:install', {}, { quiet: true });
         S.appUpd = null; renderView();
-        status.textContent = `Zainstalowano wersję ${r.version}. Uruchom ponownie launcher, żeby jej używać.`;
-        go.replaceWith(h('button', { class: 'btn primary', onclick: async () => { try { await call('selfupdate:restart', {}, { quiet: true }); } catch (e) { toast(e.message, 'error'); } } }, 'Uruchom ponownie'));
-        later.textContent = 'Zamknij'; later.disabled = false;
+        status.textContent = `Version ${r.version} installed. Restart the launcher to use it.`;
+        go.replaceWith(h('button', { class: 'btn primary', onclick: async () => { try { await call('selfupdate:restart', {}, { quiet: true }); } catch (e) { toast(e.message, 'error'); } } }, 'Restart'));
+        later.textContent = 'Close'; later.disabled = false;
       } catch (e) {
-        status.textContent = e.cancelled ? 'Anulowano. Nic nie zostało zmienione.' : e.message;
+        status.textContent = e.cancelled ? 'Cancelled. Nothing was changed.' : e.message;
         go.disabled = false; later.disabled = false;
       }
     };
-    modal.append(h('h2', {}, `Nowa wersja ${u.latest}`),
-      h('p', { class: 'desc' }, `Aktualna wersja: ${u.current}${u.size ? ` · pobranie ${fmtBytes(u.size)}` : ''}`),
-      h('pre', { class: 'relnotes' }, notes || 'Brak opisu zmian.'),
-      ...(u.installable ? [] : [h('p', { class: 'desc' }, 'To wydanie nie ma zweryfikowalnej paczki, więc launcher nie zainstaluje go sam. Pobierz je ręcznie ze strony wydania.')]),
+    modal.append(h('h2', {}, `New version ${u.latest}`),
+      h('p', { class: 'desc' }, `Current version: ${u.current}${u.size ? ` · download ${fmtBytes(u.size)}` : ''}`),
+      h('pre', { class: 'relnotes' }, notes || 'No release notes.'),
+      ...(u.installable ? [] : [h('p', { class: 'desc' }, 'This release has no verifiable package, so the launcher will not install it by itself. Download it manually from the release page.')]),
       status,
       h('div', { class: 'foot' },
-        h('button', { class: 'btn ghost', onclick: () => api.invoke('shell:external', { url: u.page || REPO_URL + '/releases' }) }, svg('external'), 'Strona wydania'),
+        h('button', { class: 'btn ghost', onclick: () => api.invoke('shell:external', { url: u.page || REPO_URL + '/releases' }) }, svg('external'), 'Release page'),
         later, ...(u.installable ? [go] : [])));
   });
 }
 
 async function checkUpdateNow(btn, out) {
-  btn.disabled = true; out.textContent = 'Sprawdzam…';
+  btn.disabled = true; out.textContent = 'Checking…';
   try {
     const u = await call('selfupdate:check', {}, { quiet: true });
     S.appUpd = u.available ? u : null;
-    if (u.available) { out.textContent = `Dostępna wersja ${u.latest}.`; openUpdate(u); renderBanner(); }
-    else out.textContent = `Masz najnowszą wersję (${u.current}).`;
+    if (u.available) { out.textContent = `Version ${u.latest} is available.`; openUpdate(u); renderBanner(); }
+    else out.textContent = `You have the latest version (${u.current}).`;
   } catch (e) { out.textContent = e.message; }
   btn.disabled = false;
 }
@@ -2149,11 +2151,11 @@ async function init() {
     if (S.view === 'library' || (S.view === 'instance' && !typing)) renderView();
   });
   api.on('crash', (c) => { S.crash = c; openCrash(c); });
-  api.on('app:update', (u) => { S.appUpd = u; renderBanner(); toast(`Dostępna nowa wersja launchera: ${u.latest}.`, 'info', { label: 'Zobacz', run: () => openUpdate(u) }); });
+  api.on('app:update', (u) => { S.appUpd = u; renderBanner(); toast(`A new launcher version is available: ${u.latest}.`, 'info', { label: 'View', run: () => openUpdate(u) }); });
   api.on('queue', (q) => { S.queue = q || []; renderTask(); });
   api.on('files:dropped', onFilesDropped);
-  api.on('sync:hint', (t) => toast(t.text, 'info', { label: 'Zapisy', run: () => setView('saves') }));
-  api.on('toast', (t) => toast(t.text, t.kind, t.view ? { label: 'Konsola', run: () => setView(t.view) } : null));
+  api.on('sync:hint', (t) => toast(t.text, 'info', { label: 'Saves', run: () => setView('saves') }));
+  api.on('toast', (t) => toast(t.text, t.kind, t.view ? { label: 'Console', run: () => setView(t.view) } : null));
 
   try {
     const r = await api.invoke('state:get');
@@ -2161,17 +2163,17 @@ async function init() {
     const d = r.data;
     S.config = d.config; S.instances = d.instances; S.paths = d.paths; S.totalRam = d.totalRam;
     S.version = d.version; S.task = d.task; S.running = d.running; S.logs = d.logs; if (S.running) S.gameSince = Date.now();
-    try { S.discover.source = localStorage.getItem('glass.source') || ''; } catch { /* brak pamięci */ }
+    try { S.discover.source = localStorage.getItem('glass.source') || ''; } catch { /* no storage */ }
     if (!S.discover.source) S.discover.source = d.config.curseforgeApiKey ? 'curseforge' : 'modrinth';
   } catch (e) {
-    toast('Nie udało się wczytać stanu launchera: ' + e.message, 'error');
+    toast('Could not load the launcher state: ' + e.message, 'error');
   }
   if (!S.discover.source) S.discover.source = 'modrinth';
-  try { window.I18N && window.I18N.set((S.config && S.config.lang) || 'pl'); } catch { /* bez tłumaczeń */ }
+  try { window.I18N && window.I18N.set((S.config && S.config.lang) || defaultLang()); } catch { /* no translations */ }
   renderRail();
   renderView();
   renderTask();
-  // po starcie po cichu sprawdź, czy paczki mają nowe wersje (po jednej, żeby nie obciążać sieci)
+  // after startup quietly check whether modpacks have new versions (one at a time to spare the network)
   setTimeout(async () => {
     for (const inst of [...S.instances]) {
       if (inst.origin === 'custom' || (!inst.cf && !inst.mr)) continue;

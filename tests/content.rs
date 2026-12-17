@@ -1,5 +1,5 @@
-//! Testy zawartości: Modrinth (wyszukiwanie, .mrpack), dodawanie modów z zależnościami, włączanie/wyłączanie,
-//! usuwanie, własne instancje oraz weryfikacja po zmianach.
+//! Content tests: Modrinth (search, .mrpack), adding mods with dependencies, enabling/disabling,
+//! removal, custom instances and verification after changes.
 use std::io::{Cursor, Write};
 use std::sync::Arc;
 
@@ -181,26 +181,26 @@ fn setup() -> Env {
 #[tokio::test(flavor = "multi_thread")]
 async fn custom_instance_mods_toggle_remove_and_verify() {
     let e = setup();
-    // wersje: Minecraft i loadery
+    // versions: Minecraft and loaders
     let mcv = meta::mc_versions(&e.ctx).await.unwrap();
     assert_eq!(mcv.len(), 2);
     assert_eq!(mcv[0].kind, "release");
     let lv = meta::loader_versions(&e.ctx, "fabric", "1.20.1").await.unwrap();
     assert_eq!(lv[0].version, "0.16.0-beta");
-    assert!(lv.iter().find(|l| l.recommended).unwrap().version == "0.15.0", "polecana = pierwsza stabilna");
+    assert!(lv.iter().find(|l| l.recommended).unwrap().version == "0.15.0", "recommended = the first stable one");
     assert_eq!(meta::default_loader_version(&e.ctx, "fabric", "1.20.1").await.unwrap(), "0.15.0");
 
-    // własna instancja (loader wybrany automatycznie)
-    let inst = modpack::create_instance(&e.ctx, &e.store, "Moja Zabawa", "1.20.1", Some(("fabric".into(), String::new())), None).await.expect("create");
+    // custom instance (loader chosen automatically)
+    let inst = modpack::create_instance(&e.ctx, &e.store, "My Instance", "1.20.1", Some(("fabric".into(), String::new())), None).await.expect("create");
     assert_eq!(inst.origin, "custom");
     assert_eq!(inst.loader.as_ref().unwrap().version, "0.15.0");
     assert!(mods::list(&e.ctx, &inst.id).is_empty());
-    // vanilla odrzuca mody
+    // vanilla rejects mods
     let van = modpack::create_instance(&e.ctx, &e.store, "Czysta", "1.20.1", None, None).await.unwrap();
     let err = mods::add(&e.ctx, &e.store, &van.id, &mods::AddReq { source: "modrinth".into(), kind: "mod".into(), project_id: "AAA".into(), version_id: None }).await.err().expect("vanilla bez loadera");
-    assert!(err.detail().contains("bez loadera"), "{}", err.detail());
+    assert!(err.detail().contains("no loader"), "{}", err.detail());
 
-    // wyszukiwanie + link
+    // search + link
     let (cards, total) = providers::search(&e.ctx, "", &providers::Search { source: "modrinth", kind: "mod", query: "sod", offset: 0, limit: 10, mc: Some("1.20.1"), loader: Some("fabric"), sort: "popular" }).await.unwrap();
     assert_eq!((cards.len(), total), (1, 1));
     assert_eq!(cards[0].name, "Sodium X");
@@ -209,7 +209,7 @@ async fn custom_instance_mods_toggle_remove_and_verify() {
     let l = providers::parse_link("https://www.curseforge.com/minecraft/mc-mods/jei/files/123").unwrap();
     assert_eq!((l.source, l.kind.as_str(), l.version.as_deref()), ("curseforge", "mod", Some("123")));
 
-    // dodanie moda + wymagana zależność (opcjonalna pominięta)
+    // adding a mod + required dependency (optional one skipped)
     let r = mods::add(&e.ctx, &e.store, &inst.id, &mods::AddReq { source: "modrinth".into(), kind: "mod".into(), project_id: "AAA".into(), version_id: None }).await.expect("add");
     assert_eq!(r.added, vec!["Sodium X"]);
     assert_eq!(r.deps, vec!["Lib X"]);
@@ -221,31 +221,31 @@ async fn custom_instance_mods_toggle_remove_and_verify() {
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().any(|r| r.name == "Lib X" && r.dep) && rows.iter().any(|r| r.name == "Sodium X" && !r.dep && r.enabled));
 
-    // ponowne dodanie = podmiana, bez dublowania
+    // adding again = replacement, no duplicates
     mods::add(&e.ctx, &e.store, &inst.id, &mods::AddReq { source: "modrinth".into(), kind: "mod".into(), project_id: "AAA".into(), version_id: Some("V1".into()) }).await.unwrap();
     assert_eq!(mods::list(&e.ctx, &inst.id).len(), 2);
 
-    // wyłączenie: plik dostaje .disabled i weryfikacja go nie „naprawia”
+    // disabling: the file gets .disabled and verification does not “repair” it
     mods::toggle(&e.ctx, &inst.id, "mods", "sodiumx.jar", false).unwrap();
     assert!(game.join("mods/sodiumx.jar.disabled").exists() && !game.join("mods/sodiumx.jar").exists());
     let out = verify::verify_instance(&e.ctx, &e.store, &inst.id).await.expect("verify");
     assert!(out.failures.is_empty());
-    assert!(!game.join("mods/sodiumx.jar").exists(), "wyłączony mod nie może wrócić po weryfikacji");
+    assert!(!game.join("mods/sodiumx.jar").exists(), "a disabled mod must not come back after verification");
     let rows = mods::list(&e.ctx, &inst.id);
     assert!(!rows.iter().find(|r| r.name == "Sodium X").unwrap().enabled);
     mods::toggle(&e.ctx, &inst.id, "mods", "sodiumx.jar", true).unwrap();
     assert!(game.join("mods/sodiumx.jar").exists());
 
-    // usunięcie: nie wraca po weryfikacji
+    // removal: it does not come back after verification
     mods::remove(&e.ctx, &inst.id, "mods", "libx.jar").unwrap();
     verify::verify_instance(&e.ctx, &e.store, &inst.id).await.unwrap();
     assert!(!game.join("mods/libx.jar").exists());
     assert_eq!(mods::list(&e.ctx, &inst.id).len(), 1);
-    // zabezpieczenie przed ucieczką ze ścieżki
+    // protection against path escape
     assert!(mods::remove(&e.ctx, &inst.id, "mods", "../x").is_err());
     assert!(mods::toggle(&e.ctx, &inst.id, "config", "a.jar", false).is_err());
 
-    // zepsuty plik jest naprawiany z zapisanych adresów
+    // a broken file is repaired from the stored URLs
     std::fs::write(game.join("mods/sodiumx.jar"), b"broken").unwrap();
     let out = verify::verify_instance(&e.ctx, &e.store, &inst.id).await.unwrap();
     assert!(out.repaired >= 1);
@@ -255,23 +255,23 @@ async fn custom_instance_mods_toggle_remove_and_verify() {
 #[tokio::test(flavor = "multi_thread")]
 async fn modrinth_mrpack_install() {
     let e = setup();
-    let res = modpack::install_pack(&e.ctx, &e.store, modpack::PackReq { source: "modrinth".into(), project_id: "PPP".into(), version_id: "PV1".into(), name: Some("Moja paczka".into()) }).await.expect("install mrpack");
+    let res = modpack::install_pack(&e.ctx, &e.store, modpack::PackReq { source: "modrinth".into(), project_id: "PPP".into(), version_id: "PV1".into(), name: Some("My pack".into()) }).await.expect("install mrpack");
     assert!(res.failures.is_empty(), "{:?}", res.failures.iter().map(|f| &f.reason).collect::<Vec<_>>());
     let inst = res.instance;
     assert_eq!(inst.origin, "modrinth");
-    assert_eq!(inst.name, "Moja paczka");
+    assert_eq!(inst.name, "My pack");
     assert_eq!(inst.mr.as_ref().unwrap().project_id, "PPP");
     let game = e.ctx.paths.game_dir(&inst.id);
     assert_eq!(std::fs::read(game.join("mods/packmod.jar")).unwrap(), PACKMOD);
-    assert!(!game.join("mods/serveronly.jar").exists(), "mody tylko serwerowe pomijamy");
+    assert!(!game.join("mods/serveronly.jar").exists(), "server-only mods are skipped");
     assert_eq!(std::fs::read(game.join("config/pack.txt")).unwrap(), b"hello");
     assert_eq!(std::fs::read(game.join("options.txt")).unwrap(), b"fov:90");
-    // nazwa rozpoznana po SHA1
+    // name identified by SHA1
     let rows = mods::list(&e.ctx, &inst.id);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].name, "Pack Mod");
     assert_eq!(rows[0].project_id, "MMM");
-    // weryfikacja z cache nic nie psuje
+    // cached verification breaks nothing
     let out = verify::verify_instance(&e.ctx, &e.store, &inst.id).await.unwrap();
     assert!(out.failures.is_empty());
 }
@@ -293,7 +293,7 @@ async fn snapshot_create_restore_and_update_mods() {
 
     let s1 = snapshot::create_blocking(&e.ctx, &inst.id, "test", true).unwrap();
     assert_eq!(s1.meta.mods, 2);
-    // zmiany po migawce
+    // changes after the snapshot
     mods::remove(&e.ctx, &inst.id, "mods", "libx.jar").unwrap();
     std::fs::write(game.join("config/a.toml"), "x=2").unwrap();
     std::fs::write(game.join("config/b.toml"), "extra").unwrap();
@@ -301,17 +301,17 @@ async fn snapshot_create_restore_and_update_mods() {
     snapshot::restore_blocking(&e.ctx, &inst.id, &s1.id).unwrap();
     assert_eq!(std::fs::read(game.join("mods/libx.jar")).unwrap(), LIB);
     assert_eq!(std::fs::read_to_string(game.join("config/a.toml")).unwrap(), "x=1");
-    assert!(!game.join("config/b.toml").exists(), "plik dodany po migawce znika");
-    assert_eq!(std::fs::read(game.join("saves/World/level.dat")).unwrap(), b"WORLD-NEWER", "światy nie są ruszane przy przywracaniu");
-    assert_eq!(mods::list(&e.ctx, &inst.id).len(), 2, "blokada modów wróciła razem z plikami");
+    assert!(!game.join("config/b.toml").exists(), "a file added after the snapshot disappears");
+    assert_eq!(std::fs::read(game.join("saves/World/level.dat")).unwrap(), b"WORLD-NEWER", "worlds are not touched on restore");
+    assert_eq!(mods::list(&e.ctx, &inst.id).len(), 2, "the mod lock came back together with the files");
     let list = snapshot::list(&e.ctx, &inst.id);
-    assert_eq!(list.len(), 2, "ręczna + automatyczna 'przed przywróceniem'");
-    assert!(list.iter().any(|s| s.meta.reason.contains("Przed przywróceniem")));
-    // zły identyfikator
+    assert_eq!(list.len(), 2, "manual + automatic 'before restore'");
+    assert!(list.iter().any(|s| s.meta.reason.to_lowercase().contains("before restor")));
+    // bad identifier
     assert!(snapshot::restore_blocking(&e.ctx, &inst.id, "../x").is_err());
     assert!(snapshot::delete(&e.ctx, &inst.id, "..").is_err());
 
-    // aktualizacja modów (Modrinth po hashu)
+    // mod update (Modrinth by hash)
     let ups = updates::check_mods(&e.ctx, &e.store, &inst.id).await.unwrap();
     assert_eq!(ups.len(), 1);
     assert_eq!((ups[0].name.as_str(), ups[0].new_file_name.as_str()), ("Sodium X", "sodiumx2.jar"));
@@ -323,7 +323,7 @@ async fn snapshot_create_restore_and_update_mods() {
     let out = verify::verify_instance(&e.ctx, &e.store, &inst.id).await.unwrap();
     assert!(out.failures.is_empty());
     assert!(game.join("mods/sodiumx2.jar").exists() && !game.join("mods/sodiumx.jar").exists());
-    // cofnięcie aktualizacji migawką
+    // undoing the update with a snapshot
     snapshot::restore_blocking(&e.ctx, &inst.id, r.snapshot.as_ref().unwrap()).unwrap();
     assert_eq!(std::fs::read(game.join("mods/sodiumx.jar")).unwrap(), SODIUM);
     assert!(!game.join("mods/sodiumx2.jar").exists());
@@ -334,9 +334,9 @@ async fn pack_update_keeps_user_mods_and_shows_diff() {
     let e = setup();
     let res = modpack::install_pack(&e.ctx, &e.store, modpack::PackReq { source: "modrinth".into(), project_id: "PPP".into(), version_id: "PV1".into(), name: Some("Paczka".into()) }).await.unwrap();
     let id = res.instance.id;
-    mods::add(&e.ctx, &e.store, &id, &add_req("AAA")).await.unwrap(); // mod gracza
+    mods::add(&e.ctx, &e.store, &id, &add_req("AAA")).await.unwrap(); // player's mod
     let game = e.ctx.paths.game_dir(&id);
-    std::fs::write(game.join("config/pack.txt"), "moje ustawienia").unwrap();
+    std::fs::write(game.join("config/pack.txt"), "my settings").unwrap();
 
     let info = updates::check_pack(&e.ctx, &e.store, &id).await.unwrap();
     assert!(info.supported && info.available, "{info:?}");
@@ -346,20 +346,20 @@ async fn pack_update_keeps_user_mods_and_shows_diff() {
     assert!(!d.applied);
     assert_eq!(d.added.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), vec!["extra"]);
     assert!(d.removed.is_empty());
-    assert_eq!(d.kept_user, 2, "Sodium X + zależność Lib X");
-    assert!(!game.join("mods/extra.jar").exists(), "podgląd niczego nie zmienia");
+    assert_eq!(d.kept_user, 2, "Sodium X + the Lib X dependency");
+    assert!(!game.join("mods/extra.jar").exists(), "a preview changes nothing");
 
     let d = updates::update_pack(&e.ctx, &e.store, &id, "PV2", true, false).await.unwrap();
     assert!(d.applied && d.snapshot.is_some());
     assert_eq!(std::fs::read(game.join("mods/extra.jar")).unwrap(), EXTRA);
-    assert_eq!(std::fs::read(game.join("mods/sodiumx.jar")).unwrap(), SODIUM, "mod gracza zostaje");
-    assert_eq!(std::fs::read_to_string(game.join("config/pack.txt")).unwrap(), "moje ustawienia", "własne ustawienia nie są nadpisywane");
-    assert_eq!(std::fs::read_to_string(game.join("config/new.txt")).unwrap(), "new", "nowe pliki konfiguracji są dodawane");
+    assert_eq!(std::fs::read(game.join("mods/sodiumx.jar")).unwrap(), SODIUM, "the player mod stays");
+    assert_eq!(std::fs::read_to_string(game.join("config/pack.txt")).unwrap(), "my settings", "custom settings are not overwritten");
+    assert_eq!(std::fs::read_to_string(game.join("config/new.txt")).unwrap(), "new", "new config files are added");
     let inst = e.store.get_instance(&id).unwrap();
     assert_eq!(inst.pack_version, "MR Pack 2.0");
     assert_eq!(inst.mr.as_ref().unwrap().version_id, "PV2");
     assert!(!updates::check_pack(&e.ctx, &e.store, &id).await.unwrap().available);
-    // cofnięcie aktualizacji paczki migawką
+    // undoing the pack update with a snapshot
     snapshot::restore_blocking(&e.ctx, &id, d.snapshot.as_ref().unwrap()).unwrap();
     assert_eq!(e.store.get_instance(&id).unwrap().pack_version, "MR Pack 1.0");
 }
@@ -383,20 +383,20 @@ async fn export_and_import_roundtrip() {
     };
     assert!(names.contains(&"glass-instance.json".to_string()) && names.contains(&"pack-lock.json".to_string()));
     assert!(names.contains(&"game/config/a.toml".to_string()) && names.contains(&"game/mods/own.jar".to_string()));
-    assert!(!names.iter().any(|n| n.ends_with("sodiumx.jar")), "lekki eksport nie zawiera modów do pobrania");
-    assert!(!names.iter().any(|n| n.contains("saves/")), "bez światów, gdy nie zażądano");
+    assert!(!names.iter().any(|n| n.ends_with("sodiumx.jar")), "the light export contains no downloadable mods");
+    assert!(!names.iter().any(|n| n.contains("saves/")), "no worlds unless requested");
 
     let cands = transfer::scan(&e.ctx);
-    assert!(cands.is_empty(), "eksport nie trafia do folderu importu");
+    assert!(cands.is_empty(), "an export does not land in the import folder");
     let imported = transfer::import(&e.ctx, &e.store, &ex.path).await.expect("import");
     assert_ne!(imported.id, inst.id);
     let g2 = e.ctx.paths.game_dir(&imported.id);
-    assert_eq!(std::fs::read(g2.join("mods/sodiumx.jar")).unwrap(), SODIUM, "mod pobrany ponownie z blokady");
+    assert_eq!(std::fs::read(g2.join("mods/sodiumx.jar")).unwrap(), SODIUM, "mod downloaded again from the lock");
     assert_eq!(std::fs::read(g2.join("mods/own.jar")).unwrap(), b"OWN");
     assert_eq!(std::fs::read_to_string(g2.join("config/a.toml")).unwrap(), "x=1");
     assert_eq!(imported.loader.as_ref().unwrap().kind, "fabric");
 
-    // .mrpack – mody spoza dozwolonych hostów lądują w overrides
+    // .mrpack – mods from non-allowed hosts end up in overrides
     let mr = transfer::export_blocking(&e.ctx, &e.store, &inst.id, "mrpack", true, false).unwrap();
     assert!(mr.path.ends_with(".mrpack"));
     let idx = zipx_read(&mr.path, "modrinth.index.json");
@@ -405,27 +405,27 @@ async fn export_and_import_roundtrip() {
     assert!(v["dependencies"]["fabric-loader"].is_string());
     assert!(zipx_read(&mr.path, "overrides/config/a.toml") == b"x=1");
 
-    // import z mrpack zwraca działającą instancję
+    // importing an mrpack returns a working instance
     let imp2 = transfer::import(&e.ctx, &e.store, &mr.path).await.expect("import mrpack");
     assert_eq!(std::fs::read(e.ctx.paths.game_dir(&imp2.id).join("mods/sodiumx.jar")).unwrap(), SODIUM);
 
     // Prism / MultiMC
     let pr = e.ctx.paths.data.join("import").join("MojPrism");
     std::fs::create_dir_all(pr.join("minecraft/mods")).unwrap();
-    std::fs::create_dir_all(pr.join("minecraft/saves/Swiat")).unwrap();
-    std::fs::write(pr.join("minecraft/saves/Swiat/level.dat"), "S").unwrap();
+    std::fs::create_dir_all(pr.join("minecraft/saves/World2")).unwrap();
+    std::fs::write(pr.join("minecraft/saves/World2/level.dat"), "S").unwrap();
     std::fs::write(pr.join("minecraft/mods/packmod.jar"), PACKMOD).unwrap();
-    std::fs::write(pr.join("instance.cfg"), "name=Mój Prism\n").unwrap();
+    std::fs::write(pr.join("instance.cfg"), "name=My Prism\n").unwrap();
     std::fs::write(pr.join("mmc-pack.json"), json!({"components": [{"uid": "net.minecraft", "version": "1.20.1"}, {"uid": "net.fabricmc.fabric-loader", "version": "0.15.0"}], "formatVersion": 1}).to_string()).unwrap();
     let cands = transfer::scan(&e.ctx);
     assert_eq!(cands.len(), 1);
-    assert_eq!((cands[0].kind.as_str(), cands[0].name.as_str()), ("prism", "Mój Prism"));
+    assert_eq!((cands[0].kind.as_str(), cands[0].name.as_str()), ("prism", "My Prism"));
     let p = transfer::import(&e.ctx, &e.store, &cands[0].path).await.expect("import prism");
     let g3 = e.ctx.paths.game_dir(&p.id);
-    assert_eq!(std::fs::read(g3.join("saves/Swiat/level.dat")).unwrap(), b"S", "światy są kopiowane");
+    assert_eq!(std::fs::read(g3.join("saves/World2/level.dat")).unwrap(), b"S", "worlds are copied");
     let rows = mods::list(&e.ctx, &p.id);
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].name, "Pack Mod", "rozpoznany po SHA1");
+    assert_eq!(rows[0].name, "Pack Mod", "identified by SHA1");
     assert!(transfer::import(&e.ctx, &e.store, "/nie/ma/takiego").await.is_err());
 }
 
@@ -439,7 +439,7 @@ async fn legacy_instance_does_not_lose_user_mods_on_pack_update() {
     let res = modpack::install_pack(&e.ctx, &e.store, modpack::PackReq { source: "modrinth".into(), project_id: "PPP".into(), version_id: "PV1".into(), name: Some("Stara".into()) }).await.unwrap();
     let id = res.instance.id;
     mods::add(&e.ctx, &e.store, &id, &add_req("AAA")).await.unwrap();
-    // symulacja instancji sprzed 2.4: brak flagi „user” i brak pack-owned.json
+    // simulating a pre-2.4 instance: no “user” flag and no pack-owned.json
     let mut lock = modpack::load_lock(&e.ctx, &id).unwrap();
     for l in lock.iter_mut() {
         l.user = false;
@@ -450,9 +450,9 @@ async fn legacy_instance_does_not_lose_user_mods_on_pack_update() {
     let game = e.ctx.paths.game_dir(&id);
     let d = updates::update_pack(&e.ctx, &e.store, &id, "PV2", true, false).await.unwrap();
     assert!(d.applied);
-    assert!(d.removed.is_empty(), "nic nie powinno być usunięte: {:?}", d.removed);
-    assert_eq!(std::fs::read(game.join("mods/sodiumx.jar")).unwrap(), SODIUM, "mod gracza przetrwał");
-    assert!(e.ctx.paths.instance_dir(&id).join("pack-owned.json").exists(), "zapisano listę plików paczki");
+    assert!(d.removed.is_empty(), "nothing should be removed: {:?}", d.removed);
+    assert_eq!(std::fs::read(game.join("mods/sodiumx.jar")).unwrap(), SODIUM, "the player mod survived");
+    assert!(e.ctx.paths.instance_dir(&id).join("pack-owned.json").exists(), "the list of pack files was saved");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -469,12 +469,12 @@ async fn duplicate_instance_copies_files_but_not_saves() {
     let (from, to) = (e.ctx.paths.instance_dir(&inst.id), e.ctx.paths.instance_dir("kopia"));
     copy_instance(&from, &to, false, &CancellationToken::new()).unwrap();
     assert_eq!(std::fs::read_to_string(to.join("game/options.txt")).unwrap(), "fov:90");
-    assert!(!to.join("game/saves/W").exists(), "bez światów");
-    assert!(!to.join("game/logs/latest.log").exists(), "bez logów");
+    assert!(!to.join("game/saves/W").exists(), "no worlds");
+    assert!(!to.join("game/logs/latest.log").exists(), "no logs");
     let to2 = e.ctx.paths.instance_dir("kopia2");
     copy_instance(&from, &to2, true, &CancellationToken::new()).unwrap();
-    assert!(to2.join("game/saves/W/level.dat").exists(), "ze światami na życzenie");
-    // anulowanie nie zostawia połowicznej pracy bez błędu
+    assert!(to2.join("game/saves/W/level.dat").exists(), "with worlds on request");
+    // cancellation leaves no half-done work without an error
     let c = CancellationToken::new();
     c.cancel();
     assert!(copy_instance(&from, &e.ctx.paths.instance_dir("kopia3"), true, &c).is_err());
@@ -492,7 +492,7 @@ async fn mods_bulk_actions_and_screenshot_thumbnails() {
     let items: Vec<(String, String)> = ["a.jar", "b.jar", "../evil.jar"].iter().map(|n| ("mods".to_string(), n.to_string())).collect();
     let r = mods::bulk(&e.ctx, &inst.id, "disable", &items).unwrap();
     assert_eq!(r.done, 2);
-    assert_eq!(r.failed.len(), 1, "niebezpieczna ścieżka odrzucona, reszta wykonana");
+    assert_eq!(r.failed.len(), 1, "unsafe path rejected, the rest done");
     assert!(game.join("mods/a.jar.disabled").exists() && game.join("mods/c.jar").exists());
     mods::bulk(&e.ctx, &inst.id, "enable", &items[..2]).unwrap();
     assert!(game.join("mods/a.jar").exists());
@@ -500,7 +500,7 @@ async fn mods_bulk_actions_and_screenshot_thumbnails() {
     assert!(!game.join("mods/a.jar").exists() && !game.join("mods/b.jar").exists() && game.join("mods/c.jar").exists());
     assert!(mods::bulk(&e.ctx, &inst.id, "format-c", &items).is_err());
 
-    // miniatury zrzutów ekranu
+    // screenshot thumbnails
     let sd = game.join("screenshots");
     std::fs::create_dir_all(&sd).unwrap();
     let (w, h) = (1000u32, 500u32);

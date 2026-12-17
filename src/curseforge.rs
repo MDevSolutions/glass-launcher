@@ -1,4 +1,4 @@
-//! Klient API CurseForge: wyszukiwanie paczek, lista plików, hurtowe pobieranie informacji.
+//! CurseForge API client: pack search, file lists, bulk info fetching.
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -74,7 +74,7 @@ pub struct FileInfo {
     pub server_pack: bool,
     pub available: bool,
     pub sha1: Option<String>,
-    /// Wymagane zależności (id projektów).
+    /// Required dependencies (project ids).
     pub deps: Vec<u64>,
 }
 
@@ -155,7 +155,7 @@ impl CurseForge {
 
     async fn req(&self, ctx: &Ctx, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value> {
         if self.key.is_empty() {
-            return Err(Error::msg("Brak klucza API CurseForge. Dodaj go w Ustawieniach."));
+            return Err(Error::msg("No CurseForge API key. Add it in Settings."));
         }
         let url = format!("{}{}", ctx.ep.curseforge_api, path);
         let hdr = [("x-api-key", self.key.as_str())];
@@ -164,8 +164,8 @@ impl CurseForge {
             None => ctx.http.request_json(ctx, method, &url, &hdr, crate::net::Body::None).await,
         };
         match r {
-            Err(Error::Http { status: 401 | 403, .. }) => Err(Error::msg("Klucz API CurseForge jest nieprawidłowy lub nieaktywny.")),
-            Err(Error::Http { status: 404, .. }) => Err(Error::msg("Nie znaleziono tej pozycji w CurseForge.")),
+            Err(Error::Http { status: 401 | 403, .. }) => Err(Error::msg("The CurseForge API key is invalid or inactive.")),
+            Err(Error::Http { status: 404, .. }) => Err(Error::msg("This item was not found on CurseForge.")),
             other => other,
         }
     }
@@ -183,7 +183,7 @@ impl CurseForge {
         let enc = percent_encoding::utf8_percent_encode(slug, percent_encoding::NON_ALPHANUMERIC);
         let r = self.req(ctx, reqwest::Method::GET, &format!("/mods/search?gameId={GAME_MINECRAFT}&classId={class_id}&slug={enc}&pageSize=5"), None).await?;
         let arr = r["data"].as_array().cloned().unwrap_or_default();
-        let hit = arr.iter().find(|p| p["slug"].as_str() == Some(slug)).or(arr.first()).ok_or_else(|| Error::msg(format!("Nie znaleziono paczki „{slug}” w CurseForge.")))?;
+        let hit = arr.iter().find(|p| p["slug"].as_str() == Some(slug)).or(arr.first()).ok_or_else(|| Error::msg(format!("Pack “{slug}” was not found on CurseForge.")))?;
         Ok(normalize_project(hit))
     }
 
@@ -193,7 +193,7 @@ impl CurseForge {
         Ok(r["data"].as_array().map(|a| a.iter().map(normalize_project).collect()).unwrap_or_default())
     }
 
-    /// Przeglądanie/szukanie dowolnego typu zawartości. Zwraca (projekty z surowym JSON-em, łączna liczba).
+    /// Browsing/searching any content type. Returns (projects with raw JSON, total count).
     pub async fn browse(&self, ctx: &Ctx, kind: &str, query: &str, offset: u32, limit: u32, mc: Option<&str>, loader: Option<&str>, sort: &str) -> Result<(Vec<Project>, u64)> {
         let enc = percent_encoding::utf8_percent_encode(query.trim(), percent_encoding::NON_ALPHANUMERIC);
         let sort_field = match sort {
@@ -227,7 +227,7 @@ impl CurseForge {
         self.list_files_filtered(ctx, mod_id, None, None).await
     }
 
-    /// Pliki projektu, opcjonalnie tylko dla danej wersji gry i loadera (forge/fabric/quilt/neoforge).
+    /// Project files, optionally only for a given game version and loader (forge/fabric/quilt/neoforge).
     pub async fn list_files_filtered(&self, ctx: &Ctx, mod_id: u64, mc: Option<&str>, loader: Option<&str>) -> Result<Vec<FileInfo>> {
         let mut out = Vec::new();
         let mut index = 0;
@@ -258,7 +258,7 @@ impl CurseForge {
         Ok(r["data"].as_array().map(|a| a.iter().map(normalize_file).collect()).unwrap_or_default())
     }
 
-    /// Surowe dane projektów (potrzebne `classId` i adres strony).
+    /// Raw project data (needed for `classId` and the page URL).
     pub async fn mods_batch(&self, ctx: &Ctx, ids: &[u64]) -> Result<Vec<Value>> {
         let r = self.req(ctx, reqwest::Method::POST, "/mods", Some(json!({ "modIds": ids, "filterPcOnly": false }))).await?;
         Ok(r["data"].as_array().cloned().unwrap_or_default())

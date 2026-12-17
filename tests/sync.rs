@@ -1,4 +1,4 @@
-//! Testy synchronizacji zapisów na makiecie GitHuba (Git Data API w pamięci). Dwa katalogi główne = dwa komputery.
+//! Save synchronisation tests against a GitHub mock (in-memory Git Data API). Two root directories = two computers.
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Default)]
 struct Mock {
     blobs: HashMap<String, Vec<u8>>,
-    trees: HashMap<String, BTreeMap<String, String>>, // id -> ścieżka -> sha
+    trees: HashMap<String, BTreeMap<String, String>>, // id -> path -> sha
     commits: HashMap<String, (String, Option<String>, String)>, // id -> (tree, parent, msg)
     head: String,
     n: usize,
@@ -156,7 +156,7 @@ fn handle(m: &M, method: &str, url: &str, b: &Value) -> (u16, Value) {
             if g.bump_once {
                 g.bump_once = false;
                 let (tree, head) = (g.trees[&g.commits[&g.head].0].clone(), g.head.clone());
-                let c = mk_commit(&mut g, tree, Some(head), "inny komputer");
+                let c = mk_commit(&mut g, tree, Some(head), "another computer");
                 g.head = c;
             }
             let new = b["sha"].as_str().unwrap().to_string();
@@ -185,7 +185,7 @@ fn pc(base: &str, name: &str, cancel: Option<CancellationToken>) -> Pc {
     let ctx = Ctx::new(paths.clone(), Arc::new(Http::new(None).unwrap()), Arc::new(ep), Progress::noop(), cancel.unwrap_or_default());
     let mut inst = Instance::default();
     inst.id = "inst1".into();
-    inst.name = "Moja Paczka".into();
+    inst.name = "My Pack".into();
     inst.mc_version = "1.20.1".into();
     store.save_instance(&inst).unwrap();
     let _ = name;
@@ -230,10 +230,10 @@ fn req(key: &str) -> PullReq {
 }
 
 fn state_of(v: &Value, key: &str) -> String {
-    v["worlds"].as_array().unwrap().iter().find(|w| w["key"] == key).map(|w| w["state"].as_str().unwrap().to_string()).unwrap_or("brak".into())
+    v["worlds"].as_array().unwrap().iter().find(|w| w["key"] == key).map(|w| w["state"].as_str().unwrap().to_string()).unwrap_or("none".into())
 }
 
-const K: &str = "moja-paczka/Swiat1";
+const K: &str = "my-pack/World1";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn round_trip_two_pcs() {
@@ -245,10 +245,10 @@ async fn round_trip_two_pcs() {
     let (a, b) = (pc(&base, "A", None), pc(&base, "B", None));
     connect(&a).await;
     connect(&b).await;
-    // token zapieczętowany w konfiguracji
+    // the token is sealed in the configuration
     assert!(!std::fs::read_to_string(a.paths.data.join("config.json")).unwrap().contains("ghp_SECRET_TOKEN"));
 
-    let w = saves(&a).join("Swiat1");
+    let w = saves(&a).join("World1");
     put(&w, "level.dat", b"LEVEL-1");
     put(&w, "region/r.0.0.mca", &big());
     put(&w, "playerdata/abc.dat", b"PLAYER");
@@ -262,41 +262,41 @@ async fn round_trip_two_pcs() {
     {
         let g = m.lock().unwrap();
         let t = &g.trees[&g.commits[&g.head].0];
-        assert!(t.keys().any(|k| k.ends_with("region/r.0.0.mca.glpart.0004")), "duży plik dzielony na części: {:?}", t.keys().collect::<Vec<_>>());
+        assert!(t.keys().any(|k| k.ends_with("region/r.0.0.mca.glpart.0004")), "large file split into parts: {:?}", t.keys().collect::<Vec<_>>());
         assert!(!t.keys().any(|k| k.contains("session.lock")));
         assert!(t.contains_key(&format!("saves/{K}/.glass-world.json")));
         assert!(g.tokens_seen.iter().all(|t| t == "Bearer ghp_SECRET_TOKEN"));
     }
-    // druga wysyłka bez zmian – nic nie wysyła
+    // second upload without changes – uploads nothing
     let st = sync::status(&a.ctx, &a.store, true).await.unwrap();
     assert_eq!(state_of(&st, K), "synced");
 
-    // PC B: świat tylko w chmurze
+    // PC B: the world exists only in the cloud
     let st = sync::status(&b.ctx, &b.store, false).await.unwrap();
     assert_eq!(state_of(&st, K), "remote_only");
     let res = sync::pull(&b.ctx, &b.store, &req(K)).await.unwrap();
-    assert_eq!(res.name, "Swiat1");
-    let (da, db) = (dump(&w), dump(&saves(&b).join("Swiat1")));
+    assert_eq!(res.name, "World1");
+    let (da, db) = (dump(&w), dump(&saves(&b).join("World1")));
     let mut da = da;
     da.remove("session.lock");
-    assert_eq!(da, db, "pobrany świat identyczny bajt w bajt");
+    assert_eq!(da, db, "downloaded world is byte-for-byte identical");
     assert_eq!(state_of(&sync::status(&b.ctx, &b.store, true).await.unwrap(), K), "synced");
 
-    // B gra dalej i wysyła, usuwa plik
-    let wb = saves(&b).join("Swiat1");
+    // B keeps playing and uploads, deletes a file
+    let wb = saves(&b).join("World1");
     put(&wb, "level.dat", b"LEVEL-2");
     std::fs::remove_file(wb.join("playerdata/abc.dat")).unwrap();
     assert_eq!(state_of(&sync::status(&b.ctx, &b.store, true).await.unwrap(), K), "push");
     sync::push(&b.ctx, &b.store, &[K.into()], &[]).await.unwrap();
 
-    // A: widzi nowszą wersję; wysyłka odmówiona, pobranie z kopią zapasową
+    // A: sees the newer version; upload refused, download with a backup
     assert_eq!(state_of(&sync::status(&a.ctx, &a.store, true).await.unwrap(), K), "pull");
     let r = sync::push(&a.ctx, &a.store, &[K.into()], &[]).await.unwrap();
     assert!(r.pushed.is_empty() && r.skipped.len() == 1);
     let res = sync::pull(&a.ctx, &a.store, &req(K)).await.unwrap();
     assert_eq!(std::fs::read(w.join("level.dat")).unwrap(), b"LEVEL-2");
     assert!(!w.join("playerdata/abc.dat").exists());
-    let bk = std::path::PathBuf::from(res.backup.expect("kopia zapasowa"));
+    let bk = std::path::PathBuf::from(res.backup.expect("backup"));
     assert_eq!(std::fs::read(bk.join("level.dat")).unwrap(), b"LEVEL-1");
     assert_eq!(std::fs::read(bk.join("playerdata/abc.dat")).unwrap(), b"PLAYER");
 }
@@ -310,30 +310,30 @@ async fn conflict_flows() {
     let (a, b) = (pc(&base, "A", None), pc(&base, "B", None));
     connect(&a).await;
     connect(&b).await;
-    let w = saves(&a).join("Swiat1");
+    let w = saves(&a).join("World1");
     put(&w, "level.dat", b"V1");
     sync::push(&a.ctx, &a.store, &[K.into()], &[]).await.unwrap();
     sync::pull(&b.ctx, &b.store, &req(K)).await.unwrap();
-    let wb = saves(&b).join("Swiat1");
+    let wb = saves(&b).join("World1");
     put(&w, "level.dat", b"A-CHANGED");
     put(&wb, "level.dat", b"B-CHANGED");
     sync::push(&b.ctx, &b.store, &[K.into()], &[]).await.unwrap();
     let old_head = m.lock().unwrap().head.clone();
-    // A zmienił też -> konflikt
+    // A changed it too -> conflict
     assert_eq!(state_of(&sync::status(&a.ctx, &a.store, true).await.unwrap(), K), "conflict");
     let r = sync::push(&a.ctx, &a.store, &[K.into()], &[]).await.unwrap();
     assert!(r.pushed.is_empty());
     let e = sync::pull(&a.ctx, &a.store, &req(K)).await.unwrap_err().to_string();
     assert!(e.contains("LOCAL_CHANGES"), "{e}");
-    assert_eq!(std::fs::read(w.join("level.dat")).unwrap(), b"A-CHANGED", "nic nie zmienione");
-    // zachowaj oba
+    assert_eq!(std::fs::read(w.join("level.dat")).unwrap(), b"A-CHANGED", "nothing changed");
+    // keep both
     let mut r2 = req(K);
     r2.copy = true;
     let res = sync::pull(&a.ctx, &a.store, &r2).await.unwrap();
-    assert!(res.name.starts_with("Swiat1 (GitHub "));
+    assert!(res.name.starts_with("World1 (GitHub "));
     assert_eq!(std::fs::read(saves(&a).join(&res.name).join("level.dat")).unwrap(), b"B-CHANGED");
     assert_eq!(std::fs::read(w.join("level.dat")).unwrap(), b"A-CHANGED");
-    // zachowaj lokalną: wymuszona wysyłka, stara wersja zostaje w historii
+    // keep local: forced upload, the old version stays in the history
     let r = sync::push(&a.ctx, &a.store, &[K.into()], &[K.into()]).await.unwrap();
     assert_eq!(r.pushed.len(), 1);
     let g = m.lock().unwrap();
@@ -349,45 +349,45 @@ async fn safety_checks() {
     let base = start(m.clone());
     let a = pc(&base, "A", None);
     connect(&a).await;
-    let w = saves(&a).join("Swiat1");
+    let w = saves(&a).join("World1");
     put(&w, "level.dat", b"V1");
-    // wyścig: ktoś inny przesunął gałąź w trakcie wysyłki -> ponowienie
+    // race: someone else moved the branch during the upload -> retry
     m.lock().unwrap().bump_once = true;
     let r = sync::push(&a.ctx, &a.store, &[K.into()], &[]).await.unwrap();
     assert_eq!(r.pushed.len(), 1);
-    // repo publiczne -> odmowa
+    // public repo -> refusal
     m.lock().unwrap().private = false;
     put(&w, "level.dat", b"V2");
     let e = sync::push(&a.ctx, &a.store, &[K.into()], &[]).await.unwrap_err().to_string();
-    assert!(e.contains("PUBLICZNE"), "{e}");
+    assert!(e.contains("PUBLIC"), "{e}");
     assert!(sync::status(&a.ctx, &a.store, false).await.is_err());
     m.lock().unwrap().private = true;
-    // błąd serwera przy wysyłce -> stan nienaruszony, świat lokalny OK
+    // server error during the upload -> state untouched, local world OK
     m.lock().unwrap().fail_blob = true;
     assert!(sync::push(&a.ctx, &a.store, &[K.into()], &[]).await.is_err());
     m.lock().unwrap().fail_blob = false;
     assert_eq!(std::fs::read(w.join("level.dat")).unwrap(), b"V2");
     sync::push(&a.ctx, &a.store, &[K.into()], &[]).await.unwrap();
 
-    // złośliwa ścieżka w repozytorium
+    // malicious path in the repository
     {
         let mut g = m.lock().unwrap();
         let (tree, head) = (g.trees[&g.commits[&g.head].0].clone(), g.head.clone());
         let mut t = tree;
         let sha = blob_sha(b"evil");
         g.blobs.insert(sha.clone(), b"evil".to_vec());
-        t.insert("saves/moja-paczka/Zly/../../../evil.txt".into(), sha.clone());
-        t.insert("saves/moja-paczka/Zly/level.dat".into(), sha);
+        t.insert("saves/my-pack/Bad/../../../evil.txt".into(), sha.clone());
+        t.insert("saves/my-pack/Bad/level.dat".into(), sha);
         let c = mk_commit(&mut g, t, Some(head), "evil");
         g.head = c;
     }
     let b = pc(&base, "B", None);
     connect(&b).await;
-    let e = sync::pull(&b.ctx, &b.store, &req("moja-paczka/Zly")).await.unwrap_err().to_string();
-    assert!(e.contains("niebezpiecznych"), "{e}");
-    assert!(!saves(&b).join("Zly").exists());
+    let e = sync::pull(&b.ctx, &b.store, &req("my-pack/Bad")).await.unwrap_err().to_string();
+    assert!(e.contains("unsafe names"), "{e}");
+    assert!(!saves(&b).join("Bad").exists());
 
-    // niezgodna wersja MC
+    // incompatible MC version
     let mut inst = b.store.get_instance("inst1").unwrap();
     inst.mc_version = "1.19.4".into();
     b.store.save_instance(&inst).unwrap();
@@ -397,10 +397,10 @@ async fn safety_checks() {
     r.allow_version_mismatch = true;
     sync::pull(&b.ctx, &b.store, &r).await.unwrap();
 
-    // pull z uszkodzoną sumą (podmieniony blob) -> lokalny świat nienaruszony
+    // pull with a bad checksum (swapped blob) -> local world untouched
     let c = pc(&base, "C", None);
     connect(&c).await;
-    put(&saves(&c).join("Swiat1"), "level.dat", b"LOCAL-ORIGINAL");
+    put(&saves(&c).join("World1"), "level.dat", b"LOCAL-ORIGINAL");
     {
         let mut g = m.lock().unwrap();
         let t = g.trees[&g.commits[&g.head].0].clone();
@@ -410,10 +410,10 @@ async fn safety_checks() {
     let mut r = req(K);
     r.confirm_overwrite = true;
     let e = sync::pull(&c.ctx, &c.store, &r).await.unwrap_err().to_string();
-    assert!(e.contains("sumę"), "{e}");
-    assert_eq!(std::fs::read(saves(&c).join("Swiat1/level.dat")).unwrap(), b"LOCAL-ORIGINAL");
+    assert!(e.contains("checksum"), "{e}");
+    assert_eq!(std::fs::read(saves(&c).join("World1/level.dat")).unwrap(), b"LOCAL-ORIGINAL");
 
-    // usunięcie z chmury zachowuje historię
+    // deleting from the cloud preserves the history
     let head_before = m.lock().unwrap().head.clone();
     sync::delete_remote(&a.ctx, &a.store, K).await.unwrap();
     let g = m.lock().unwrap();

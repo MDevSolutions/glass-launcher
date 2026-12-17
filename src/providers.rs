@@ -1,4 +1,4 @@
-//! Wspólny model źródeł treści (CurseForge i Modrinth): karty projektów, wersje, wyszukiwanie, linki.
+//! Shared content-source model (CurseForge and Modrinth): project cards, versions, search, links.
 use serde::Serialize;
 use serde_json::Value;
 
@@ -38,9 +38,9 @@ pub struct Ver {
     pub size: u64,
     pub url: Option<String>,
     pub sha1: Option<String>,
-    /// Wymagane zależności (id projektów w tym samym źródle).
+    /// Required dependencies (project ids in the same source).
     pub deps: Vec<String>,
-    /// Opis zmian (Modrinth), przycięty do ~700 znaków.
+    /// Changelog (Modrinth), trimmed to ~700 characters.
     pub changelog: String,
 }
 
@@ -107,7 +107,7 @@ pub async fn search(ctx: &Ctx, cf_key: &str, q: &Search<'_>) -> Result<(Vec<Card
     Ok((list.iter().map(|p| cf_card(p, q.kind)).collect(), total))
 }
 
-/// Wynik rozpoznania wklejonego linku.
+/// Result of recognising a pasted link.
 pub struct Link {
     pub source: &'static str,
     pub kind: String,
@@ -149,19 +149,19 @@ pub async fn resolve_link(ctx: &Ctx, cf_key: &str, link: &Link) -> Result<Card> 
             let cf = CurseForge::new(cf_key);
             let class = curseforge::class_for_kind(&link.kind);
             let p = cf.find_by_slug_class(ctx, &link.slug, class).await?;
-            linfo!("Link CurseForge → {} (id {})", p.name, p.id);
+            linfo!("CurseForge link → {} (id {})", p.name, p.id);
             Ok(cf_card(&p, &link.kind))
         }
     }
 }
 
-/// Wersje projektu dopasowane (opcjonalnie) do wersji gry i loadera instancji. Najnowsze pierwsze.
+/// Project versions matched (optionally) to the instance's game version and loader. Newest first.
 pub async fn versions(ctx: &Ctx, cf_key: &str, source: &str, kind: &str, project_id: &str, mc: Option<&str>, loader: Option<&str>) -> Result<Vec<Ver>> {
     let mut v = if source == "modrinth" {
         let lf = modrinth::loader_filter(kind, loader);
         modrinth::versions(ctx, project_id, mc, &lf).await?
     } else {
-        let id: u64 = project_id.parse().map_err(|_| Error::msg("Nieprawidłowy identyfikator projektu CurseForge."))?;
+        let id: u64 = project_id.parse().map_err(|_| Error::msg("Invalid CurseForge project identifier."))?;
         let l = if kind == "mod" { loader } else { None };
         let files = CurseForge::new(cf_key).list_files_filtered(ctx, id, mc, l).await?;
         files.iter().filter(|f| !f.server_pack && f.available).map(cf_ver).collect()
@@ -170,7 +170,7 @@ pub async fn versions(ctx: &Ctx, cf_key: &str, source: &str, kind: &str, project
     Ok(v)
 }
 
-/// Najlepsza (najnowsza, najchętniej stabilna) wersja z listy.
+/// The best version in the list (newest, preferably stable).
 pub fn pick_best(list: &[Ver]) -> Option<&Ver> {
     list.iter().find(|v| v.release == "Release").or_else(|| list.iter().find(|v| v.release == "Beta")).or_else(|| list.first())
 }

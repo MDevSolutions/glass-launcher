@@ -1,4 +1,4 @@
-//! Wszystkie ścieżki launchera. Wszystko leży w folderze `data` obok pliku .exe (launcher jest w pełni przenośny).
+//! All launcher paths. Everything lives in the `data` folder next to the .exe (the launcher is fully portable).
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
@@ -41,7 +41,7 @@ impl Paths {
         }
     }
 
-    /// Folder obok pliku wykonywalnego (albo wskazany przez GLASS_PORTABLE_ROOT – używane w testach).
+    /// The folder next to the executable (or the one given by GLASS_PORTABLE_ROOT, used in tests).
     pub fn detect() -> Self {
         if let Ok(r) = std::env::var("GLASS_PORTABLE_ROOT") {
             return Self::new(Path::new(&r));

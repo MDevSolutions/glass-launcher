@@ -1,4 +1,4 @@
-//! Test połączenia z serwerami potrzebnymi launcherowi: z launchera (3 tryby adresów IP) oraz z poziomu Javy.
+//! Connectivity test for the servers the launcher needs: from the launcher (3 IP modes) and from Java.
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -21,9 +21,9 @@ fn targets(ctx: &Ctx) -> Vec<Target> {
     vec![
         Target { name: "CurseForge API", url: format!("{}/games/432", ep.curseforge_api), needs_key: true },
         Target { name: "CurseForge CDN", url: ep.cf_cdn.first().map(|u| u.replace("/files", "/")).unwrap_or_default(), needs_key: false },
-        Target { name: "Mojang (manifest wersji)", url: ep.mojang_manifest.clone(), needs_key: false },
-        Target { name: "Mojang (zasoby)", url: ep.resources.clone(), needs_key: false },
-        Target { name: "Mojang (biblioteki)", url: ep.libraries.clone(), needs_key: false },
+        Target { name: "Mojang (version manifest)", url: ep.mojang_manifest.clone(), needs_key: false },
+        Target { name: "Mojang (assets)", url: ep.resources.clone(), needs_key: false },
+        Target { name: "Mojang (libraries)", url: ep.libraries.clone(), needs_key: false },
         Target { name: "Java (Adoptium)", url: "https://api.adoptium.net/v3/info/available_releases".into(), needs_key: false },
         Target { name: "Fabric", url: "https://meta.fabricmc.net/v2/versions/game".into(), needs_key: false },
         Target { name: "Forge", url: "https://maven.minecraftforge.net/".into(), needs_key: false },
@@ -73,18 +73,18 @@ async fn run_java(exe: &std::path::Path, args: &[String]) -> String {
 
 async fn java_diagnostics(ctx: &Ctx) -> usize {
     let Some(exe) = find_java(ctx) else {
-        linfo!("Test Javy pominięty: Java nie jest jeszcze pobrana (pobierze się przy pierwszej instalacji).");
+        linfo!("Java test skipped: Java has not been downloaded yet (it is fetched on the first install).");
         return 0;
     };
     let dir = ctx.paths.tmp.join("tools");
     if std::fs::create_dir_all(&dir).is_err() || std::fs::write(dir.join("NetTest.class"), NET_TEST_CLASS).is_err() {
-        lwarn!("Nie można zapisać narzędzia testowego Javy w {}", dir.display());
+        lwarn!("Cannot write the Java test tool to {}", dir.display());
         return 0;
     }
     let urls = ["https://maven.neoforged.net/releases/", "https://maven.minecraftforge.net/", "https://libraries.minecraft.net/", "https://piston-data.mojang.com/", "https://resources.download.minecraft.net/"];
-    let variants: [(&str, Vec<String>); 3] = [("domyślnie", vec![]), ("z proxy systemowym", vec!["-Djava.net.useSystemProxies=true".into()]), ("tylko IPv4", vec!["-Djava.net.preferIPv4Stack=true".into()])];
+    let variants: [(&str, Vec<String>); 3] = [("default", vec![]), ("with system proxy", vec!["-Djava.net.useSystemProxies=true".into()]), ("IPv4 only", vec!["-Djava.net.preferIPv4Stack=true".into()])];
     let mut failed = 0;
-    linfo!("--- Test sieci z poziomu Javy ({}) ---", exe.display());
+    linfo!("--- Network test from Java ({}) ---", exe.display());
     for (label, flags) in variants {
         let mut args = flags;
         args.extend(["-cp".into(), dir.to_string_lossy().to_string(), "NetTest".into()]);
@@ -102,10 +102,10 @@ async fn java_diagnostics(ctx: &Ctx) -> usize {
 }
 
 pub async fn run_diagnostics(ctx: &Ctx, api_key: &str) -> Value {
-    linfo!("=== Diagnostyka sieci: start ===");
+    linfo!("=== Network diagnostics: start ===");
     let proxies: Vec<&str> = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"].into_iter().filter(|k| std::env::var(k).is_ok() || std::env::var(k.to_lowercase()).is_ok()).collect();
-    linfo!("Metody: {}", [Family::Auto, Family::V4, Family::V6].iter().map(|f| f.name()).collect::<Vec<_>>().join(", "));
-    linfo!("Zmienne proxy w systemie: {}", if proxies.is_empty() { "brak".to_string() } else { proxies.join(", ") });
+    linfo!("Methods: {}", [Family::Auto, Family::V4, Family::V6].iter().map(|f| f.name()).collect::<Vec<_>>().join(", "));
+    linfo!("Proxy variables in the system: {}", if proxies.is_empty() { "none".to_string() } else { proxies.join(", ") });
     let mut results = vec![];
     let mut failed = 0;
     for t in targets(ctx) {
@@ -136,7 +136,7 @@ pub async fn run_diagnostics(ctx: &Ctx, api_key: &str) -> Value {
                     if !ok {
                         failed += 1;
                     }
-                    let hint = if t.needs_key && status == 403 { " (403 = serwer osiągalny, ale klucz API brakuje/jest zły)" } else { "" };
+                    let hint = if t.needs_key && status == 403 { " (403 = server reachable, but the API key is missing or wrong)" } else { "" };
                     let line = format!("{} {} [{}] HTTP {status}, {ms} ms{hint}", if ok { "✓" } else { "⚠" }, t.name, fam.name());
                     if ok { linfo!("{line}") } else { lwarn!("{line}") }
                     results.push(json!({"target": t.name, "impl": fam.name(), "ok": ok, "status": status, "ms": ms}));
@@ -150,6 +150,6 @@ pub async fn run_diagnostics(ctx: &Ctx, api_key: &str) -> Value {
         }
     }
     failed += java_diagnostics(ctx).await;
-    linfo!("=== Diagnostyka sieci: koniec (nieudanych prób: {failed}) ===");
+    linfo!("=== Network diagnostics: done (failed attempts: {failed}) ===");
     json!({"results": results, "failed": failed})
 }

@@ -1,5 +1,5 @@
-//! Warstwa sieciowa: reqwest (Schannel + proxy systemu na Windows), timeouty, anulowanie,
-//! automatyczny powrót na inną rodzinę adresów (IPv4/IPv6), gdy połączenie "auto" nie działa.
+//! Network layer: reqwest (Schannel + system proxy on Windows), timeouts, cancellation,
+//! and automatic fallback to another address family (IPv4/IPv6) when the "auto" connection fails.
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -20,7 +20,7 @@ pub const UA: &str = "GlassLauncher/2.0 (portable)";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Adresy usług. W testach podmieniane na lokalny serwer.
+/// Service endpoints. Replaced with a local server in tests.
 #[derive(Clone, Debug)]
 pub struct Endpoints {
     pub mojang_manifest: String,
@@ -33,7 +33,7 @@ pub struct Endpoints {
     pub neoforge_maven: String,
     pub curseforge_api: String,
     pub github_api: String,
-    /// Dozwolony początek adresów plików wydań launchera (ochrona przed podmianą adresu w odpowiedzi API).
+    /// Allowed prefix of launcher release file URLs (protects against a swapped URL in the API response).
     pub update_download_prefix: String,
     pub modrinth_api: String,
     pub fabric_loaders: String,
@@ -107,7 +107,7 @@ impl Family {
 pub enum Body<'a> {
     None,
     Json(&'a Value),
-    /// Gotowy tekst JSON (duże ładunki, np. bloby GitHub – bez ponownej serializacji).
+    /// Ready-made JSON text (large payloads, e.g. GitHub blobs – no re-serialization).
     Raw(&'a str),
     Form(&'a [(&'a str, &'a str)]),
 }
@@ -126,7 +126,7 @@ pub struct Downloaded {
     pub size: u64,
 }
 
-/// Łączna liczba pobranych bajtów (wszystkie pobierania) – z niej liczona jest prędkość w pasku zadań.
+/// Total number of downloaded bytes (all downloads) – the speed shown in the task bar is computed from it.
 pub static DL_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub fn dl_bytes() -> u64 {
     DL_BYTES.load(std::sync::atomic::Ordering::Relaxed)
@@ -176,33 +176,33 @@ fn build_client(fam: Family, proxy: Option<&str>) -> Result<reqwest::Client> {
         Family::Auto => {}
     }
     if let Some(p) = proxy.map(str::trim).filter(|p| !p.is_empty()) {
-        b = b.proxy(reqwest::Proxy::all(p).map_err(|e| Error::msg(format!("Nieprawidłowy adres proxy „{p}”: {e}")))?);
+        b = b.proxy(reqwest::Proxy::all(p).map_err(|e| Error::msg(format!("Invalid proxy address \"{p}\": {e}")))?);
     }
-    b.build().map_err(|e| Error::msg(format!("Nie udało się utworzyć klienta HTTP: {}", chain(&e))))
+    b.build().map_err(|e| Error::msg(format!("Could not create the HTTP client: {}", chain(&e))))
 }
 
-/// Zamienia surowy błąd sieci na zrozumiały komunikat.
+/// Turns a raw network error into a readable message.
 pub fn explain(url: &str, detail: &str, timed_out: bool) -> String {
     let d = detail.to_lowercase();
     let hint = if d.contains("dns") || d.contains("failed to lookup") || d.contains("no such host") || d.contains("os error 11001") || d.contains("name or service not known") {
-        "Nie można znaleźć serwera (DNS). Sprawdź internet lub ustawienia DNS."
+        "Cannot find the server (DNS). Check your internet connection or DNS settings."
     } else if d.contains("certificate") || d.contains("cert") || d.contains("ssl") || d.contains("tls handshake") || d.contains("schannel") || d.contains("sec_e_") {
-        "Błąd certyfikatu HTTPS. Antywirus lub proxy może podmieniać certyfikaty."
+        "HTTPS certificate error. An antivirus or proxy may be replacing certificates."
     } else if timed_out || d.contains("timed out") || d.contains("timeout") || d.contains("os error 10060") {
-        "Serwer nie odpowiada na czas. Zapora, antywirus lub proxy może blokować połączenie."
+        "The server is not responding in time. A firewall, antivirus or proxy may be blocking the connection."
     } else if d.contains("refused") || d.contains("os error 10061") {
-        "Serwer odrzucił połączenie."
+        "The server refused the connection."
     } else if d.contains("reset") || d.contains("os error 10054") || d.contains("broken pipe") || d.contains("closed before") || d.contains("connection closed") {
-        "Połączenie zostało zerwane (zapora, antywirus lub niestabilna sieć)."
+        "The connection was dropped (firewall, antivirus or an unstable network)."
     } else if d.contains("unreachable") || d.contains("os error 10051") || d.contains("os error 10065") || d.contains("network is down") {
-        "Brak połączenia z internetem lub trasa do serwera jest zablokowana."
+        "No internet connection, or the route to the server is blocked."
     } else if d.contains("proxy") || d.contains("tunnel") {
-        "Problem z serwerem proxy."
+        "Proxy server problem."
     } else {
-        "Nieznany błąd sieci."
+        "Unknown network error."
     };
     let last = detail.split("  ←  ").last().unwrap_or(detail);
-    format!("Nie udało się połączyć z {}. {} [{}]", host_of(url), hint, last)
+    format!("Could not connect to {}. {} [{}]", host_of(url), hint, last)
 }
 
 fn classify(url: &str, e: &reqwest::Error) -> Error {
@@ -212,7 +212,7 @@ fn classify(url: &str, e: &reqwest::Error) -> Error {
 
 fn timeout_err(url: &str, what: &str) -> Error {
     Error::Net {
-        msg: format!("Serwer {} nie odpowiedział w ciągu 30 s ({what}). Zapora, antywirus lub proxy może blokować połączenie.", host_of(url)),
+        msg: format!("Server {} did not respond within 30 s ({what}). A firewall, antivirus or proxy may be blocking the connection.", host_of(url)),
         detail: format!("timeout: {what}"),
     }
 }
@@ -227,17 +227,17 @@ impl Http {
         })
     }
 
-    /// Włącza przekierowanie żądań przez Chromium (okno WebView2). Błędy mostu wracają do zwykłej sieci.
+    /// Enables routing requests through Chromium (the WebView2 window). Bridge errors fall back to the regular network.
     pub fn set_bridge(&self, b: Option<Arc<crate::browser::Bridge>>) {
         *self.bridge.lock().unwrap() = b;
     }
-    /// Zlicza udane/nieudane żądania przez Chromium; po serii porażek most jest wyłączany.
+    /// Counts successful/failed requests through Chromium; after a streak of failures the bridge is switched off.
     fn bridge_result(&self, ok: bool) {
         use std::sync::atomic::Ordering::Relaxed;
         if ok {
             self.bridge_fails.store(0, Relaxed);
         } else if self.bridge_fails.fetch_add(1, Relaxed) + 1 >= 5 {
-            lwarn!("Chromium zawiódł 5 razy z rzędu – wyłączam most i używam zwykłej sieci.");
+            lwarn!("Chromium failed 5 times in a row – disabling the bridge and using the regular network.");
             self.set_bridge(None);
         }
     }
@@ -271,7 +271,7 @@ impl Http {
         loop {
             let next = tokio::select! { _ = ctx.cancel.cancelled() => return Err(Error::Cancelled), r = tokio::time::timeout(REQUEST_TIMEOUT, t.chunk()) => r };
             match next {
-                Err(_) => return Err(timeout_err(url, "odczyt odpowiedzi")),
+                Err(_) => return Err(timeout_err(url, "reading the response")),
                 Ok(None) => break,
                 Ok(Some(Err(e))) => return Err(e),
                 Ok(Some(Ok(c))) => {
@@ -282,13 +282,13 @@ impl Http {
         }
         let text = String::from_utf8_lossy(&buf).to_string();
         if !(200..300).contains(&status) {
-            lwarn!("HTTP {status} {method} {url}  treść: {}", text.chars().take(300).collect::<String>().replace('\n', " "));
+            lwarn!("HTTP {status} {method} {url}  body: {}", text.chars().take(300).collect::<String>().replace('\n', " "));
             return Err(Error::Http { status, url: url.to_string(), body: text });
         }
-        serde_json::from_str(&text).map_err(|e| Error::msg(format!("Serwer {} zwrócił nieprawidłową odpowiedź: {e}", host_of(url))))
+        serde_json::from_str(&text).map_err(|e| Error::msg(format!("Server {} returned an invalid response: {e}", host_of(url))))
     }
 
-    /// Otwiera pobieranie przez Chromium: (status, długość, transfer).
+    /// Opens a download through Chromium: (status, length, transfer).
     async fn bridge_open(&self, ctx: &Ctx, b: &Arc<crate::browser::Bridge>, url: &str) -> Result<(u16, Option<u64>, crate::browser::Transfer)> {
         let mut t = b.start("GET", url, vec![], None);
         let (status, len) = tokio::select! { _ = ctx.cancel.cancelled() => return Err(Error::Cancelled), r = t.head(Duration::from_secs(45)) => r? };
@@ -313,7 +313,7 @@ impl Http {
         v
     }
 
-    /// Wysyła żądanie; jeśli samo połączenie zawodzi (timeout/connect), próbuje innej rodziny adresów.
+    /// Sends a request; if the connection itself fails (timeout/connect), tries another address family.
     async fn send<F>(&self, ctx: &Ctx, url: &str, make: F) -> Result<reqwest::Response>
     where
         F: Fn(&reqwest::Client) -> reqwest::RequestBuilder,
@@ -338,32 +338,32 @@ impl Http {
                 }
                 Ok(Err(e)) => {
                     let connect_class = e.is_connect() || e.is_timeout();
-                    lwarn!("Żądanie nieudane [{}] {} ms  {}  |  {}", fam.name(), t0.elapsed().as_millis(), url, chain(&e));
+                    lwarn!("Request failed [{}] {} ms  {}  |  {}", fam.name(), t0.elapsed().as_millis(), url, chain(&e));
                     last = Some(classify(url, &e));
                     if !connect_class {
                         break;
                     }
                 }
                 Err(_) => {
-                    lwarn!("Żądanie nieudane [{}] przekroczono 30 s  {}", fam.name(), url);
-                    last = Some(timeout_err(url, "połączenie"));
+                    lwarn!("Request failed [{}] exceeded 30 s  {}", fam.name(), url);
+                    last = Some(timeout_err(url, "connection"));
                 }
             }
         }
-        Err(last.unwrap_or_else(|| Error::msg("Nieznany błąd sieci")))
+        Err(last.unwrap_or_else(|| Error::msg("Unknown network error")))
     }
 
     pub async fn request_json(&self, ctx: &Ctx, method: reqwest::Method, url: &str, headers: &[(&str, &str)], body: Body<'_>) -> Result<Value> {
         let mut last: Option<Error> = None;
         for attempt in 0..3u32 {
             ctx.check()?;
-            ldebug!("→ {} {}{}", method, url, if attempt > 0 { format!("  (próba {})", attempt + 1) } else { String::new() });
+            ldebug!("→ {} {}{}", method, url, if attempt > 0 { format!("  (attempt {})", attempt + 1) } else { String::new() });
             let r: Result<Value> = async {
                 if let Some(b) = self.bridge() {
                     match self.bridge_json(ctx, &b, &method, url, headers, &body).await {
                         Err(Error::Net { detail, .. }) => {
                             self.bridge_result(false);
-                            lwarn!("Chromium nie obsłużył żądania ({detail}) – próbuję zwykłej sieci.")
+                            lwarn!("Chromium could not handle the request ({detail}) – trying the regular network.")
                         }
                         other => {
                             self.bridge_result(true);
@@ -388,14 +388,14 @@ impl Http {
                 let status = resp.status();
                 if !status.is_success() {
                     let text = tokio::select! { _ = ctx.cancel.cancelled() => return Err(Error::Cancelled), t = resp.text() => t.unwrap_or_default() };
-                    lwarn!("HTTP {} {} {}  treść: {}", status.as_u16(), method, url, text.chars().take(300).collect::<String>().replace('\n', " "));
+                    lwarn!("HTTP {} {} {}  body: {}", status.as_u16(), method, url, text.chars().take(300).collect::<String>().replace('\n', " "));
                     return Err(Error::Http { status: status.as_u16(), url: url.to_string(), body: text });
                 }
                 let text = tokio::select! {
                     _ = ctx.cancel.cancelled() => return Err(Error::Cancelled),
-                    t = tokio::time::timeout(REQUEST_TIMEOUT, resp.text()) => match t { Ok(Ok(t)) => t, Ok(Err(e)) => return Err(classify(url, &e)), Err(_) => return Err(timeout_err(url, "odczyt odpowiedzi")) },
+                    t = tokio::time::timeout(REQUEST_TIMEOUT, resp.text()) => match t { Ok(Ok(t)) => t, Ok(Err(e)) => return Err(classify(url, &e)), Err(_) => return Err(timeout_err(url, "reading the response")) },
                 };
-                serde_json::from_str(&text).map_err(|e| Error::msg(format!("Serwer {} zwrócił nieprawidłową odpowiedź: {e}", host_of(url))))
+                serde_json::from_str(&text).map_err(|e| Error::msg(format!("Server {} returned an invalid response: {e}", host_of(url))))
             }
             .await;
             match r {
@@ -407,13 +407,13 @@ impl Http {
                     if fatal || attempt == 2 {
                         break;
                     }
-                    crate::linfo!("Ponawiam żądanie do {} ({}/3)…", host_of(url), attempt + 2);
+                    crate::linfo!("Retrying the request to {} ({}/3)…", host_of(url), attempt + 2);
                     sleep_cancel(ctx, Duration::from_millis(500 * (attempt as u64 + 1))).await?;
                 }
             }
         }
         let e = last.unwrap();
-        crate::logger::error_err(&format!("Żądanie nie powiodło się: {method} {url}"), &e);
+        crate::logger::error_err(&format!("Request failed: {method} {url}"), &e);
         Err(e)
     }
 
@@ -443,7 +443,7 @@ impl Http {
                 }
                 Err(Error::Net { detail, .. }) => {
                     self.bridge_result(false);
-                    lwarn!("Chromium nie obsłużył pobierania ({detail}) – próbuję zwykłej sieci.")
+                    lwarn!("Chromium could not handle the download ({detail}) – trying the regular network.")
                 }
                 Err(e) => return Err(e),
             }
@@ -471,7 +471,7 @@ impl Http {
                     r = tokio::time::timeout(IDLE_TIMEOUT, stream.next(url)) => r,
                 };
                 match next {
-                    Err(_) => return Err(timeout_err(url, "brak danych podczas pobierania")),
+                    Err(_) => return Err(timeout_err(url, "no data received during the download")),
                     Ok(None) => break,
                     Ok(Some(Err(e))) => return Err(e),
                     Ok(Some(Ok(chunk))) => {
@@ -499,31 +499,31 @@ impl Http {
         if let Some(expected) = &opts.sha1 {
             if !got.eq_ignore_ascii_case(expected) {
                 let _ = tokio::fs::remove_file(&part).await;
-                return Err(Error::msg(format!("Nieprawidłowa suma SHA1 pliku (oczekiwano {expected}, jest {got}): {url}")));
+                return Err(Error::msg(format!("Invalid file SHA1 (expected {expected}, got {got}): {url}")));
             }
         }
         if let Some(sz) = opts.size {
             if sz != done {
                 let _ = tokio::fs::remove_file(&part).await;
-                return Err(Error::msg(format!("Nieprawidłowy rozmiar pliku (oczekiwano {sz} B, pobrano {done} B): {url}")));
+                return Err(Error::msg(format!("Invalid file size (expected {sz} B, downloaded {done} B): {url}")));
             }
         }
-        tokio::fs::rename(&part, dest).await.map_err(|e| Error::msg(format!("Nie można zapisać pliku {}: {e}", dest.display())))?;
+        tokio::fs::rename(&part, dest).await.map_err(|e| Error::msg(format!("Cannot save the file {}: {e}", dest.display())))?;
         ldebug!("✓ {}  {} B", dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), done);
         Ok(Downloaded { sha1: got, size: done })
     }
 
-    /// Pobiera plik z jednego adresu, z ponawianiem.
+    /// Downloads a file from a single URL, with retries.
     pub async fn download(&self, ctx: &Ctx, url: &str, dest: &Path, opts: &DlOpts) -> Result<Downloaded> {
         let mut last: Option<Error> = None;
         for attempt in 0..=opts.retries {
             ctx.check()?;
-            ldebug!("⇣ {} → {}{}", url, dest.display(), if attempt > 0 { format!("  (próba {})", attempt + 1) } else { String::new() });
+            ldebug!("⇣ {} → {}{}", url, dest.display(), if attempt > 0 { format!("  (attempt {})", attempt + 1) } else { String::new() });
             match self.download_once(ctx, url, dest, opts).await {
                 Ok(d) => return Ok(d),
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(e) => {
-                    lwarn!("Pobieranie nieudane ({}/{}): {}  |  {}", attempt + 1, opts.retries + 1, url, e.detail());
+                    lwarn!("Download failed ({}/{}): {}  |  {}", attempt + 1, opts.retries + 1, url, e.detail());
                     let fatal = matches!(&e, Error::Http { status, .. } if *status >= 400 && *status < 500 && *status != 429);
                     last = Some(e);
                     if fatal {
@@ -535,10 +535,10 @@ impl Http {
                 }
             }
         }
-        Err(last.unwrap_or_else(|| Error::msg("Pobieranie nie powiodło się")))
+        Err(last.unwrap_or_else(|| Error::msg("Download failed")))
     }
 
-    /// Próbuje kolejnych adresów (np. mirrorów CDN) aż któryś zadziała.
+    /// Tries successive URLs (e.g. CDN mirrors) until one works.
     pub async fn download_any(&self, ctx: &Ctx, urls: &[String], dest: &Path, opts: &DlOpts) -> Result<Downloaded> {
         let mut last: Option<Error> = None;
         for u in urls {
@@ -548,10 +548,10 @@ impl Http {
                 Err(e) => last = Some(e),
             }
         }
-        Err(last.unwrap_or_else(|| Error::msg("Brak adresów do pobrania")))
+        Err(last.unwrap_or_else(|| Error::msg("No URLs to download from")))
     }
 
-    /// Diagnostyka: żądanie przez Chromium (jeśli most jest aktywny).
+    /// Diagnostics: a request through Chromium (if the bridge is active).
     pub async fn probe_browser(&self, url: &str, headers: &[(&str, &str)], timeout: Duration) -> Option<std::result::Result<u16, String>> {
         let b = self.bridge()?;
         let mut t = b.start("GET", url, headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), None);
@@ -561,14 +561,14 @@ impl Http {
         })
     }
 
-    /// Do diagnostyki: jedno żądanie wybraną rodziną adresów, bez ponawiania i bez przełączania.
+    /// For diagnostics: a single request using the chosen address family, with no retries and no fallback.
     pub async fn probe(&self, fam: Family, url: &str, headers: &[(&str, &str)], timeout: Duration) -> std::result::Result<u16, String> {
         let mut rb = self.client(fam).get(url);
         for (k, v) in headers {
             rb = rb.header(*k, *v);
         }
         match tokio::time::timeout(timeout, rb.send()).await {
-            Err(_) => Err(format!("przekroczono czas ({} s)", timeout.as_secs())),
+            Err(_) => Err(format!("timed out ({} s)", timeout.as_secs())),
             Ok(Err(e)) => Err(explain(url, &chain(&e), e.is_timeout())),
             Ok(Ok(r)) => Ok(r.status().as_u16()),
         }
@@ -582,7 +582,7 @@ pub async fn sleep_cancel(ctx: &Ctx, d: Duration) -> Result<()> {
     }
 }
 
-/// Równoległe wykonywanie z limitem. Pierwszy błąd przerywa resztę (porzucone futures się anulują).
+/// Parallel execution with a limit. The first error aborts the rest (dropped futures get cancelled).
 pub async fn pool<T, F, Fut>(ctx: &Ctx, items: Vec<T>, limit: usize, f: F) -> Result<()>
 where
     F: Fn(T) -> Fut,
@@ -603,7 +603,7 @@ where
     Ok(())
 }
 
-/// SHA1 pliku (blokująco – wołać w spawn_blocking).
+/// SHA1 of a file (blocking – call it inside spawn_blocking).
 pub fn sha1_file(path: &Path) -> std::io::Result<String> {
     use std::io::Read;
     let mut f = std::fs::File::open(path)?;

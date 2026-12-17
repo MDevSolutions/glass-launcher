@@ -1,4 +1,4 @@
-//! Konta: tryb offline oraz logowanie Microsoft → Xbox Live → XSTS → Minecraft Services.
+//! Accounts: offline mode and Microsoft sign-in → Xbox Live → XSTS → Minecraft Services.
 use base64::Engine;
 use md5::{Digest, Md5};
 use serde_json::{json, Value};
@@ -22,7 +22,7 @@ pub fn offline_uuid(name: &str) -> String {
 pub fn clean_offline_name(name: &str) -> Result<String> {
     let clean: String = name.trim().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(16).collect();
     if clean.len() < 3 {
-        return Err(Error::msg("Nick musi mieć 3–16 znaków (litery, cyfry, podkreślenie)."));
+        return Err(Error::msg("The nickname must be 3–16 characters (letters, digits, underscore)."));
     }
     Ok(clean)
 }
@@ -50,10 +50,10 @@ fn xerr(e: Error) -> Error {
         if let Ok(j) = serde_json::from_str::<Value>(body) {
             let code = j["XErr"].as_u64().unwrap_or(0);
             let msg = match code {
-                2148916233 => "To konto Microsoft nie ma profilu Xbox. Załóż go na xbox.com i spróbuj ponownie.",
-                2148916235 => "Xbox Live jest niedostępny w Twoim kraju.",
-                2148916236 | 2148916237 => "Konto wymaga weryfikacji dorosłego na stronie Xbox.",
-                2148916238 => "To konto należy do dziecka – dodaj je do rodziny Microsoft, aby grać.",
+                2148916233 => "This Microsoft account has no Xbox profile. Create one at xbox.com and try again.",
+                2148916235 => "Xbox Live is not available in your country.",
+                2148916236 | 2148916237 => "The account needs adult verification on the Xbox site.",
+                2148916238 => "This is a child account – add it to a Microsoft family to play.",
                 _ => "",
             };
             if !msg.is_empty() {
@@ -61,7 +61,7 @@ fn xerr(e: Error) -> Error {
             }
         }
         if *status == 401 || *status == 403 {
-            return Error::msg(format!("Logowanie do Xbox nie powiodło się (HTTP {status})."));
+            return Error::msg(format!("Xbox sign-in failed (HTTP {status})."));
         }
     }
     e
@@ -78,7 +78,7 @@ fn jwt_claim(token: &str, key: &str) -> String {
 }
 
 async fn minecraft_from_ms_token(ctx: &Ctx, ms_access: &str, refresh: String) -> Result<McSession> {
-    ldebug!("Logowanie: Xbox Live…");
+    ldebug!("Sign-in: Xbox Live…");
     let xbl = ctx
         .http
         .post_json(
@@ -89,9 +89,9 @@ async fn minecraft_from_ms_token(ctx: &Ctx, ms_access: &str, refresh: String) ->
         )
         .await
         .map_err(xerr)?;
-    let xbl_token = xbl["Token"].as_str().ok_or_else(|| Error::msg("Xbox Live nie zwrócił tokenu."))?.to_string();
+    let xbl_token = xbl["Token"].as_str().ok_or_else(|| Error::msg("Xbox Live returned no token."))?.to_string();
     let uhs = xbl["DisplayClaims"]["xui"][0]["uhs"].as_str().unwrap_or("").to_string();
-    ldebug!("Logowanie: XSTS…");
+    ldebug!("Sign-in: XSTS…");
     let xsts = ctx
         .http
         .post_json(
@@ -102,47 +102,47 @@ async fn minecraft_from_ms_token(ctx: &Ctx, ms_access: &str, refresh: String) ->
         )
         .await
         .map_err(xerr)?;
-    let xsts_token = xsts["Token"].as_str().ok_or_else(|| Error::msg("XSTS nie zwrócił tokenu."))?.to_string();
+    let xsts_token = xsts["Token"].as_str().ok_or_else(|| Error::msg("XSTS returned no token."))?.to_string();
     let uhs = xsts["DisplayClaims"]["xui"][0]["uhs"].as_str().map(String::from).unwrap_or(uhs);
-    ldebug!("Logowanie: Minecraft Services…");
+    ldebug!("Sign-in: Minecraft Services…");
     let mc = ctx.http.post_json(ctx, &ctx.ep.mc_login, &[("Accept", "application/json")], &json!({"identityToken": format!("XBL3.0 x={uhs};{xsts_token}")})).await.map_err(xerr)?;
-    let mc_token = mc["access_token"].as_str().ok_or_else(|| Error::msg("Minecraft Services nie zwróciło tokenu."))?.to_string();
+    let mc_token = mc["access_token"].as_str().ok_or_else(|| Error::msg("Minecraft Services returned no token."))?.to_string();
     let auth = format!("Bearer {mc_token}");
     let profile = match ctx.http.get_json(ctx, &ctx.ep.mc_profile, &[("Authorization", auth.as_str())]).await {
         Ok(p) => p,
-        Err(Error::Http { status: 404, .. }) => return Err(Error::msg("To konto Microsoft nie ma Minecraft: Java Edition.")),
+        Err(Error::Http { status: 404, .. }) => return Err(Error::msg("This Microsoft account does not own Minecraft: Java Edition.")),
         Err(e) => return Err(e),
     };
-    let name = profile["name"].as_str().ok_or_else(|| Error::msg("To konto Microsoft nie ma Minecraft: Java Edition."))?.to_string();
+    let name = profile["name"].as_str().ok_or_else(|| Error::msg("This Microsoft account does not own Minecraft: Java Edition."))?.to_string();
     let uuid = profile["id"].as_str().unwrap_or("").to_string();
     let xuid = jwt_claim(&mc_token, "xuid");
     Ok(McSession { refresh_token: refresh, mc_token, name, uuid, xuid })
 }
 
-/// Wymienia kod z okna logowania na pełną sesję Minecraft.
+/// Exchanges the code from the sign-in window for a full Minecraft session.
 pub async fn complete_login(ctx: &Ctx, code: &str) -> Result<McSession> {
-    linfo!("Logowanie Microsoft: wymiana kodu na token…");
+    linfo!("Microsoft sign-in: exchanging the code for a token…");
     let tok = ctx
         .http
         .post_form(ctx, &ctx.ep.ms_token, &[("client_id", CLIENT_ID), ("code", code), ("grant_type", "authorization_code"), ("redirect_uri", REDIRECT), ("scope", SCOPE)])
         .await?;
-    let access = tok["access_token"].as_str().ok_or_else(|| Error::msg("Microsoft nie zwrócił tokenu dostępu."))?;
+    let access = tok["access_token"].as_str().ok_or_else(|| Error::msg("Microsoft returned no access token."))?;
     let refresh = tok["refresh_token"].as_str().unwrap_or("").to_string();
     minecraft_from_ms_token(ctx, access, refresh).await
 }
 
 pub async fn refresh(ctx: &Ctx, refresh_token: &str) -> Result<McSession> {
-    linfo!("Odświeżanie sesji Microsoft…");
+    linfo!("Refreshing the Microsoft session…");
     let tok = ctx
         .http
         .post_form(ctx, &ctx.ep.ms_token, &[("client_id", CLIENT_ID), ("refresh_token", refresh_token), ("grant_type", "refresh_token"), ("redirect_uri", REDIRECT), ("scope", SCOPE)])
         .await?;
-    let access = tok["access_token"].as_str().ok_or_else(|| Error::msg("Microsoft nie zwrócił tokenu dostępu."))?;
+    let access = tok["access_token"].as_str().ok_or_else(|| Error::msg("Microsoft returned no access token."))?;
     let new_refresh = tok["refresh_token"].as_str().map(String::from).unwrap_or_else(|| refresh_token.to_string());
     minecraft_from_ms_token(ctx, access, new_refresh).await
 }
 
-// ------------------------------------------------------------ szyfrowanie tokenu odświeżania
+// ------------------------------------------------------------ refresh token encryption
 pub fn seal(text: &str) -> String {
     #[cfg(windows)]
     if let Some(b) = dpapi::protect(text.as_bytes()) {
@@ -158,7 +158,7 @@ pub fn unseal(blob: &str) -> String {
         "raw" => String::from_utf8(bytes).unwrap_or_default(),
         #[cfg(windows)]
         "dpapi" => dpapi::unprotect(&bytes).and_then(|b| String::from_utf8(b).ok()).unwrap_or_default(),
-        _ => String::new(), // np. "enc:" z wersji Electron – wymaga ponownego logowania
+        _ => String::new(), // e.g. "enc:" from the Electron version – requires signing in again
     }
 }
 

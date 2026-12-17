@@ -1,4 +1,4 @@
-//! Galeria zrzutów ekranu instancji: lista plików i miniatury (PNG pomniejszone do 360 px, cache w `data/cache/thumbs`).
+//! Instance screenshot gallery: file list and thumbnails (PNG downscaled to 360 px, cached in `data/cache/thumbs`).
 use std::fs;
 use std::path::PathBuf;
 
@@ -46,16 +46,16 @@ pub fn list(ctx: &Ctx, id: &str) -> Vec<Shot> {
 
 pub fn path_of(ctx: &Ctx, id: &str, name: &str) -> Result<PathBuf> {
     if !valid_name(name) {
-        return Err(Error::msg("Nieprawidłowa nazwa pliku."));
+        return Err(Error::msg("Invalid file name."));
     }
     let p = dir(ctx, id).join(name);
     if !p.is_file() {
-        return Err(Error::msg("Nie znaleziono zrzutu ekranu."));
+        return Err(Error::msg("Screenshot not found."));
     }
     Ok(p)
 }
 
-/// Pomniejsza obraz RGB(A) 8-bit do szerokości `w` (uśrednianie pikseli).
+/// Downscales an 8-bit RGB(A) image to width `w` (pixel averaging).
 pub fn downscale(src: &[u8], sw: usize, sh: usize, ch: usize, w: usize) -> (Vec<u8>, usize, usize) {
     let w = w.min(sw).max(1);
     let h = ((sh * w) / sw).max(1);
@@ -84,12 +84,12 @@ pub fn downscale(src: &[u8], sw: usize, sh: usize, ch: usize, w: usize) -> (Vec<
     (out, w, h)
 }
 
-/// Miniatura jako data URL (PNG). Wynik jest cache'owany na dysku.
+/// Thumbnail as a data URL (PNG). The result is cached on disk.
 pub fn thumb(ctx: &Ctx, id: &str, name: &str) -> Result<String> {
     let p = path_of(ctx, id, name)?;
     let meta = fs::metadata(&p)?;
     if meta.len() > 40 * 1024 * 1024 {
-        return Err(Error::msg("Plik jest zbyt duży na miniaturę."));
+        return Err(Error::msg("The file is too large for a thumbnail."));
     }
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
     let cdir = ctx.paths.cache.join("thumbs").join(id);
@@ -100,13 +100,13 @@ pub fn thumb(ctx: &Ctx, id: &str, name: &str) -> Result<String> {
     let f = fs::File::open(&p)?;
     let mut dec = png::Decoder::new(std::io::BufReader::new(f));
     dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut rd = dec.read_info().map_err(|e| Error::msg(format!("Nie można odczytać PNG: {e}")))?;
-    let mut buf = vec![0u8; rd.output_buffer_size().ok_or_else(|| Error::msg("Za duży obraz."))?];
-    let info = rd.next_frame(&mut buf).map_err(|e| Error::msg(format!("Nie można odczytać PNG: {e}")))?;
+    let mut rd = dec.read_info().map_err(|e| Error::msg(format!("Cannot read PNG: {e}")))?;
+    let mut buf = vec![0u8; rd.output_buffer_size().ok_or_else(|| Error::msg("Image too large."))?];
+    let info = rd.next_frame(&mut buf).map_err(|e| Error::msg(format!("Cannot read PNG: {e}")))?;
     let (ct, ch) = match info.color_type {
         png::ColorType::Rgb => (png::ColorType::Rgb, 3),
         png::ColorType::Rgba => (png::ColorType::Rgba, 4),
-        _ => return Err(Error::msg("Nieobsługiwany typ PNG.")),
+        _ => return Err(Error::msg("Unsupported PNG type.")),
     };
     let (out, w, h) = downscale(&buf[..info.buffer_size()], info.width as usize, info.height as usize, ch, 360);
     let mut enc_buf = vec![];

@@ -1,4 +1,4 @@
-//! Przenośna Java (Eclipse Temurin JRE) w data/runtime – bez instalacji w systemie.
+//! Portable Java (Eclipse Temurin JRE) in data/runtime – no system-wide installation.
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,7 +12,7 @@ pub fn java_exe(ctx: &Ctx, major: u32) -> PathBuf {
     ctx.paths.runtime.join(format!("java-{major}")).join("bin").join(if cfg!(windows) { "java.exe" } else { "java" })
 }
 
-/// Mojang podaje np. 16 dla 1.17 – Temurin ma 17 (LTS), kompatybilną.
+/// Mojang reports e.g. 16 for 1.17 – Temurin has 17 (LTS), which is compatible.
 pub fn normalize_major(m: u32) -> u32 {
     if m == 16 {
         17
@@ -31,7 +31,7 @@ fn cmd(exe: &PathBuf) -> tokio::process::Command {
     c
 }
 
-/// Sprawdza, czy Java faktycznie się uruchamia (`java -version`).
+/// Checks that Java actually starts (`java -version`).
 pub async fn java_works(exe: &PathBuf) -> bool {
     if !exe.exists() {
         return false;
@@ -44,7 +44,7 @@ pub async fn java_works(exe: &PathBuf) -> bool {
     }
 }
 
-/// `force` – usuń i pobierz od nowa (uszkodzona instalacja).
+/// `force` – delete and download again (corrupted installation).
 pub async fn ensure_java(ctx: &Ctx, major_raw: u32, force: bool) -> Result<PathBuf> {
     let major = normalize_major(major_raw);
     let exe = java_exe(ctx, major);
@@ -53,13 +53,13 @@ pub async fn ensure_java(ctx: &Ctx, major_raw: u32, force: bool) -> Result<PathB
         return Ok(exe);
     }
     if !cfg!(windows) && !force {
-        // poza Windows (tylko do testów/dev): użyj Javy z PATH, jeśli jest
+        // outside Windows (tests/dev only): use Java from PATH if present
         if let Ok(p) = which_java() {
             return Ok(p);
         }
     }
     if !cfg!(windows) {
-        return Err(Error::msg(format!("Automatyczne pobieranie Javy działa tylko w Windows. Zainstaluj Javę {major} ręcznie (data/runtime/java-{major}).")));
+        return Err(Error::msg(format!("Automatic Java download only works on Windows. Install Java {major} manually (data/runtime/java-{major}).")));
     }
     let os = "windows";
     let arch = if cfg!(target_arch = "aarch64") { "aarch64" } else { "x64" };
@@ -67,28 +67,28 @@ pub async fn ensure_java(ctx: &Ctx, major_raw: u32, force: bool) -> Result<PathB
     let zip = ctx.paths.cache.join(format!("java-{major}.zip"));
     let tmp = PathBuf::from(format!("{}.tmp", dir.display()));
 
-    linfo!("Java {major} {} – pobieram z {url}", if force { "jest uszkodzona" } else { "nie jest jeszcze pobrana" });
-    ctx.report(0.0, &format!("Pobieranie Javy {major}…"));
+    linfo!("Java {major} {} – downloading from {url}", if force { "is corrupted" } else { "is not downloaded yet" });
+    ctx.report(0.0, &format!("Downloading Java {major}…"));
     let c2 = ctx.clone();
-    let label = format!("Pobieranie Javy {major}…");
+    let label = format!("Downloading Java {major}…");
     let opts = DlOpts {
         retries: 3,
         on_progress: Some(Arc::new(move |d, t| c2.report(if t > 0 { d as f64 / t as f64 * 0.8 } else { 0.4 }, &label))),
         ..Default::default()
     };
     ctx.http.download(ctx, &url, &zip, &opts).await?;
-    ctx.report(0.8, &format!("Rozpakowywanie Javy {major}…"));
+    ctx.report(0.8, &format!("Extracting Java {major}…"));
     let _ = tokio::fs::remove_dir_all(&tmp).await;
     let (z, t, cancel) = (zip.clone(), tmp.clone(), ctx.cancel.clone());
     tokio::task::spawn_blocking(move || crate::zipx::extract_zip(&z, &t, 1, None, &cancel, None)).await??;
     let _ = tokio::fs::remove_dir_all(&dir).await;
     tokio::fs::rename(&tmp, &dir).await?;
     let _ = tokio::fs::remove_file(&zip).await;
-    linfo!("Java {major} rozpakowana do {}", dir.display());
+    linfo!("Java {major} extracted to {}", dir.display());
     if !exe.exists() {
-        return Err(Error::msg(format!("Po rozpakowaniu nie znaleziono java.exe (Java {major}).")));
+        return Err(Error::msg(format!("java.exe was not found after extraction (Java {major}).")));
     }
-    ctx.report(1.0, &format!("Java {major} gotowa"));
+    ctx.report(1.0, &format!("Java {major} ready"));
     Ok(exe)
 }
 
@@ -97,16 +97,16 @@ fn which_java() -> std::result::Result<PathBuf, ()> {
     std::env::split_paths(&path).map(|d| d.join("java")).find(|p| p.is_file()).ok_or(())
 }
 
-/// Sprawdza Javę; jeśli nie działa – pobiera ponownie. Zwraca (ścieżka, czy naprawiono).
+/// Checks Java; if it does not work, downloads it again. Returns (path, whether it was repaired).
 pub async fn verify_java(ctx: &Ctx, major: u32) -> Result<(PathBuf, bool)> {
     let exe = ensure_java(ctx, major, false).await?;
     if java_works(&exe).await {
         return Ok((exe, false));
     }
-    lwarn!("Java {major} ({}) nie uruchamia się – instaluję ponownie.", exe.display());
+    lwarn!("Java {major} ({}) does not start – reinstalling.", exe.display());
     let exe = ensure_java(ctx, major, true).await?;
     if !java_works(&exe).await {
-        return Err(Error::msg(format!("Java {major} po ponownej instalacji nadal się nie uruchamia ({}).", exe.display())));
+        return Err(Error::msg(format!("Java {major} still does not start after reinstalling ({}).", exe.display())));
     }
     Ok((exe, true))
 }

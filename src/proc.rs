@@ -1,4 +1,4 @@
-//! Pomocnicze funkcje do procesów potomnych (Java): bez okna konsoli, zabijanie całego drzewa.
+//! Helpers for child processes (Java): no console window, killing the whole process tree.
 use tokio::process::Command;
 
 pub fn configure(cmd: &mut Command) {
@@ -13,7 +13,7 @@ pub fn configure(cmd: &mut Command) {
     }
 }
 
-/// Zabija proces wraz z potomkami (instalator Forge uruchamia osobne JVM-y).
+/// Kills a process together with its descendants (the Forge installer spawns separate JVMs).
 pub fn kill_tree(pid: u32) {
     #[cfg(windows)]
     {

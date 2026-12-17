@@ -1,4 +1,4 @@
-//! Składanie argumentów JVM/gry i uruchamianie procesu Minecrafta.
+//! Building JVM/game arguments and launching the Minecraft process.
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -32,7 +32,7 @@ pub struct Cmd {
     pub env: Vec<(String, String)>,
 }
 
-/// Parsuje linie `KLUCZ=WARTOŚĆ` (puste i komentarze `#` pomijane). Zwraca też listę błędnych linii.
+/// Parses `KEY=VALUE` lines (empty lines and `#` comments are skipped). Also returns the list of invalid lines.
 pub fn parse_env(text: &str) -> (Vec<(String, String)>, Vec<String>) {
     let (mut ok, mut bad) = (vec![], vec![]);
     for l in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
@@ -44,7 +44,7 @@ pub fn parse_env(text: &str) -> (Vec<(String, String)>, Vec<String>) {
     (ok, bad)
 }
 
-/// Flagi JVM dobrane do kolekcji śmieci G1 (sprawdzone zestawy dla gier z wieloma modami).
+/// JVM flags tuned for the G1 garbage collector (proven sets for heavily modded games).
 pub const TUNED_JVM_FLAGS: [&str; 16] = [
     "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled", "-XX:MaxGCPauseMillis=200", "-XX:+UnlockExperimentalVMOptions", "-XX:+DisableExplicitGC",
     "-XX:G1NewSizePercent=30", "-XX:G1MaxNewSizePercent=40", "-XX:G1HeapRegionSize=8M", "-XX:G1ReservePercent=20", "-XX:G1HeapWastePercent=5",
@@ -184,11 +184,11 @@ fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
 
 pub struct Running {
     pub pid: u32,
-    /// Kod wyjścia (None – zabity/nieznany) po zakończeniu gry.
+    /// Exit code (None – killed/unknown) after the game ends.
     pub exited: tokio::sync::oneshot::Receiver<Option<i32>>,
 }
 
-/// Uruchamia grę; każda linia wyjścia trafia do `on_line`.
+/// Launches the game; every output line goes to `on_line`.
 pub async fn launch_game(paths: &Paths, prep: &Prepared, cmd: &Cmd, token: &str, on_line: impl Fn(String) + Send + Sync + 'static) -> Result<Running> {
     tokio::fs::create_dir_all(&cmd.cwd).await?;
     if prep.assets.map_to_resources {
@@ -199,16 +199,16 @@ pub async fn launch_game(paths: &Paths, prep: &Prepared, cmd: &Cmd, token: &str,
             }
         }
     }
-    linfo!("Start gry: {}  (argumentów: {}, classpath: {} plików, katalog: {})", cmd.exe.display(), cmd.args.len(), prep.classpath.len(), cmd.cwd.display());
+    linfo!("Starting the game: {}  (arguments: {}, classpath: {} files, directory: {})", cmd.exe.display(), cmd.args.len(), prep.classpath.len(), cmd.cwd.display());
     let masked = masked_command(cmd, token);
-    ldebug!("Pełna komenda (token zamaskowany): {masked}");
+    ldebug!("Full command (token masked): {masked}");
     let _ = tokio::fs::write(paths.logs.join("last-launch.txt"), &masked).await;
 
     let mut c = tokio::process::Command::new(&cmd.exe);
     c.envs(cmd.env.iter().map(|(k, v)| (k, v))).args(&cmd.args).current_dir(&cmd.cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     crate::proc::configure(&mut c);
-    c.kill_on_drop(false); // gra ma żyć niezależnie od zadań launchera
-    let mut child = c.spawn().map_err(|e| Error::msg(format!("Nie można uruchomić Javy ({}): {e}", cmd.exe.display())))?;
+    c.kill_on_drop(false); // the game must live independently of launcher tasks
+    let mut child = c.spawn().map_err(|e| Error::msg(format!("Cannot start Java ({}): {e}", cmd.exe.display())))?;
     let pid = child.id().unwrap_or(0);
     let on_line = std::sync::Arc::new(on_line);
     let mut readers = vec![];
@@ -245,13 +245,13 @@ pub async fn launch_game(paths: &Paths, prep: &Prepared, cmd: &Cmd, token: &str,
     Ok(Running { pid, exited: rx })
 }
 
-/// Uruchamia komendę gracza (przed startem / po zamknięciu gry) w powłoce systemowej z limitem czasu.
+/// Runs the player's command (before launch / after the game closes) in the system shell with a timeout.
 pub async fn run_hook(label: &str, command: &str, cwd: &Path, env: &[(String, String)], timeout: std::time::Duration) -> Result<()> {
     let command = command.trim();
     if command.is_empty() {
         return Ok(());
     }
-    linfo!("Komenda ({label}): {command}");
+    linfo!("Command ({label}): {command}");
     #[cfg(windows)]
     let mut c = {
         let mut c = tokio::process::Command::new("cmd");
@@ -269,14 +269,14 @@ pub async fn run_hook(label: &str, command: &str, cwd: &Path, env: &[(String, St
     c.kill_on_drop(true);
     let out = match tokio::time::timeout(timeout, c.output()).await {
         Ok(Ok(o)) => o,
-        Ok(Err(e)) => return Err(Error::msg(format!("Nie można uruchomić komendy ({label}): {e}"))),
-        Err(_) => return Err(Error::msg(format!("Komenda ({label}) trwała dłużej niż {} s i została przerwana.", timeout.as_secs()))),
+        Ok(Err(e)) => return Err(Error::msg(format!("Cannot run the command ({label}): {e}"))),
+        Err(_) => return Err(Error::msg(format!("The command ({label}) ran longer than {} s and was stopped.", timeout.as_secs()))),
     };
     for l in String::from_utf8_lossy(&out.stdout).lines().chain(String::from_utf8_lossy(&out.stderr).lines()).take(40) {
         linfo!("[{label}] {l}");
     }
     if !out.status.success() {
-        return Err(Error::msg(format!("Komenda ({label}) zakończyła się błędem (kod {}).", out.status.code().map(|c| c.to_string()).unwrap_or_else(|| "?".into()))));
+        return Err(Error::msg(format!("The command ({label}) failed (exit code {}).", out.status.code().map(|c| c.to_string()).unwrap_or_else(|| "?".into()))));
     }
     Ok(())
 }

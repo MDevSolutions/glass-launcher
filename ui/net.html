@@ -2,7 +2,7 @@
 <html><head><meta charset="utf-8"><title>net</title></head>
 <body>
 <script>
-// Ukryte okno sieciowe launchera: wykonuje żądania stosem Chromium i przekazuje dane do aplikacji.
+// The launcher's hidden network window: performs requests with the Chromium stack and hands the data to the app.
 const ab = {};
 const bodies = {};
 window.__netBody = (id, piece) => { (bodies[id] = bodies[id] || []).push(piece); };

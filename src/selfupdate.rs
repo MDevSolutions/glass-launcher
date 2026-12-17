@@ -1,7 +1,7 @@
-//! Samoaktualizacja launchera z GitHub Releases (`MDevSolutions/glass-launcher`).
-//! Pobranie idzie przez ten sam kanał sieciowy co reszta aplikacji, paczka jest weryfikowana sumą SHA-256
-//! (z pola `digest` GitHuba albo pliku `.sha256` w wydaniu), a podmiana plików jest odwracalna:
-//! stare pliki zostają jako `*.old` i wracają na miejsce, gdy cokolwiek się nie powiedzie.
+//! Launcher self-update from GitHub Releases (`MDevSolutions/glass-launcher`).
+//! The release carries a single self-contained `GlassLauncher.exe`. The download goes through the same network
+//! channel as the rest of the app, the file is verified with SHA-256 (from GitHub's `digest` field or a `.sha256`
+//! asset in the release), and the swap is reversible: the old exe stays as `*.old` and is restored if anything fails.
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -13,9 +13,9 @@ use crate::error::{Error, Result};
 use crate::net::DlOpts;
 
 pub const REPO: &str = "MDevSolutions/glass-launcher";
-pub const ASSET: &str = "GlassLauncher-win-x64.zip";
-/// Pliki, które podmieniamy (reszta folderu – dane gracza – nigdy nie jest ruszana).
-const FILES: [&str; 2] = ["GlassLauncher.exe", "WebView2Loader.dll"];
+pub const ASSET: &str = "GlassLauncher.exe";
+/// Files we replace (the rest of the folder – the player's data – is never touched).
+const FILES: [&str; 1] = ["GlassLauncher.exe"];
 
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -26,7 +26,7 @@ pub struct Info {
     pub notes: String,
     pub page: String,
     pub size: u64,
-    /// Czy wydanie ma paczkę, którą da się zainstalować (asset + suma kontrolna).
+    /// Whether the release has an installable file (asset + checksum).
     pub installable: bool,
 }
 
@@ -37,7 +37,7 @@ pub struct Release {
     pub digest_url: Option<String>,
 }
 
-/// "v2.5.0" / "2.5" → (2, 5, 0). Wersje przedpremierowe (z „-beta” itd.) zwracają None.
+/// "v2.5.0" / "2.5" → (2, 5, 0). Pre-release versions (with "-beta" etc.) return None.
 pub fn parse_version(s: &str) -> Option<(u32, u32, u32)> {
     let s = s.trim().trim_start_matches(['v', 'V']);
     if s.is_empty() || s.contains(['-', '+']) {
@@ -67,11 +67,11 @@ pub async fn fetch_release(ctx: &Ctx) -> Result<Release> {
         .get_json(ctx, &release_url(ctx), &[("Accept", "application/vnd.github+json")])
         .await
         .map_err(|e| match &e {
-            Error::Msg(m) if m.contains("404") => Error::msg("W repozytorium launchera nie ma jeszcze żadnych wydań."),
+            Error::Msg(m) if m.contains("404") => Error::msg("The launcher repository has no releases yet."),
             _ => e,
         })?;
     let tag = v["tag_name"].as_str().unwrap_or("").to_string();
-    let latest = parse_version(&tag).ok_or_else(|| Error::msg(format!("Nieprawidłowy numer wersji wydania: „{tag}”.")))?;
+    let latest = parse_version(&tag).ok_or_else(|| Error::msg(format!("Invalid release version number: \"{tag}\".")))?;
     let cur = parse_version(env!("CARGO_PKG_VERSION")).unwrap_or((0, 0, 0));
     let assets = v["assets"].as_array().cloned().unwrap_or_default();
     let asset = assets.iter().find(|a| a["name"].as_str() == Some(ASSET));
@@ -136,15 +136,15 @@ fn new_name(p: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Podmienia pliki launchera w `dir` plikami z `src_dir`. Odwracalne: przy błędzie przywraca poprzednie pliki.
-/// Działający .exe można zmienić tylko przez zmianę nazwy – dlatego stare pliki lądują jako `*.old`.
+/// Replaces the launcher files in `dir` with those from `src_dir`. Reversible: on failure the previous files are restored.
+/// A running .exe can only be renamed, which is why the old files end up as `*.old`.
 pub fn swap_files(dir: &Path, src_dir: &Path) -> Result<Vec<String>> {
-    // 1. przygotuj kopie obok docelowych (nic jeszcze nie jest zmieniane)
+    // 1. stage copies next to the targets (nothing is changed yet)
     let mut staged: Vec<(PathBuf, PathBuf)> = vec![];
     for name in FILES {
         let Some(src) = find_file(src_dir, name, 2) else {
             if name == FILES[0] {
-                return Err(Error::msg("Paczka aktualizacji nie zawiera GlassLauncher.exe."));
+                return Err(Error::msg("The update does not contain GlassLauncher.exe."));
             }
             continue;
         };
@@ -152,11 +152,11 @@ pub fn swap_files(dir: &Path, src_dir: &Path) -> Result<Vec<String>> {
         let tmp = new_name(&dest);
         std::fs::copy(&src, &tmp).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
-            Error::msg(format!("Nie można zapisać {} (czy folder launchera jest tylko do odczytu?): {e}", tmp.display()))
+            Error::msg(format!("Cannot write {} (is the launcher folder read-only?): {e}", tmp.display()))
         })?;
         staged.push((dest, tmp));
     }
-    // 2. podmiana z możliwością cofnięcia
+    // 2. swap with the ability to roll back
     let mut done: Vec<(PathBuf, Option<PathBuf>)> = vec![];
     for (dest, tmp) in &staged {
         let old = old_name(dest);
@@ -183,44 +183,41 @@ pub fn swap_files(dir: &Path, src_dir: &Path) -> Result<Vec<String>> {
                 for (_, t) in &staged {
                     let _ = std::fs::remove_file(t);
                 }
-                return Err(Error::msg(format!("Nie udało się podmienić plików launchera (przywrócono poprzednią wersję): {e}")));
+                return Err(Error::msg(format!("Could not replace the launcher files (the previous version was restored): {e}")));
             }
         }
-    }
-    // 3. instrukcja – best effort, nie blokuje aktualizacji
-    if let Some(txt) = find_file(src_dir, "CZYTAJ.txt", 2) {
-        let _ = std::fs::copy(txt, dir.join("CZYTAJ.txt"));
     }
     Ok(done.iter().map(|(d, _)| d.file_name().unwrap_or_default().to_string_lossy().to_string()).collect())
 }
 
-/// Sprząta pozostałości po poprzedniej aktualizacji (`*.old`, `*.new`). Wołane przy starcie.
+/// Cleans up leftovers of a previous update (`*.old`, `*.new`). Called at startup.
 pub fn cleanup_old(dir: &Path) {
-    for name in FILES {
+    // also the loader DLL that older (zip-based) releases shipped next to the exe
+    for name in FILES.iter().copied().chain(["WebView2Loader.dll"]) {
         let p = dir.join(name);
         let _ = std::fs::remove_file(old_name(&p));
         let _ = std::fs::remove_file(new_name(&p));
     }
 }
 
-/// Pobiera, weryfikuje i instaluje wydanie. Zwraca numer zainstalowanej wersji.
+/// Downloads, verifies and installs the release. Returns the installed version number.
 pub async fn install(ctx: &Ctx, exe: &Path) -> Result<String> {
     let rel = fetch_release(ctx).await?;
     if !rel.info.available {
-        return Err(Error::msg("Masz już najnowszą wersję launchera."));
+        return Err(Error::msg("You already have the latest launcher version."));
     }
-    let url = rel.asset_url.clone().ok_or_else(|| Error::msg("To wydanie nie zawiera paczki dla Windows."))?;
-    let dir = exe.parent().ok_or_else(|| Error::msg("Nie można ustalić folderu launchera."))?.to_path_buf();
-    // sprawdź uprawnienia do zapisu zanim cokolwiek pobierzemy
+    let url = rel.asset_url.clone().ok_or_else(|| Error::msg("This release has no GlassLauncher.exe for Windows."))?;
+    let dir = exe.parent().ok_or_else(|| Error::msg("Cannot determine the launcher folder."))?.to_path_buf();
+    // check write permission before downloading anything
     let probe = dir.join(".glass-write-test");
-    std::fs::write(&probe, b"x").map_err(|e| Error::msg(format!("Launcher nie ma prawa zapisu w swoim folderze ({}): {e}. Przenieś go w miejsce, w którym masz uprawnienia.", dir.display())))?;
+    std::fs::write(&probe, b"x").map_err(|e| Error::msg(format!("The launcher cannot write to its own folder ({}): {e}. Move it somewhere you have write access.", dir.display())))?;
     let _ = std::fs::remove_file(&probe);
 
     let tmp = ctx.paths.tmp.join("selfupdate");
     let _ = tokio::fs::remove_dir_all(&tmp).await;
     tokio::fs::create_dir_all(&tmp).await?;
     let res = async {
-        // oczekiwana suma
+        // expected checksum
         let expected = match (&rel.digest, &rel.digest_url) {
             (Some(d), _) => d.clone(),
             (None, Some(u)) => {
@@ -229,41 +226,39 @@ pub async fn install(ctx: &Ctx, exe: &Path) -> Result<String> {
                 let t = tokio::fs::read_to_string(&f).await?;
                 t.split_whitespace().next().unwrap_or("").to_lowercase()
             }
-            _ => return Err(Error::msg("Wydanie nie ma sumy kontrolnej – nie instaluję niezweryfikowanego pliku.")),
+            _ => return Err(Error::msg("The release has no checksum – refusing to install an unverified file.")),
         };
         if expected.len() != 64 || !expected.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(Error::msg("Wydanie ma nieprawidłową sumę kontrolną – nie instaluję."));
+            return Err(Error::msg("The release has an invalid checksum – refusing to install."));
         }
-        let zip = tmp.join("pkg.zip");
-        ctx.report(0.02, "Pobieranie nowej wersji…");
+        let ex = tmp.join("x");
+        tokio::fs::create_dir_all(&ex).await?;
+        let newexe = ex.join(FILES[0]);
+        ctx.report(0.02, "Downloading the new version…");
         let sub = ctx.sub(0.02, 0.85);
         let size = rel.info.size;
         let on_progress: std::sync::Arc<dyn Fn(u64, u64) + Send + Sync> = std::sync::Arc::new(move |done, total| {
             let t = if total > 0 { total } else { size.max(1) };
-            sub.report(done as f64 / t as f64, "Pobieranie nowej wersji…");
+            sub.report(done as f64 / t as f64, "Downloading the new version…");
         });
-        ctx.http.download(ctx, &url, &zip, &DlOpts { size: (size > 0).then_some(size), retries: 3, on_progress: Some(on_progress), ..Default::default() }).await?;
-        ctx.report(0.86, "Weryfikacja sumy kontrolnej…");
-        let z = zip.clone();
+        ctx.http.download(ctx, &url, &newexe, &DlOpts { size: (size > 0).then_some(size), retries: 3, on_progress: Some(on_progress), ..Default::default() }).await?;
+        ctx.report(0.86, "Verifying checksum…");
+        let z = newexe.clone();
         let got = tokio::task::spawn_blocking(move || sha256_file(&z)).await??;
         if got != expected {
-            return Err(Error::msg("Suma kontrolna pobranej paczki się nie zgadza – plik jest uszkodzony lub podmieniony. Nic nie zostało zainstalowane."));
+            return Err(Error::msg("The checksum of the downloaded file does not match – the file is corrupted or has been tampered with. Nothing was installed."));
         }
-        ctx.report(0.9, "Rozpakowywanie…");
-        let ex = tmp.join("x");
-        crate::modpack::extract_archive(ctx, &zip, &ex).await?;
-        let newexe = find_file(&ex, FILES[0], 2).ok_or_else(|| Error::msg("Paczka aktualizacji nie zawiera GlassLauncher.exe."))?;
         let mut head = [0u8; 2];
-        std::fs::File::open(&newexe).and_then(|mut f| f.read_exact(&mut head)).map_err(|_| Error::msg("Plik GlassLauncher.exe w paczce jest pusty."))?;
+        std::fs::File::open(&newexe).and_then(|mut f| f.read_exact(&mut head)).map_err(|_| Error::msg("The downloaded GlassLauncher.exe is empty."))?;
         if &head != b"MZ" {
-            return Err(Error::msg("GlassLauncher.exe w paczce nie jest programem Windows – przerywam."));
+            return Err(Error::msg("The downloaded GlassLauncher.exe is not a Windows program – aborting."));
         }
         ctx.check()?;
-        ctx.report(0.95, "Podmiana plików…");
+        ctx.report(0.95, "Replacing files…");
         let (d2, e2) = (dir.clone(), ex.clone());
         let files = tokio::task::spawn_blocking(move || swap_files(&d2, &e2)).await??;
-        crate::linfo!("✓ Zaktualizowano launcher do {} (pliki: {}).", rel.info.latest, files.join(", "));
-        ctx.report(1.0, "Gotowe");
+        crate::linfo!("✓ Launcher updated to {} (files: {}).", rel.info.latest, files.join(", "));
+        ctx.report(1.0, "Done");
         Ok(rel.info.latest.clone())
     }
     .await;

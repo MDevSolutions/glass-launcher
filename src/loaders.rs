@@ -1,4 +1,4 @@
-//! Loadery modów: Fabric/Quilt (profil JSON) oraz Forge/NeoForge (instalator .jar).
+//! Mod loaders: Fabric/Quilt (JSON profile) and Forge/NeoForge (.jar installer).
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -16,11 +16,11 @@ use crate::{ldebug, linfo, lwarn};
 
 pub fn parse_loader_id(id: &str) -> Result<(String, String)> {
     let Some((t, v)) = id.split_once('-') else {
-        return Err(Error::msg(format!("Nieznany format loadera: {id}")));
+        return Err(Error::msg(format!("Unknown loader format: {id}")));
     };
     let t = t.to_lowercase();
     if !["forge", "neoforge", "fabric", "quilt"].contains(&t.as_str()) {
-        return Err(Error::msg(format!("Nieobsługiwany loader modów: {t}")));
+        return Err(Error::msg(format!("Unsupported mod loader: {t}")));
     }
     Ok((t, v.to_string()))
 }
@@ -48,18 +48,18 @@ async fn install_profile_loader(ctx: &Ctx, ty: &str, mc: &str, version: &str) ->
     let json = match ctx.http.get_json(ctx, &url, &[]).await {
         Ok(j) => j,
         Err(Error::Http { status: 404, .. }) => {
-            return Err(Error::msg(format!("{} {version} nie obsługuje Minecrafta {mc}.", if ty == "fabric" { "Fabric" } else { "Quilt" })));
+            return Err(Error::msg(format!("{} {version} does not support Minecraft {mc}.", if ty == "fabric" { "Fabric" } else { "Quilt" })));
         }
         Err(e) => return Err(e),
     };
-    let id = json["id"].as_str().ok_or_else(|| Error::msg("Profil loadera nie zawiera identyfikatora."))?.to_string();
+    let id = json["id"].as_str().ok_or_else(|| Error::msg("The loader profile has no identifier."))?.to_string();
     let dir = ctx.paths.versions.join(&id);
     tokio::fs::create_dir_all(&dir).await?;
     tokio::fs::write(dir.join(format!("{id}.json")), serde_json::to_vec(&json)?).await?;
     Ok(id)
 }
 
-/// Biblioteki instalatora pobieramy sami (stosem sieciowym launchera), by Java nie musiała łączyć się z siecią.
+/// We download the installer libraries ourselves (with the launcher's network stack) so Java does not need network access.
 async fn prefetch_installer_libs(ctx: &Ctx, v: &Arc<Verifier>, installer: &Path) -> Result<()> {
     let (inst, cancel) = (installer.to_path_buf(), ctx.cancel.clone());
     let docs: Vec<Value> = tokio::task::spawn_blocking(move || -> Result<Vec<Value>> {
@@ -88,18 +88,18 @@ async fn prefetch_installer_libs(ctx: &Ctx, v: &Arc<Verifier>, installer: &Path)
             }
         }
     }
-    linfo!("Biblioteki instalatora: {} plików – sprawdzam i pobieram przez launcher.", libs.len());
-    // niepowodzenie pojedynczej biblioteki nie jest tu fatalne – instalator spróbuje sam
-    match sync_files(ctx, v, libs.into_values().collect(), Mode::Fast, "biblioteki loadera", false, 8).await {
+    linfo!("Installer libraries: {} files – checking and downloading via the launcher.", libs.len());
+    // a single failed library is not fatal here – the installer will try on its own
+    match sync_files(ctx, v, libs.into_values().collect(), Mode::Fast, "loader libraries", false, 8).await {
         Ok(st) => {
             for f in st.failed {
-                lwarn!("Nie udało się pobrać {} ({}) – spróbuje instalator.", f.name, f.reason);
+                lwarn!("Could not download {} ({}) – the installer will try.", f.name, f.reason);
             }
             Ok(())
         }
         Err(e) if e.is_cancelled() => Err(e),
         Err(e) => {
-            lwarn!("Prefetch bibliotek instalatora: {}", e.detail());
+            lwarn!("Installer library prefetch: {}", e.detail());
             Ok(())
         }
     }
@@ -113,7 +113,7 @@ async fn run_installer(ctx: &Ctx, java: &Path, args: &[String], cwd: &Path) -> R
     let mut cmd = tokio::process::Command::new(java);
     cmd.args(args).current_dir(cwd).env("JAVA_TOOL_OPTIONS", opts).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     crate::proc::configure(&mut cmd);
-    let mut child = cmd.spawn().map_err(|e| Error::msg(format!("Nie można uruchomić Javy ({}): {e}", java.display())))?;
+    let mut child = cmd.spawn().map_err(|e| Error::msg(format!("Cannot start Java ({}): {e}", java.display())))?;
     let pid = child.id().unwrap_or(0);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     for s in [child.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>)].into_iter().flatten() {
@@ -153,8 +153,8 @@ async fn run_installer(ctx: &Ctx, java: &Path, args: &[String], cwd: &Path) -> R
                         crate::proc::kill_tree(pid);
                         let _ = child.wait().await;
                         let host = crate::error::host_of(&last_url);
-                        let host = if host.is_empty() { "serwerem bibliotek".to_string() } else { host };
-                        return Err(Error::msg(format!("Java (instalator loadera) nie może połączyć się z {host}. Launcher łączy się z internetem poprawnie, więc blokowany jest sam plik java.exe: sprawdź Zaporę Windows / antywirus (zezwól na {}), VPN lub proxy. Uruchom Ustawienia → Diagnostyka → „Test połączenia z serwerami” (sekcja Java).", java.display())));
+                        let host = if host.is_empty() { "the library server".to_string() } else { host };
+                        return Err(Error::msg(format!("Java (the loader installer) cannot connect to {host}. The launcher itself reaches the internet fine, so java.exe is probably being blocked: check Windows Firewall / antivirus (allow {}), VPN or proxy. Run Settings → Diagnostics → “Connection test” (Java section).", java.display())));
                     }
                 }
             }
@@ -165,7 +165,7 @@ async fn run_installer(ctx: &Ctx, java: &Path, args: &[String], cwd: &Path) -> R
     if st.success() {
         Ok(())
     } else {
-        Err(Error::msg(format!("Instalator loadera zakończył się błędem (kod {}).\n{}", st.code().unwrap_or(-1), tail.iter().rev().take(8).rev().cloned().collect::<Vec<_>>().join("\n"))))
+        Err(Error::msg(format!("The loader installer failed (exit code {}).\n{}", st.code().unwrap_or(-1), tail.iter().rev().take(8).rev().cloned().collect::<Vec<_>>().join("\n"))))
     }
 }
 
@@ -181,26 +181,26 @@ fn installer_urls(ctx: &Ctx, ty: &str, mc: &str, version: &str) -> Vec<String> {
     }
 }
 
-/// `force` – uruchom instalator także wtedy, gdy wersja jest już zarejestrowana (naprawa plików generowanych).
+/// `force` – run the installer even if the version is already registered (repairs generated files).
 async fn install_forge_like(ctx: &Ctx, v: &Arc<Verifier>, ty: &str, mc: &str, version: &str, java: &Path, force: bool) -> Result<String> {
     if !force {
         if let Some(id) = find_installed_forge(ctx, ty, mc, version) {
-            linfo!("Loader {ty} {version} już zainstalowany ({id}).");
+            linfo!("Loader {ty} {version} is already installed ({id}).");
             return Ok(id);
         }
     }
     let name = if ty == "forge" { "Forge" } else { "NeoForge" };
     let installer = ctx.paths.cache.join(format!("{ty}-{mc}-{version}-installer.jar"));
-    linfo!("Pobieranie instalatora {ty} {version} dla Minecrafta {mc}…");
-    ctx.report(0.0, &format!("Pobieranie instalatora {name}…"));
+    linfo!("Downloading the {ty} {version} installer for Minecraft {mc}…");
+    ctx.report(0.0, &format!("Downloading the {name} installer…"));
     let c2 = ctx.clone();
-    let dl = DlOpts { retries: 3, on_progress: Some(Arc::new(move |d, t| c2.report(if t > 0 { d as f64 / t as f64 * 0.2 } else { 0.1 }, "Pobieranie instalatora loadera…"))), ..Default::default() };
+    let dl = DlOpts { retries: 3, on_progress: Some(Arc::new(move |d, t| c2.report(if t > 0 { d as f64 / t as f64 * 0.2 } else { 0.1 }, "Downloading the loader installer…"))), ..Default::default() };
     let urls = installer_urls(ctx, ty, mc, version);
     if let Err(e) = ctx.http.download_any(ctx, &urls, &installer, &dl).await {
         if e.is_cancelled() {
             return Err(e);
         }
-        return Err(Error::msg(format!("Nie udało się pobrać instalatora {ty} {version} dla {mc}: {}", e.detail())));
+        return Err(Error::msg(format!("Could not download the {ty} {version} installer for {mc}: {}", e.detail())));
     }
     ctx.check()?;
     let profiles = ctx.paths.minecraft.join("launcher_profiles.json");
@@ -211,28 +211,28 @@ async fn install_forge_like(ctx: &Ctx, v: &Arc<Verifier>, ty: &str, mc: &str, ve
     ctx.check()?;
     let before: std::collections::HashSet<String> = std::fs::read_dir(&ctx.paths.versions)?.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
     let args = vec!["-jar".to_string(), installer.to_string_lossy().to_string(), "--installClient".to_string(), ctx.paths.minecraft.to_string_lossy().to_string()];
-    linfo!("Uruchamianie instalatora: {} -jar {} --installClient {}", java.display(), installer.display(), ctx.paths.minecraft.display());
-    ctx.report(0.45, "Instalowanie loadera (to może potrwać kilka minut)…");
+    linfo!("Running the installer: {} -jar {} --installClient {}", java.display(), installer.display(), ctx.paths.minecraft.display());
+    ctx.report(0.45, "Installing the loader (this may take a few minutes)…");
     run_installer(&ctx.sub(0.45, 0.95), java, &args, &ctx.paths.minecraft).await?;
     let created: Vec<String> = std::fs::read_dir(&ctx.paths.versions)?.flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| !before.contains(n)).collect();
     let id = created.into_iter().find(|n| n.to_lowercase().contains("forge")).or_else(|| find_installed_forge(ctx, ty, mc, version));
     let Some(id) = id else {
-        return Err(Error::msg("Instalator zakończył pracę, ale nie znaleziono zainstalowanej wersji loadera."));
+        return Err(Error::msg("The installer finished, but no installed loader version was found."));
     };
-    linfo!("Loader zainstalowany jako {id}.");
+    linfo!("Loader installed as {id}.");
     let _ = tokio::fs::remove_file(&installer).await;
-    ctx.report(1.0, "Loader zainstalowany");
+    ctx.report(1.0, "Loader installed");
     Ok(id)
 }
 
-/// Zwraca identyfikator wersji do uruchomienia (np. "fabric-loader-0.15.11-1.20.1").
+/// Returns the version id to launch (e.g. "fabric-loader-0.15.11-1.20.1").
 pub async fn install_loader(ctx: &Ctx, v: &Arc<Verifier>, ty: &str, version: &str, mc: &str, java: &Path, force: bool) -> Result<String> {
     if ty == "fabric" || ty == "quilt" {
-        ctx.report(0.3, "Pobieranie profilu loadera…");
-        linfo!("Instalacja loadera {ty} {version} dla {mc}…");
+        ctx.report(0.3, "Downloading the loader profile…");
+        linfo!("Installing loader {ty} {version} for {mc}…");
         let id = install_profile_loader(ctx, ty, mc, version).await?;
-        linfo!("Loader zainstalowany jako {id}.");
-        ctx.report(1.0, "Loader gotowy");
+        linfo!("Loader installed as {id}.");
+        ctx.report(1.0, "Loader ready");
         return Ok(id);
     }
     install_forge_like(ctx, v, ty, mc, version, java, force).await

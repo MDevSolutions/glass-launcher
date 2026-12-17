@@ -1,7 +1,7 @@
 import java.net.*;
 import java.util.*;
 
-// Test łączności Javy: dla każdego adresu pokazuje wybrane proxy oraz wynik zapytania HEAD.
+// Java connectivity test: for every address prints the selected proxy and the result of a HEAD request.
 public class NetTest {
     public static void main(String[] args) {
         System.out.println("java.version=" + System.getProperty("java.version")

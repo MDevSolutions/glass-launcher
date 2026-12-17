@@ -1,5 +1,5 @@
-//! Diagnoza crashy „po ludzku”: reguły dopasowane do logu gry i raportu z `crash-reports/`.
-//! Każda diagnoza ma sugerowane akcje (np. zwiększ RAM, wyłącz mod, napraw pliki), które UI wykonuje jednym kliknięciem.
+//! Plain-language crash diagnosis: rules matched against the game log and the report from `crash-reports/`.
+//! Each diagnosis has suggested actions (e.g. raise RAM, disable a mod, repair files) that the UI runs in one click.
 use std::fs;
 use std::path::Path;
 
@@ -46,7 +46,7 @@ pub struct Env {
     pub java_major: u32,
     pub mc: String,
     pub loader: Option<String>,
-    /// (nazwa pliku, folder, nazwa wyświetlana)
+    /// (file name, display name)
     pub mods: Vec<(String, String)>,
     pub custom_java_args: bool,
 }
@@ -59,7 +59,7 @@ fn find(id: &str, title: &str, detail: &str, sev: &str, actions: Vec<Action>) ->
     Finding { id: id.into(), title: title.into(), detail: detail.into(), severity: sev.into(), actions }
 }
 
-/// Rekomendowana ilość RAM (MB) dla liczby modów i pamięci komputera.
+/// Recommended RAM (MB) for a given mod count and system memory.
 pub fn recommend_ram(mod_count: usize, total_mb: u64) -> u32 {
     let want: u64 = match mod_count {
         0 => 2048,
@@ -69,21 +69,21 @@ pub fn recommend_ram(mod_count: usize, total_mb: u64) -> u32 {
         151..=250 => 6144,
         _ => 8192,
     };
-    // zostaw systemowi minimum 35% pamięci
+    // leave at least 35% of memory to the system
     let cap = if total_mb > 0 { (total_mb * 65 / 100).max(2048) } else { 8192 };
     let v = want.min(cap).min(16384);
     ((v + 255) / 512 * 512) as u32
 }
 
 fn gb(mb: u32) -> String {
-    format!("{:.1}", mb as f64 / 1024.0).replace('.', ",")
+    format!("{:.1}", mb as f64 / 1024.0)
 }
 
 fn re(p: &str) -> Regex {
     Regex::new(p).unwrap()
 }
 
-/// Dopasowuje identyfikator moda do pliku z instancji (po nazwie pliku lub nazwie).
+/// Matches a mod identifier to a file in the instance (by file name or name).
 fn match_mod(env: &Env, id: &str) -> Option<String> {
     let k: String = id.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
     if k.len() < 3 {
@@ -104,7 +104,7 @@ pub fn analyze_text(log: &str, report: &str, code: Option<i32>, env: &Env) -> Re
     let mut out = Report { code, ..Default::default() };
     let mut f: Vec<Finding> = vec![];
 
-    // 1. brak zależności (Fabric/Quilt)
+    // 1. missing dependency (Fabric/Quilt)
     let mut missing: Vec<(String, String)> = vec![];
     for c in re(r"(?i)Mod '([^']+)' \(([^)]+)\)[^\n]*?requires[^\n]*?'?([a-z0-9_\-\.]+)'?,? which is missing").captures_iter(&all) {
         missing.push((c[1].to_string(), c[3].to_string()));
@@ -125,50 +125,50 @@ pub fn analyze_text(log: &str, report: &str, code: Option<i32>, env: &Env) -> Re
                 continue;
             }
             let label = if dep == "fabric-api" || dep == "fabric" { "Fabric API".to_string() } else { dep.clone() };
-            names.push(if by.is_empty() { label.clone() } else { format!("{label} (wymaga: {by})") });
-            acts.push(act("search", &format!("Znajdź „{label}”"), json!({"query": label})));
+            names.push(if by.is_empty() { label.clone() } else { format!("{label} (required by: {by})") });
+            acts.push(act("search", &format!("Find “{label}”"), json!({"query": label})));
         }
         if !names.is_empty() {
-            f.push(find("missing-dep", "Brakuje wymaganego moda", &format!("Któryś z modów wymaga dodatkowych modów, których nie ma w instancji: {}.", names.join(", ")), "error", acts));
+            f.push(find("missing-dep", "A required mod is missing", &format!("One of your mods needs additional mods that are not in the instance: {}.", names.join(", ")), "error", acts));
         }
     }
 
-    // 2. za mało pamięci
+    // 2. out of memory
     let oom = all.contains("OutOfMemoryError") || all.contains("Could not reserve enough space") || all.contains("There is insufficient memory") || all.contains("GC overhead limit exceeded");
     if oom {
         let rec = recommend_ram(env.mods.len(), env.total_ram_mb).max(env.ram_mb + 1024).min(if env.total_ram_mb > 0 { (env.total_ram_mb * 75 / 100) as u32 } else { 16384 });
-        let acts = if rec > env.ram_mb { vec![act("ram", &format!("Ustaw {} GB RAM", gb(rec)), json!({"mb": rec}))] } else { vec![] };
-        let detail = if rec > env.ram_mb { format!("Gra wyczerpała przydzieloną pamięć ({} GB). Zwiększenie do {} GB powinno pomóc.", gb(env.ram_mb), gb(rec)) } else { "Gra wyczerpała pamięć, a ten komputer nie ma jej więcej do przydzielenia. Wyłącz część modów, zmniejsz odległość renderowania albo zamknij inne programy.".to_string() };
-        f.push(find("oom", "Za mało pamięci RAM", &detail, "error", acts));
+        let acts = if rec > env.ram_mb { vec![act("ram", &format!("Set {} GB of RAM", gb(rec)), json!({"mb": rec}))] } else { vec![] };
+        let detail = if rec > env.ram_mb { format!("The game ran out of its allocated memory ({} GB). Raising it to {} GB should help.", gb(env.ram_mb), gb(rec)) } else { "The game ran out of memory and this computer has no more to give. Disable some mods, lower the render distance or close other programs.".to_string() };
+        f.push(find("oom", "Not enough RAM", &detail, "error", acts));
     }
 
-    // 3. zła wersja Javy
+    // 3. wrong Java version
     if let Some(c) = re(r"class file version (\d+)\.\d+").captures(&all).filter(|_| all.contains("UnsupportedClassVersionError") || all.contains("more recent version of the Java Runtime")) {
         let need = c[1].parse::<u32>().unwrap_or(0).saturating_sub(44);
-        f.push(find("java-version", "Mod wymaga nowszej Javy", &format!("Któryś plik został zbudowany dla Javy {need}, a gra działa na Javie {}. Zwykle to mod przeznaczony dla nowszej wersji Minecrafta – sprawdź, czy wszystkie mody pasują do wersji {}.", env.java_major, env.mc), "error", vec![act("repair", "Napraw pliki i Javę", json!({}))]));
+        f.push(find("java-version", "A mod needs a newer Java", &format!("One of the files was built for Java {need}, but the game runs on Java {}. Usually it is a mod made for a newer Minecraft version – check that all mods match version {}.", env.java_major, env.mc), "error", vec![act("repair", "Repair files and Java", json!({}))]));
     }
 
-    // 4. duplikaty modów
+    // 4. duplicate mods
     if let Some(c) = re(r"(?i)(?:duplicate mods? ?(?:found|id)?|Found duplicate mods?)[:\s]*([^\n]*)").captures(&all) {
         let d = c[1].trim().to_string();
-        f.push(find("duplicate", "Ten sam mod jest dodany dwa razy", &format!("W folderze modów są dwie kopie tego samego moda{}. Zostaw jedną.", if d.is_empty() { String::new() } else { format!(" ({})", d.chars().take(120).collect::<String>()) }), "error", vec![act("openMods", "Pokaż mody", json!({}))]));
+        f.push(find("duplicate", "The same mod is added twice", &format!("The mods folder has two copies of the same mod{}. Keep just one.", if d.is_empty() { String::new() } else { format!(" ({})", d.chars().take(120).collect::<String>()) }), "error", vec![act("openMods", "Show mods", json!({}))]));
     }
 
-    // 5. zła wersja Minecrafta/loadera
+    // 5. wrong Minecraft/loader version
     if let Some(c) = re(r"(?i)Mod '([^']+)' \(([^)]+)\)[^\n]*?requires[^\n]*?(?:of )?minecraft").captures(&all) {
         let mut acts = vec![];
         if let Some(file) = match_mod(env, &c[2]) {
-            acts.push(act("disable", &format!("Wyłącz „{}”", &c[1]), json!({"fileName": file})));
+            acts.push(act("disable", &format!("Disable “{}”", &c[1]), json!({"fileName": file})));
         }
-        f.push(find("wrong-mc", "Mod nie pasuje do tej wersji Minecrafta", &format!("„{}” jest zbudowany pod inną wersję gry niż {}. Wyłącz go albo zaktualizuj.", &c[1], env.mc), "error", acts));
+        f.push(find("wrong-mc", "A mod does not match this Minecraft version", &format!("“{}” was built for a different game version than {}. Disable or update it.", &c[1], env.mc), "error", acts));
     }
 
-    // 6. uszkodzony plik
+    // 6. corrupted file
     if all.contains("ZipException") || all.contains("Invalid or corrupt jarfile") || all.contains("zip END header not found") || all.contains("Error opening zip file") {
-        f.push(find("corrupt", "Uszkodzony plik", "Któryś plik gry lub moda jest uszkodzony (np. przerwane pobieranie). Naprawa pobierze go ponownie.", "error", vec![act("repair", "Napraw pliki", json!({}))]));
+        f.push(find("corrupt", "Corrupted file", "A game or mod file is corrupted (e.g. an interrupted download). Repair will download it again.", "error", vec![act("repair", "Repair files", json!({}))]));
     }
 
-    // 6b. niezgodne wersje modów / bibliotek (NoSuchMethodError, NoClassDefFoundError…)
+    // 6b. incompatible mod/library versions (NoSuchMethodError, NoClassDefFoundError…)
     {
         let mut who: Vec<String> = vec![];
         for c in re(r"(?i)(NoSuchMethodError|NoSuchFieldError|NoClassDefFoundError|AbstractMethodError|IncompatibleClassChangeError)[:\s]+([^\n]{0,160})").captures_iter(&all) {
@@ -176,13 +176,13 @@ pub fn analyze_text(log: &str, report: &str, code: Option<i32>, env: &Env) -> Re
         }
         who.dedup();
         if !who.is_empty() && !all.contains("OutOfMemoryError") {
-            let mut acts = vec![act("openMods", "Pokaż mody", json!({}))];
-            acts.push(act("repair", "Napraw pliki", json!({})));
-            f.push(find("incompatible", "Mody są ze sobą niezgodne", &format!("Któryś mod korzysta z kodu, którego nie ma w zainstalowanej wersji innego moda lub gry ({}). Zwykle pomaga aktualizacja modów albo wyłączenie ostatnio dodanego.", who[0].chars().take(140).collect::<String>()), "error", acts));
+            let mut acts = vec![act("openMods", "Show mods", json!({}))];
+            acts.push(act("repair", "Repair files", json!({})));
+            f.push(find("incompatible", "Mods are incompatible with each other", &format!("A mod uses code that is missing from the installed version of another mod or the game ({}). Updating mods or disabling the most recently added one usually helps.", who[0].chars().take(140).collect::<String>()), "error", acts));
         }
     }
 
-    // 6c. Mixin – błąd w konkretnym modzie
+    // 6c. Mixin – an error in a specific mod
     {
         let mut acts = vec![];
         let mut name = String::new();
@@ -193,28 +193,28 @@ pub fn analyze_text(log: &str, report: &str, code: Option<i32>, env: &Env) -> Re
         }
         if !name.is_empty() && !matches!(name.as_str(), "minecraft" | "mixin") {
             if let Some(file) = match_mod(env, &name) {
-                acts.push(act("disable", &format!("Wyłącz „{name}”"), json!({"fileName": file})));
+                acts.push(act("disable", &format!("Disable “{name}”"), json!({"fileName": file})));
             }
-            f.push(find("mixin", "Mod nie może się wpiąć w grę", &format!("Mod „{name}” zgłosił błąd przy modyfikowaniu kodu gry (Mixin). Najczęściej jest zbudowany pod inną wersję Minecrafta lub koliduje z innym modem."), "error", acts));
+            f.push(find("mixin", "A mod cannot hook into the game", &format!("The mod “{name}” reported an error while modifying game code (Mixin). It is most often built for a different Minecraft version or conflicts with another mod."), "error", acts));
         }
     }
 
-    // 6d. brak klasy startowej
+    // 6d. missing main class
     if all.contains("Could not find or load main class") || all.contains("Error: Unable to access jarfile") {
-        f.push(find("main-class", "Nie można uruchomić gry", "Brakuje plików klienta lub loadera – instalacja jest niekompletna. Naprawa pobierze je ponownie.", "error", vec![act("repair", "Napraw pliki", json!({}))]));
+        f.push(find("main-class", "The game cannot start", "Client or loader files are missing – the installation is incomplete. Repair will download them again.", "error", vec![act("repair", "Repair files", json!({}))]));
     }
 
-    // 7. grafika
+    // 7. graphics
     if all.contains("GLFW error") || all.contains("Pixel format not accelerated") || all.contains("OpenGL") && all.contains("driver") && all.contains("not appear to support") {
-        f.push(find("gpu", "Problem ze sterownikiem karty graficznej", "Gra nie mogła uruchomić grafiki. Zaktualizuj sterowniki karty graficznej (NVIDIA / AMD / Intel) albo spróbuj wyłączyć shadery.", "error", vec![]));
+        f.push(find("gpu", "Graphics driver problem", "The game could not start graphics. Update your graphics drivers (NVIDIA / AMD / Intel) or try disabling shaders.", "error", vec![]));
     }
 
-    // 8. złe argumenty Javy
+    // 8. bad Java arguments
     if (all.contains("Unrecognized VM option") || all.contains("Error: Could not create the Java Virtual Machine") || all.contains("Invalid maximum heap size")) && env.custom_java_args {
-        f.push(find("jvm-args", "Niepoprawne argumenty Javy", "Instancja ma własne argumenty JVM, których ta Java nie rozumie. Usunięcie ich przywróci domyślne ustawienia.", "error", vec![act("clearJavaArgs", "Usuń własne argumenty", json!({}))]));
+        f.push(find("jvm-args", "Invalid Java arguments", "The instance has custom JVM arguments this Java does not understand. Removing them restores the defaults.", "error", vec![act("clearJavaArgs", "Remove custom arguments", json!({}))]));
     }
 
-    // 9. podejrzane mody z raportu
+    // 9. suspect mods from the report
     let mut suspects: Vec<String> = vec![];
     if let Some(c) = re(r"(?m)^\s*Suspected Mods?:\s*(.+)$").captures(report) {
         let line = c[1].trim().to_string();
@@ -242,19 +242,19 @@ pub fn analyze_text(log: &str, report: &str, code: Option<i32>, env: &Env) -> Re
         for s in &suspects {
             let id = s.rsplit_once('(').map(|(_, i)| i.trim_end_matches(')').to_string()).unwrap_or_else(|| s.clone());
             if let Some(file) = match_mod(env, &id).or_else(|| match_mod(env, s)) {
-                acts.push(act("disable", &format!("Wyłącz „{}”", s.split(" (").next().unwrap_or(s)), json!({"fileName": file})));
+                acts.push(act("disable", &format!("Disable “{}”", s.split(" (").next().unwrap_or(s)), json!({"fileName": file})));
             }
         }
         acts.truncate(3);
-        f.push(find("suspects", "Prawdopodobny sprawca crasha", &format!("Raport awarii wskazuje: {}. Wyłączenie moda zwykle pozwala uruchomić grę – zawsze można go włączyć z powrotem.", suspects.join(", ")), if have_cause { "warn" } else { "error" }, acts));
+        f.push(find("suspects", "Likely cause of the crash", &format!("The crash report points to: {}. Disabling the mod usually lets the game start – you can always turn it back on.", suspects.join(", ")), if have_cause { "warn" } else { "error" }, acts));
     }
 
-    // 10. nic nie pasuje
+    // 10. nothing matches
     if f.is_empty() && code.map(|c| c != 0).unwrap_or(false) {
-        f.push(find("unknown", "Gra zamknęła się z błędem", "Nie rozpoznałem konkretnej przyczyny. Sprawdź log, a jeśli to się powtarza – przywróć ostatnią migawkę instancji lub wyłącz ostatnio dodane mody.", "warn", vec![act("openLogs", "Otwórz logi", json!({}))]));
+        f.push(find("unknown", "The game closed with an error", "No specific cause was recognised. Check the log, and if it keeps happening, restore the latest instance snapshot or disable recently added mods.", "warn", vec![act("openLogs", "Open logs", json!({}))]));
     }
     if !report.is_empty() {
-        f.push(find("report", "Raport awarii", "Gra zapisała pełny raport awarii – przyda się, jeśli poprosisz o pomoc autora moda.", "info", vec![act("openCrash", "Otwórz raport", json!({}))]));
+        f.push(find("report", "Crash report", "The game saved a full crash report – useful if you ask the mod author for help.", "info", vec![act("openCrash", "Open report", json!({}))]));
     }
     out.findings = f;
     out.suspects = suspects;
@@ -268,7 +268,7 @@ fn tail_lines(p: &Path, n: usize) -> Vec<String> {
     v[v.len().saturating_sub(n)..].iter().map(|s| s.to_string()).collect()
 }
 
-/// Czyta log i najnowszy raport (nie starszy niż `since_ms`) i analizuje.
+/// Reads the log and the newest report (not older than `since_ms`) and analyses them.
 pub fn analyze(ctx: &Ctx, inst: &Instance, code: Option<i32>, since_ms: i64) -> Report {
     let game = ctx.paths.game_dir(&inst.id);
     let log_tail = tail_lines(&game.join("logs").join("latest.log"), 800);

@@ -1,4 +1,4 @@
-//! Natywne okna wyboru pliku i folderu (Windows). Na innych systemach zwracają `None`.
+//! Native file and folder pickers (Windows). On other systems they return `None`.
 
 #[cfg(windows)]
 mod win {
@@ -11,7 +11,7 @@ mod win {
     }
 
     pub fn open_file(title: &str, exe: bool) -> Option<String> {
-        let f = if exe { "Java (java.exe;javaw.exe)\0java.exe;javaw.exe\0Wszystkie pliki\0*.*\0\0" } else { "Instancje i paczki (*.zip;*.mrpack)\0*.zip;*.mrpack\0Wszystkie pliki\0*.*\0\0" };
+        let f = if exe { "Java (java.exe;javaw.exe)\0java.exe;javaw.exe\0All files\0*.*\0\0" } else { "Instances and packs (*.zip;*.mrpack)\0*.zip;*.mrpack\0All files\0*.*\0\0" };
         let filter: Vec<u16> = f.encode_utf16().collect();
         let mut buf = [0u16; 2048];
         let t = wide(title);
@@ -53,7 +53,7 @@ mod win {
     }
 }
 
-/// Blokuje do zamknięcia okna – wołaj z `spawn_blocking`.
+/// Blocks until the window is closed; call it from `spawn_blocking`.
 pub fn pick(kind: &str, title: &str) -> Option<String> {
     #[cfg(windows)]
     {

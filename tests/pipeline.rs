@@ -1,4 +1,4 @@
-//! Testy całego potoku na lokalnym serwerze udającym Mojang, CurseForge i CDN.
+//! Tests of the whole pipeline against a local server that mimics Mojang, CurseForge and the CDN.
 use std::collections::HashMap;
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
@@ -78,13 +78,13 @@ fn start_server() -> Server {
             "arguments": {"game": [], "jvm": []}, "libraries": [{"name": "net.fabricmc:fabric-loader:0.15.0", "url": format!("{base}/maven/")}]}))
         .unwrap(),
     );
-    // paczka
+    // pack
     let manifest = json!({"minecraft": {"version": "1.20.1", "modLoaders": [{"id": "fabric-0.15.0", "primary": true}]}, "files": [{"projectID": 1, "fileID": 11}, {"projectID": 2, "fileID": 12}, {"projectID": 3, "fileID": 13}], "overrides": "overrides"});
     let pack = zip_bytes(&[("manifest.json", &serde_json::to_vec(&manifest).unwrap()), ("overrides/config/pack.txt", b"hello-config")]);
     routes.insert("/cdn/pack.zip".into(), pack.clone());
     for (i, (n, d)) in MODS.iter().enumerate() {
         routes.insert(format!("/cdn/{n}"), d.to_vec());
-        // mod 3 nie ma downloadUrl – trzeba trafić w CDN po schemacie edge.forgecdn.net
+        // mod 3 has no downloadUrl – we must hit the CDN using the edge.forgecdn.net scheme
         let fid = 11 + i as u64;
         routes.insert(format!("/files/{}/{}/{}", fid / 1000, fid % 1000, n), d.to_vec());
     }
@@ -164,7 +164,7 @@ fn setup(cancel: CancellationToken) -> Env {
         cf_cdn: vec![format!("{b}/files")],
         ..Endpoints::default()
     };
-    // udawana Java (działa jako `java -version`)
+    // fake Java (works as `java -version`)
     let jdir = paths.runtime.join("java-17").join("bin");
     std::fs::create_dir_all(&jdir).unwrap();
     let jexe = jdir.join("java");
@@ -187,9 +187,9 @@ fn lib_path(e: &Env) -> PathBuf {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn install_verify_and_repair() {
     let e = setup(CancellationToken::new());
-    let res = modpack::install_modpack(&e.ctx, &e.store, 100, 500, None).await.expect("instalacja");
+    let res = modpack::install_modpack(&e.ctx, &e.store, 100, 500, None).await.expect("installation");
     let id = res.instance.id.clone();
-    assert!(res.failures.is_empty(), "nieoczekiwane błędy: {:?}", res.failures.iter().map(|f| &f.reason).collect::<Vec<_>>());
+    assert!(res.failures.is_empty(), "unexpected failures: {:?}", res.failures.iter().map(|f| &f.reason).collect::<Vec<_>>());
     assert_eq!(res.instance.version_id, "fabric-loader-0.15.0-1.20.1");
     assert_eq!(res.instance.java_major, 17);
     let game = e.ctx.paths.game_dir(&id);
@@ -200,14 +200,14 @@ async fn install_verify_and_repair() {
     assert!(e.ctx.paths.instance_dir(&id).join("pack-lock.json").exists());
     assert!(lib_path(&e).exists());
 
-    // 1. weryfikacja czystej instalacji: nic do naprawy
-    let out = verify::verify_instance(&e.ctx, &e.store, &id).await.expect("weryfikacja");
+    // 1. verifying a clean installation: nothing to repair
+    let out = verify::verify_instance(&e.ctx, &e.store, &id).await.expect("verification");
     assert_eq!(out.repaired, 0, "notes: {:?}", out.notes);
     assert!(out.failures.is_empty());
-    assert!(out.checked >= 3 + 3 + 1 + 1, "sprawdzono tylko {}", out.checked);
+    assert!(out.checked >= 3 + 3 + 1 + 1, "checked only {}", out.checked);
     assert_eq!(out.prepared.classpath.len(), 3, "lib + loader + client");
 
-    // 2. psujemy: biblioteka (ten sam rozmiar, inna treść), brak assetu, ucięty mod, brak jara klienta
+    // 2. we break things: a library (same size, different content), a missing asset, a truncated mod, a missing client jar
     let lib = lib_path(&e);
     let mut bytes = std::fs::read(&lib).unwrap();
     bytes[0] ^= 0xff;
@@ -219,21 +219,21 @@ async fn install_verify_and_repair() {
     let client = e.ctx.paths.versions.join("1.20.1/1.20.1.jar");
     std::fs::remove_file(&client).unwrap();
 
-    let out = verify::verify_instance(&e.ctx, &e.store, &id).await.expect("naprawa");
-    assert!(out.repaired >= 4, "naprawiono {} ({:?})", out.repaired, out.notes);
+    let out = verify::verify_instance(&e.ctx, &e.store, &id).await.expect("repair");
+    assert!(out.repaired >= 4, "repaired {} ({:?})", out.repaired, out.notes);
     assert!(out.failures.is_empty());
     assert_eq!(std::fs::read(&lib).unwrap(), b"LIBRARY-JAR-BYTES");
     assert_eq!(std::fs::read(&asset).unwrap(), ASSETS[1].1);
     assert_eq!(std::fs::read(&mod_file).unwrap(), MODS[1].1);
     assert!(client.exists());
 
-    // 3. po naprawie znów czysto, a ponowne sprawdzenie nie pobiera niczego
+    // 3. clean again after the repair, and another check downloads nothing
     let before = e.srv.hits.lock().unwrap().len();
     let out = verify::verify_instance(&e.ctx, &e.store, &id).await.unwrap();
     assert_eq!(out.repaired, 0);
-    assert_eq!(e.srv.hits.lock().unwrap().len(), before, "weryfikacja czystej instancji nie powinna używać sieci");
+    assert_eq!(e.srv.hits.lock().unwrap().len(), before, "verifying a clean instance must not use the network");
 
-    // 4. brak locka (stara instancja) → odtworzenie z pack-files.json
+    // 4. no lock (old instance) → rebuilt from pack-files.json
     std::fs::remove_file(e.ctx.paths.instance_dir(&id).join("pack-lock.json")).unwrap();
     std::fs::remove_file(game.join("mods").join(MODS[0].0)).unwrap();
     let out = verify::verify_instance(&e.ctx, &e.store, &id).await.unwrap();
@@ -241,7 +241,7 @@ async fn install_verify_and_repair() {
     assert_eq!(std::fs::read(game.join("mods").join(MODS[0].0)).unwrap(), MODS[0].1);
     assert!(e.ctx.paths.instance_dir(&id).join("pack-lock.json").exists());
 
-    // 5. uszkodzony opis wersji loadera → odtworzony
+    // 5. corrupted loader version descriptor → restored
     std::fs::remove_file(e.ctx.paths.versions.join("fabric-loader-0.15.0-1.20.1/fabric-loader-0.15.0-1.20.1.json")).unwrap();
     let out = verify::verify_instance(&e.ctx, &e.store, &id).await.unwrap();
     assert!(out.repaired >= 1, "{:?}", out.notes);
@@ -260,8 +260,8 @@ async fn cancel_stops_install_and_cleans_up() {
     });
     let t0 = Instant::now();
     let r = modpack::install_modpack(&e.ctx, &e.store, 100, 500, None).await;
-    assert!(matches!(r, Err(Error::Cancelled)), "oczekiwano anulowania, jest: {:?}", r.as_ref().err().map(|e| e.to_string()));
-    assert!(t0.elapsed() < Duration::from_secs(5), "anulowanie trwało {:?}", t0.elapsed());
+    assert!(matches!(r, Err(Error::Cancelled)), "expected cancellation, got: {:?}", r.as_ref().err().map(|e| e.to_string()));
+    assert!(t0.elapsed() < Duration::from_secs(5), "cancellation took {:?}", t0.elapsed());
     assert!(e.store.list_instances().is_empty());
-    assert!(std::fs::read_dir(&e.ctx.paths.instances).unwrap().next().is_none(), "instancja nie została posprzątana");
+    assert!(std::fs::read_dir(&e.ctx.paths.instances).unwrap().next().is_none(), "the instance was not cleaned up");
 }

@@ -1,5 +1,5 @@
-//! Migawki instancji: archiwum ZIP z modami i konfiguracją (bez światów), do cofania zmian jednym kliknięciem.
-//! Zapisywane w `data/snapshots/<instancja>/<czas>.zip`; w archiwum jest `__glass/meta.json`,
+//! Instance snapshots: a ZIP archive with mods and configuration (no worlds), for undoing changes in one click.
+//! Stored in `data/snapshots/<instance>/<time>.zip`; the archive contains `__glass/meta.json`,
 //! `__glass/pack-lock.json` i `__glass/instance.json`.
 use std::fs;
 use std::io::{Read, Write};
@@ -12,7 +12,7 @@ use zip::CompressionMethod;
 use crate::ctx::Ctx;
 use crate::error::{Error, Result};
 
-/// Foldery (względem folderu gry) zapisywane w migawce.
+/// Folders (relative to the game folder) stored in a snapshot.
 pub const DIRS: &[&str] = &["mods", "config", "shaderpacks", "resourcepacks", "datapacks", "defaultconfigs", "kubejs", "scripts"];
 pub const FILES: &[&str] = &["options.txt", "optionsshaders.txt"];
 const KEEP: usize = 15;
@@ -75,7 +75,7 @@ fn collect(game: &Path) -> Vec<(PathBuf, String)> {
     v
 }
 
-/// Tworzy migawkę (blokująco – wywołuj z `spawn_blocking` lub z zadania).
+/// Creates a snapshot (blocking – call from `spawn_blocking` or from a task).
 pub fn create_blocking(ctx: &Ctx, inst: &str, reason: &str, manual: bool) -> Result<SnapInfo> {
     let game = ctx.paths.game_dir(inst);
     let dir = snap_dir(ctx, inst);
@@ -119,7 +119,7 @@ pub fn create_blocking(ctx: &Ctx, inst: &str, reason: &str, manual: bool) -> Res
                 zw.write_all(&buf[..n])?;
             }
             if i % 20 == 0 {
-                ctx.report((i + 1) as f64 / total as f64, "Zapisywanie migawki…");
+                ctx.report((i + 1) as f64 / total as f64, "Saving snapshot…");
             }
         }
         zw.finish()?.flush()?;
@@ -133,7 +133,7 @@ pub fn create_blocking(ctx: &Ctx, inst: &str, reason: &str, manual: bool) -> Res
     fs::rename(&tmp, &fin)?;
     prune(&dir);
     let size = fs::metadata(&fin).map(|m| m.len()).unwrap_or(0);
-    crate::linfo!("Migawka instancji {inst}: {id} ({reason}, {} plików, {} B)", meta.files, size);
+    crate::linfo!("Snapshot of instance {inst}: {id} ({reason}, {} files, {} B)", meta.files, size);
     Ok(SnapInfo { id, meta, size })
 }
 
@@ -175,7 +175,7 @@ fn prune(dir: &Path) {
         }
     }
     v.sort_by(|a, b| b.0.cmp(&a.0));
-    // ręczne migawki zostają; automatyczne – tylko KEEP najnowszych
+    // manual snapshots are kept; automatic ones – only the KEEP newest
     let mut n = 0;
     for (_, p, manual) in v {
         if manual {
@@ -190,49 +190,49 @@ fn prune(dir: &Path) {
 
 pub fn delete(ctx: &Ctx, inst: &str, id: &str) -> Result<()> {
     if !valid_id(id) {
-        return Err(Error::msg("Nieprawidłowy identyfikator migawki."));
+        return Err(Error::msg("Invalid snapshot identifier."));
     }
     let p = snap_dir(ctx, inst).join(format!("{id}.zip"));
-    fs::remove_file(&p).map_err(|e| Error::msg(format!("Nie można usunąć migawki: {e}")))
+    fs::remove_file(&p).map_err(|e| Error::msg(format!("Cannot delete snapshot: {e}")))
 }
 
-/// Przywraca migawkę. Najpierw robi migawkę stanu bieżącego („przed przywróceniem”), więc operację można cofnąć.
+/// Restores a snapshot. First takes a snapshot of the current state ("before restoring"), so the operation can be undone.
 pub fn restore_blocking(ctx: &Ctx, inst: &str, id: &str) -> Result<()> {
     if !valid_id(id) {
-        return Err(Error::msg("Nieprawidłowy identyfikator migawki."));
+        return Err(Error::msg("Invalid snapshot identifier."));
     }
     let zp = snap_dir(ctx, inst).join(format!("{id}.zip"));
     if !zp.is_file() {
-        return Err(Error::msg("Nie znaleziono migawki."));
+        return Err(Error::msg("Snapshot not found."));
     }
-    // sprawdź archiwum zanim cokolwiek ruszymy
+    // verify the archive before touching anything
     {
         let f = fs::File::open(&zp)?;
-        let mut a = zip::ZipArchive::new(f).map_err(|e| Error::msg(format!("Migawka jest uszkodzona: {e}")))?;
+        let mut a = zip::ZipArchive::new(f).map_err(|e| Error::msg(format!("The snapshot is corrupted: {e}")))?;
         for i in 0..a.len() {
             let mut e = a.by_index(i)?;
-            std::io::copy(&mut e, &mut std::io::sink()).map_err(|e| Error::msg(format!("Migawka jest uszkodzona: {e}")))?;
+            std::io::copy(&mut e, &mut std::io::sink()).map_err(|e| Error::msg(format!("The snapshot is corrupted: {e}")))?;
             ctx.check()?;
         }
     }
-    ctx.report(0.05, "Zapisywanie obecnego stanu…");
-    create_blocking(&ctx.sub(0.05, 0.4), inst, "Przed przywróceniem migawki", false)?;
+    ctx.report(0.05, "Saving the current state…");
+    create_blocking(&ctx.sub(0.05, 0.4), inst, "Before restoring snapshot", false)?;
     let game = ctx.paths.game_dir(inst);
-    ctx.report(0.45, "Usuwanie obecnych modów i konfiguracji…");
+    ctx.report(0.45, "Removing current mods and configuration…");
     for d in DIRS {
         let p = game.join(d);
         if p.exists() {
-            fs::remove_dir_all(&p).map_err(|e| Error::msg(format!("Nie można usunąć {}: {e} (czy gra jest zamknięta?)", p.display())))?;
+            fs::remove_dir_all(&p).map_err(|e| Error::msg(format!("Cannot delete {}: {e} (is the game closed?)", p.display())))?;
         }
     }
     for f in FILES {
         let _ = fs::remove_file(game.join(f));
     }
-    ctx.report(0.5, "Przywracanie plików…");
+    ctx.report(0.5, "Restoring files…");
     let tmp = ctx.paths.tmp.join(format!("snap-{inst}-{id}"));
     let _ = fs::remove_dir_all(&tmp);
     crate::zipx::extract_zip(&zp, &tmp, 0, None, &ctx.cancel, None)?;
-    // pliki gry
+    // game files
     let g = tmp.clone();
     let mut moved = vec![];
     for d in DIRS.iter().chain(FILES.iter()) {
@@ -251,7 +251,7 @@ pub fn restore_blocking(ctx: &Ctx, inst: &str, id: &str) -> Result<()> {
             copy_all(&s, &t)?;
         }
     }
-    // metadane paczki
+    // pack metadata
     let idir = ctx.paths.instance_dir(inst);
     if tmp.join("__glass/pack-lock.json").is_file() {
         let _ = fs::copy(tmp.join("__glass/pack-lock.json"), idir.join("pack-lock.json"));
@@ -265,8 +265,8 @@ pub fn restore_blocking(ctx: &Ctx, inst: &str, id: &str) -> Result<()> {
         }
     }
     let _ = fs::remove_dir_all(&tmp);
-    ctx.report(1.0, "Gotowe");
-    crate::linfo!("Przywrócono migawkę {id} instancji {inst}.");
+    ctx.report(1.0, "Done");
+    crate::linfo!("Restored snapshot {id} of instance {inst}.");
     Ok(())
 }
 
@@ -282,9 +282,9 @@ fn copy_all(s: &Path, t: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Do automatycznych migawek przed ryzykowną operacją; błąd nie powinien blokować operacji, tylko ostrzegać.
+/// For automatic snapshots before a risky operation; a failure should not block the operation, only warn.
 pub fn auto(ctx: &Ctx, inst: &str, reason: &str) {
     if let Err(e) = create_blocking(&ctx.sub(0.0, 0.0), inst, reason, false) {
-        crate::lwarn!("Nie udało się zrobić migawki przed zmianą ({reason}): {e}");
+        crate::lwarn!("Could not take a snapshot before the change ({reason}): {e}");
     }
 }

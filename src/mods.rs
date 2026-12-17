@@ -1,4 +1,4 @@
-//! Zarządzanie zawartością instancji: lista, dodawanie (z zależnościami), włączanie/wyłączanie, usuwanie.
+//! Managing instance content: list, add (with dependencies), enable/disable, remove.
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -35,7 +35,7 @@ pub struct Row {
     pub tracked: bool,
 }
 
-/// Uzupełnia wpisy (z `.mrpack`) o nazwy, ikony i id projektów Modrinth na podstawie sum SHA1.
+/// Fills in names, icons and Modrinth project ids for entries (from `.mrpack`) using SHA1 hashes.
 pub async fn enrich_modrinth(ctx: &Ctx, lock: &mut [LockEntry]) {
     let hashes: Vec<String> = lock.iter().filter(|e| matches!(e.kind.as_str(), "mod" | "shader" | "resourcepack" | "datapack")).filter_map(|e| e.sha1.clone()).collect();
     if hashes.is_empty() {
@@ -45,7 +45,7 @@ pub async fn enrich_modrinth(ctx: &Ctx, lock: &mut [LockEntry]) {
     let r = match ctx.http.post_json(ctx, &url, &[], &json!({"hashes": hashes, "algorithm": "sha1"})).await {
         Ok(r) => r,
         Err(e) => {
-            lwarn!("Nie udało się rozpoznać modów w Modrinth (zostaną nazwy plików): {}", e.detail());
+            lwarn!("Could not identify mods on Modrinth (file names will be kept): {}", e.detail());
             return;
         }
     };
@@ -60,7 +60,7 @@ pub async fn enrich_modrinth(ctx: &Ctx, lock: &mut [LockEntry]) {
     for chunk in ids.chunks(100) {
         match modrinth::projects(ctx, chunk).await {
             Ok(list) => cards.extend(list.into_iter().map(|c| (c.id.clone(), c))),
-            Err(e) => lwarn!("Nie udało się pobrać nazw projektów Modrinth: {}", e.detail()),
+            Err(e) => lwarn!("Could not fetch Modrinth project names: {}", e.detail()),
         }
     }
     for e in lock.iter_mut() {
@@ -85,7 +85,7 @@ fn stem(n: &str) -> String {
     n.trim_end_matches(".jar").trim_end_matches(".zip").to_string()
 }
 
-/// Lista zawartości instancji: pliki z dysku połączone z danymi z `pack-lock.json`.
+/// Instance content list: files on disk merged with data from `pack-lock.json`.
 pub fn list(ctx: &Ctx, id: &str) -> Vec<Row> {
     let game_dir = ctx.paths.game_dir(id);
     let lock = modpack::load_lock(ctx, id).unwrap_or_default();
@@ -152,7 +152,7 @@ pub fn list(ctx: &Ctx, id: &str) -> Vec<Row> {
 
 fn check_target(folder: &str, file: &str) -> Result<()> {
     if !FOLDERS.contains(&folder) || !safe_rel(file) || file.contains(['/', '\\']) {
-        return Err(Error::msg("Nieprawidłowa ścieżka pliku."));
+        return Err(Error::msg("Invalid file path."));
     }
     Ok(())
 }
@@ -165,7 +165,7 @@ pub fn toggle(ctx: &Ctx, id: &str, folder: &str, file: &str, enabled: bool) -> R
     if from.exists() {
         std::fs::rename(from, to)?;
     } else if !to.exists() {
-        // brak pliku na dysku – zmieniamy tylko zapis (zostanie pobrany w odpowiedniej postaci)
+        // file missing on disk – only the record changes (it will be downloaded in the right form)
     }
     if let Some(mut lock) = modpack::load_lock(ctx, id) {
         let mut changed = false;
@@ -218,7 +218,7 @@ pub async fn card_of(ctx: &Ctx, cf_key: &str, source: &str, kind: &str, pid: &st
     if source == "modrinth" {
         return modrinth::project(ctx, pid).await;
     }
-    let id: u64 = pid.parse().map_err(|_| Error::msg("Nieprawidłowy identyfikator projektu."))?;
+    let id: u64 = pid.parse().map_err(|_| Error::msg("Invalid project identifier."))?;
     let p = CurseForge::new(cf_key).get_project(ctx, id).await?;
     Ok(Card { source: "curseforge".into(), id: p.id.to_string(), slug: p.slug, name: p.name, summary: p.summary, logo: p.logo, author: p.author, downloads: p.downloads, url: p.url, kind: kind.into() })
 }
@@ -250,22 +250,22 @@ fn entry_from(card: &Card, ver: &Ver, kind: &str, dep: bool) -> LockEntry {
     e
 }
 
-/// Dodaje projekt (i jego wymagane zależności) do instancji. Pliki są pobierane i weryfikowane.
+/// Adds a project (and its required dependencies) to an instance. Files are downloaded and verified.
 pub async fn add(ctx: &Ctx, store: &Store, id: &str, req: &AddReq) -> Result<AddResult> {
     let inst: Instance = store.get_instance(id)?;
     let kind = providers::valid_kind(&req.kind);
     if kind == "modpack" {
-        return Err(Error::msg("Paczki modów instaluje się jako nowe instancje, nie jako dodatek do istniejącej."));
+        return Err(Error::msg("Modpacks are installed as new instances, not added to an existing one."));
     }
     let loader = inst.loader.as_ref().map(|l| l.kind.clone());
     if kind == "mod" && loader.is_none() {
-        return Err(Error::msg("Ta instancja jest czysta (bez loadera), więc mody nie zadziałają. Utwórz instancję z Fabric/Quilt/Forge/NeoForge albo dodaj tu tylko shadery i zasoby."));
+        return Err(Error::msg("This instance is vanilla (no loader), so mods will not work. Create an instance with Fabric/Quilt/Forge/NeoForge, or add only shaders and resources here."));
     }
     let cf_key = store.load_config().curseforge_api_key;
     let mc = inst.mc_version.clone();
     let loader_ref = loader.as_deref();
     let mut lock = modpack::load_lock(ctx, id).unwrap_or_default();
-    ctx.report(0.02, "Szukanie zgodnej wersji…");
+    ctx.report(0.02, "Looking for a compatible version…");
 
     let mut new_entries: Vec<LockEntry> = vec![];
     let mut dep_names: Vec<String> = vec![];
@@ -287,9 +287,9 @@ pub async fn add(ctx: &Ctx, store: &Store, id: &str, req: &AddReq) -> Result<Add
             _ => providers::pick_best(&list).cloned(),
         };
         let Some(ver) = ver else {
-            let what = format!("„{}” nie ma wersji dla Minecrafta {mc}{}", card.name, loader.as_ref().map(|l| format!(" i loadera {l}")).unwrap_or_default());
+            let what = format!("“{}” has no version for Minecraft {mc}{}", card.name, loader.as_ref().map(|l| format!(" and loader {l}")).unwrap_or_default());
             if is_dep {
-                lwarn!("Zależność pominięta: {what}.");
+                lwarn!("Dependency skipped: {what}.");
                 continue;
             }
             return Err(Error::msg(format!("{what}.")));
@@ -304,7 +304,7 @@ pub async fn add(ctx: &Ctx, store: &Store, id: &str, req: &AddReq) -> Result<Add
         }
         new_entries.push(entry_from(&card, &ver, kind, is_dep));
     }
-    // aktualizacja = podmiana starego pliku tego samego projektu
+    // update = replace the old file of the same project
     let game_dir = ctx.paths.game_dir(id);
     for ne in &new_entries {
         let pid = ne.pid();
@@ -324,12 +324,12 @@ pub async fn add(ctx: &Ctx, store: &Store, id: &str, req: &AddReq) -> Result<Add
     let added: Vec<String> = ok.iter().filter(|e| !e.dep).map(|e| e.name.clone()).collect();
     lock.extend(ok);
     modpack::save_lock(ctx, id, &lock)?;
-    linfo!("Dodano do „{}”: {} (zależności: {}), błędy: {}.", inst.name, added.join(", "), dep_names.len(), failures.len());
-    ctx.report(1.0, "Gotowe!");
+    linfo!("Added to “{}”: {} (dependencies: {}), errors: {}.", inst.name, added.join(", "), dep_names.len(), failures.len());
+    ctx.report(1.0, "Done!");
     Ok(AddResult { added, deps: dep_names, failures })
 }
 
-// ───────────────────────── masowe akcje ─────────────────────────
+// ───────────────────────── bulk actions ─────────────────────────
 
 #[derive(Serialize, Debug, Default)]
 pub struct BulkResult {
@@ -337,10 +337,10 @@ pub struct BulkResult {
     pub failed: Vec<String>,
 }
 
-/// Włącza / wyłącza / usuwa wiele plików naraz. Błąd pojedynczego pliku nie przerywa reszty.
+/// Enables / disables / removes many files at once. A single failure does not stop the rest.
 pub fn bulk(ctx: &Ctx, id: &str, action: &str, items: &[(String, String)]) -> Result<BulkResult> {
     if !matches!(action, "enable" | "disable" | "remove") {
-        return Err(Error::msg("Nieznana akcja."));
+        return Err(Error::msg("Unknown action."));
     }
     let mut r = BulkResult::default();
     for (folder, file) in items.iter().take(2000) {

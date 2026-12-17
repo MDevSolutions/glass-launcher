@@ -1,4 +1,4 @@
-//! Konfiguracja i instancje zapisane jako JSON w folderze data (format zgodny z wersją Electron).
+//! Configuration and instances stored as JSON in the data folder (format compatible with the Electron version).
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -21,7 +21,7 @@ pub struct Account {
 }
 impl Default for Account {
     fn default() -> Self {
-        Account { kind: "offline".into(), name: "Gracz".into(), uuid: None }
+        Account { kind: "offline".into(), name: "Player".into(), uuid: None }
     }
 }
 
@@ -35,19 +35,19 @@ pub struct Config {
     pub java_args: String,
     pub minimize_on_play: bool,
     pub verbose_log: bool,
-    /// Opcjonalny adres proxy (np. http://host:port). Puste = proxy systemowe.
+    /// Optional proxy address (e.g. http://host:port). Empty = system proxy.
     pub proxy: String,
-    /// Synchronizacja zapisów przez prywatne repozytorium GitHub.
+    /// Save synchronisation through a private GitHub repository.
     pub github_user: String,
     pub github_repo: String,
-    /// Token zaszyfrowany (DPAPI na Windows).
+    /// Encrypted token (DPAPI on Windows).
     pub github_token: String,
     pub device_name: String,
-    /// Zapisane nicki offline (szybkie przełączanie).
+    /// Saved offline nicknames (quick switching).
     pub nicks: Vec<String>,
-    /// Ostatnio zalogowane konto Microsoft (żeby można do niego wrócić po przełączeniu na nick).
+    /// Last signed-in Microsoft account (so you can switch back to it after using a nickname).
     pub ms_profile: Account,
-    /// Profil flag JVM: "tuned" (zalecany) | "basic".
+    /// JVM flags profile: "tuned" (recommended) | "basic".
     pub jvm_profile: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -116,21 +116,21 @@ pub struct Instance {
     pub java_args: String,
     pub warnings: u32,
     pub cf: Option<CfRef>,
-    /// "curseforge" | "modrinth" | "custom" (puste w starszych instancjach = curseforge)
+    /// "curseforge" | "modrinth" | "custom" (empty in older instances = curseforge)
     pub origin: String,
     pub mr: Option<MrRef>,
-    /// Rozdzielczość okna gry (0 = domyślna) i pełny ekran.
+    /// Game window resolution (0 = default) and fullscreen.
     pub width: u32,
     pub height: u32,
     pub fullscreen: bool,
-    /// Własny plik java(w).exe (puste = Java pobrana przez launcher).
+    /// Custom java(w).exe (empty = Java downloaded by the launcher).
     pub java_path: String,
-    /// Dodatkowe zmienne środowiskowe, jedna para KLUCZ=WARTOŚĆ w linii.
+    /// Extra environment variables, one KEY=VALUE pair per line.
     pub env: String,
-    /// Komenda uruchamiana przed startem gry / po jej zamknięciu (lokalnie, wpisana przez gracza).
+    /// Command run before the game starts / after it exits (local only, entered by the player).
     pub pre_launch: String,
     pub post_exit: String,
-    /// Wygląd w bibliotece: odcień (0–359) i znak/emoji zamiast pierwszej litery; nazwa grupy.
+    /// Look in the library: hue (0–359) and a character/emoji instead of the first letter; group name.
     pub accent: Option<u32>,
     pub emoji: String,
     pub group: String,
@@ -146,12 +146,12 @@ pub fn read_json<T: for<'de> Deserialize<'de>>(p: &Path) -> Option<T> {
     if let Some(v) = parse(p) {
         return Some(v);
     }
-    // uszkodzony plik (np. przerwany zapis / awaria zasilania) → spróbuj kopii z poprzedniego zapisu
+    // corrupted file (e.g. interrupted write / power failure) → try the copy from the previous save
     let mut b = p.as_os_str().to_owned();
     b.push(".bak");
     let v = parse(Path::new(&b));
     if v.is_some() {
-        crate::lwarn!("Plik {} był uszkodzony – wczytano kopię zapasową.", p.display());
+        crate::lwarn!("File {} was corrupted – loaded the backup copy.", p.display());
     }
     v
 }
@@ -165,7 +165,7 @@ pub fn write_json_atomic<T: Serialize>(p: &Path, v: &T) -> Result<()> {
     let tmp = PathBuf::from(tmp);
     std::fs::write(&tmp, serde_json::to_vec_pretty(v)?)?;
     if p.is_file() {
-        // poprzednia, poprawna wersja jako kopia zapasowa (tylko gdy da się ją odczytać jako JSON)
+        // previous valid version as a backup copy (only if it can be read as JSON)
         if let Ok(old) = std::fs::read(p) {
             if serde_json::from_slice::<Value>(&old).is_ok() {
                 let mut b = p.as_os_str().to_owned();
@@ -174,7 +174,7 @@ pub fn write_json_atomic<T: Serialize>(p: &Path, v: &T) -> Result<()> {
             }
         }
     }
-    std::fs::rename(&tmp, p).map_err(|e| Error::msg(format!("Nie można zapisać {}: {e}", p.display())))?;
+    std::fs::rename(&tmp, p).map_err(|e| Error::msg(format!("Cannot write {}: {e}", p.display())))?;
     Ok(())
 }
 
@@ -215,9 +215,9 @@ impl Store {
 
     pub fn get_instance(&self, id: &str) -> Result<Instance> {
         if id.is_empty() || id.contains(['/', '\\']) || id.contains("..") {
-            return Err(Error::msg("Nieprawidłowy identyfikator instancji."));
+            return Err(Error::msg("Invalid instance identifier."));
         }
-        read_json(&self.paths.instance_dir(id).join("instance.json")).ok_or_else(|| Error::msg(format!("Nie znaleziono instancji: {id}")))
+        read_json(&self.paths.instance_dir(id).join("instance.json")).ok_or_else(|| Error::msg(format!("Instance not found: {id}")))
     }
 
     pub fn save_instance(&self, inst: &Instance) -> Result<()> {
@@ -240,6 +240,7 @@ impl Store {
     }
 }
 
+/// Makes a filesystem-safe slug (transliterates Polish diacritics).
 pub fn slugify(s: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
@@ -267,7 +268,7 @@ pub fn slugify(s: &str) -> String {
     let t: String = t.chars().take(48).collect();
     let t = t.trim_matches('-').to_string();
     if t.is_empty() {
-        "paczka".into()
+        "pack".into()
     } else {
         t
     }

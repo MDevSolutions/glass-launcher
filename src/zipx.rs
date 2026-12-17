@@ -1,4 +1,4 @@
-//! Rozpakowywanie ZIP z ochroną przed "zip slip" i obsługą anulowania.
+//! ZIP extraction with "zip slip" protection and cancellation support.
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -14,16 +14,16 @@ fn safe_join(root: &Path, name: &str) -> Result<Option<PathBuf>> {
             continue;
         }
         if part == ".." || Path::new(part).components().any(|c| !matches!(c, Component::Normal(_))) {
-            return Err(Error::msg(format!("Niebezpieczna ścieżka w archiwum: {name}")));
+            return Err(Error::msg(format!("Unsafe path in the archive: {name}")));
         }
         out.push(part);
     }
     Ok(if out == root { None } else { Some(out) })
 }
 
-/// Rozpakowuje archiwum (blokująco). `strip` – ile początkowych segmentów ścieżki pominąć.
+/// Extracts an archive (blocking). `strip` – how many leading path segments to skip.
 pub fn extract_zip(zip_path: &Path, dest: &Path, strip: usize, filter: Option<&(dyn Fn(&str) -> bool + Sync)>, cancel: &CancellationToken, on_progress: Option<&(dyn Fn(f64) + Sync)>) -> Result<()> {
-    let file = fs::File::open(zip_path).map_err(|e| Error::msg(format!("Nie można otworzyć archiwum {}: {e}", zip_path.display())))?;
+    let file = fs::File::open(zip_path).map_err(|e| Error::msg(format!("Cannot open the archive {}: {e}", zip_path.display())))?;
     let mut archive = zip::ZipArchive::new(file)?;
     fs::create_dir_all(dest)?;
     let total = archive.len().max(1);
@@ -45,7 +45,7 @@ pub fn extract_zip(zip_path: &Path, dest: &Path, strip: usize, filter: Option<&(
             if let Some(p) = target.parent() {
                 fs::create_dir_all(p)?;
             }
-            let mut out = fs::File::create(&target).map_err(|e| Error::msg(format!("Nie można utworzyć {}: {e}", target.display())))?;
+            let mut out = fs::File::create(&target).map_err(|e| Error::msg(format!("Cannot create {}: {e}", target.display())))?;
             std::io::copy(&mut entry, &mut out)?;
         }
         if let Some(cb) = on_progress {
@@ -63,7 +63,7 @@ pub async fn extract_zip_async(zip_path: PathBuf, dest: PathBuf, strip: usize, f
     .await?
 }
 
-/// Czyta pojedynczy plik z archiwum (np. manifest.json).
+/// Reads a single file from the archive (e.g. manifest.json).
 pub fn read_entry(zip_path: &Path, name: &str) -> Result<Option<Vec<u8>>> {
     let file = fs::File::open(zip_path)?;
     let mut archive = zip::ZipArchive::new(file)?;

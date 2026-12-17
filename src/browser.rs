@@ -1,5 +1,5 @@
-//! Most do sieci Chromium: żądania wykonuje ukryte okno WebView2 (stos sieciowy Edge/Chromium – systemowe proxy,
-//! PAC/WPAD, certyfikaty, zapora traktują je jak przeglądarkę). Dane wracają do Rusta przez IPC (base64).
+//! Chromium network bridge: requests are performed by a hidden WebView2 window (the Edge/Chromium network stack, so
+//! system proxy, PAC/WPAD, certificates and firewalls treat them like a browser). Data comes back to Rust over IPC (base64).
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -32,7 +32,7 @@ pub struct Transfer {
 }
 
 impl Bridge {
-    /// `eval` wykonuje skrypt JS w ukrytym oknie sieciowym (wątek UI).
+    /// `eval` runs a JS snippet in the hidden network window (UI thread).
     pub fn new(eval: Arc<dyn Fn(String) + Send + Sync>) -> Arc<Self> {
         Arc::new(Bridge { next: AtomicU64::new(1), map: Mutex::new(HashMap::new()), eval })
     }
@@ -42,7 +42,7 @@ impl Bridge {
         let (tx, rx) = unbounded_channel();
         self.map.lock().unwrap().insert(id, tx);
         let h: serde_json::Map<String, Value> = headers.into_iter().map(|(k, v)| (k, Value::String(v))).collect();
-        // duże ciała żądań wysyłamy kawałkami, żeby nie przekroczyć limitów pojedynczego skryptu
+        // large request bodies are sent in pieces so a single script never exceeds its size limit
         const CHUNK: usize = 256 * 1024;
         let mut chunked = false;
         let mut body = body;
@@ -64,7 +64,7 @@ impl Bridge {
         Transfer { id, rx, bridge: self.clone(), url: url.to_string() }
     }
 
-    /// Wiadomości z okna sieciowego (`window.ipc.postMessage`).
+    /// Messages from the network window (`window.ipc.postMessage`).
     pub fn on_message(&self, raw: &str) {
         let Ok(m) = serde_json::from_str::<Value>(raw) else { return };
         let Some(id) = m["id"].as_u64() else { return };
@@ -72,10 +72,10 @@ impl Bridge {
             Some("h") => Msg::Head(m["status"].as_u64().unwrap_or(0) as u16, m["length"].as_u64()),
             Some("c") => match base64::engine::general_purpose::STANDARD.decode(m["b"].as_str().unwrap_or("")) {
                 Ok(b) => Msg::Chunk(b),
-                Err(e) => Msg::Err(format!("błąd dekodowania: {e}")),
+                Err(e) => Msg::Err(format!("decode error: {e}")),
             },
             Some("e") => Msg::End,
-            Some("x") => Msg::Err(m["err"].as_str().unwrap_or("błąd sieci").to_string()),
+            Some("x") => Msg::Err(m["err"].as_str().unwrap_or("network error").to_string()),
             _ => return,
         };
         let terminal = matches!(msg, Msg::End | Msg::Err(_));
@@ -92,25 +92,25 @@ impl Bridge {
 impl Transfer {
     pub async fn head(&mut self, timeout: Duration) -> Result<(u16, Option<u64>)> {
         match tokio::time::timeout(timeout, self.rx.recv()).await {
-            Err(_) => Err(Error::Net { msg: format!("Przeglądarka (Chromium) nie dostała odpowiedzi od {} w ciągu {} s.", host_of(&self.url), timeout.as_secs()), detail: "chromium: head timeout".into() }),
+            Err(_) => Err(Error::Net { msg: format!("The browser (Chromium) got no response from {} within {} s.", host_of(&self.url), timeout.as_secs()), detail: "chromium: head timeout".into() }),
             Ok(Some(Msg::Head(s, l))) => Ok((s, l)),
             Ok(Some(Msg::Err(e))) => Err(self.net_err(&e)),
-            Ok(_) => Err(Error::Net { msg: "Nieoczekiwana odpowiedź mostu Chromium.".into(), detail: "chromium: bad head".into() }),
+            Ok(_) => Err(Error::Net { msg: "Unexpected response from the Chromium bridge.".into(), detail: "chromium: bad head".into() }),
         }
     }
 
-    /// Kolejny kawałek danych; `None` = koniec.
+    /// Next piece of data; `None` = end of stream.
     pub async fn chunk(&mut self) -> Option<Result<Vec<u8>>> {
         match self.rx.recv().await {
             Some(Msg::Chunk(b)) => Some(Ok(b)),
             Some(Msg::End) | None => None,
             Some(Msg::Err(e)) => Some(Err(self.net_err(&e))),
-            Some(Msg::Head(..)) => Some(Err(Error::msg("Nieoczekiwany nagłówek odpowiedzi."))),
+            Some(Msg::Head(..)) => Some(Err(Error::msg("Unexpected response header."))),
         }
     }
 
     fn net_err(&self, e: &str) -> Error {
-        Error::Net { msg: format!("Nie udało się połączyć z {} (przez Chromium): {e}", host_of(&self.url)), detail: format!("chromium: {e}") }
+        Error::Net { msg: format!("Could not connect to {} (via Chromium): {e}", host_of(&self.url)), detail: format!("chromium: {e}") }
     }
 }
 

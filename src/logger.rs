@@ -1,5 +1,5 @@
-//! Centralny dziennik. Wszystko trafia do data/logs/launcher.log; do Konsoli w UI idą INFO/WARN/ERROR
-//! (a DEBUG tylko po włączeniu "Szczegółowego logowania").
+//! Central log. Everything goes to data/logs/launcher.log; the UI console gets INFO/WARN/ERROR
+//! (and DEBUG only when "Verbose logging" is enabled).
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::Write;

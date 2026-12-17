@@ -2,96 +2,88 @@
 
 # 🧊 Glass Launcher
 
-**Przenośny launcher Minecrafta w szklanym stylu.** Paczki CurseForge i Modrinth, własne instancje, synchronizacja światów przez prywatne repo GitHub. Bez instalatora, bez praw administratora, wszystko w jednym folderze.
+**A portable Minecraft launcher with a glassmorphism UI.** CurseForge and Modrinth modpacks, custom instances, world sync through a private GitHub repository. One `.exe`, no installer, no admin rights, everything in a single folder.
 
 [![Release](https://img.shields.io/github/v/release/MDevSolutions/glass-launcher?style=for-the-badge&color=7c5cff)](https://github.com/MDevSolutions/glass-launcher/releases/latest)
-[![Pobrania](https://img.shields.io/github/downloads/MDevSolutions/glass-launcher/total?style=for-the-badge&color=4de3d0)](https://github.com/MDevSolutions/glass-launcher/releases)
+[![Downloads](https://img.shields.io/github/downloads/MDevSolutions/glass-launcher/total?style=for-the-badge&color=4de3d0)](https://github.com/MDevSolutions/glass-launcher/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/MDevSolutions/glass-launcher/ci.yml?branch=main&style=for-the-badge&label=CI)](https://github.com/MDevSolutions/glass-launcher/actions/workflows/ci.yml)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?style=for-the-badge&logo=rust)
 ![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078d4?style=for-the-badge&logo=windows)
-[![Licencja](https://img.shields.io/badge/licencja-MIT-lightgrey?style=for-the-badge)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-lightgrey?style=for-the-badge)](LICENSE)
 
-[**⬇ Pobierz najnowszą wersję**](https://github.com/MDevSolutions/glass-launcher/releases/latest) · [Funkcje](#-funkcje) · [Bezpieczeństwo](#-bezpieczeństwo) · [Build](#-budowanie-ze-źródeł) · [English](#english)
+[**⬇ Download the latest version**](https://github.com/MDevSolutions/glass-launcher/releases/latest) · [Features](#-features) · [Security](#-security) · [Building](#-building-from-source)
 
-<img src="docs/screenshots/h01-biblioteka-grupy.png" alt="Biblioteka instancji" width="860">
+<img src="docs/screenshots/library.png" alt="Instance library" width="860">
 
 </div>
 
-## 🚀 Szybki start
+## 🚀 Quick start
 
-1. Pobierz **`GlassLauncher-win-x64.zip`** z [najnowszego wydania](https://github.com/MDevSolutions/glass-launcher/releases/latest) i rozpakuj **cały folder** (np. na Pulpit albo pendrive).
-2. Uruchom `GlassLauncher.exe` (plik `WebView2Loader.dll` musi leżeć obok).
-3. Wybierz **Odkrywaj**, znajdź paczkę, kliknij **Zainstaluj**. Launcher sam pobierze Javę, Minecrafta, loader i mody.
+1. Download **`GlassLauncher.exe`** from the [latest release](https://github.com/MDevSolutions/glass-launcher/releases/latest) and put it anywhere you can write files (Desktop, a USB stick…).
+2. Run it. A `data/` folder appears next to it.
+3. Open **Discover**, pick a modpack, press **Install**. The launcher downloads Java, Minecraft, the loader and the mods by itself.
 
-**Wymagania:** Windows 10/11 64-bit i Microsoft Edge WebView2 Runtime (jest w Windows 11 i nowszych Windows 10). Modrinth działa od razu; do przeglądania CurseForge potrzebny jest darmowy klucz API (Ustawienia → Źródła paczek).
+**Requirements:** Windows 10/11 64-bit and the Microsoft Edge WebView2 Runtime (shipped with Windows 11 and recent Windows 10). Modrinth works immediately; browsing CurseForge needs a free API key (Settings → Pack sources).
 
-> Nic nie jest zapisywane w `AppData`, rejestrze ani Menu Start. Wszystko trafia do folderu `data/` obok programu, więc cały launcher możesz skopiować na inny komputer.
+> Nothing is written to `AppData`, the registry or the Start menu. Copy the exe together with `data/` to move the whole launcher to another PC.
 
-## ✨ Funkcje
+## ✨ Features
 
 | | |
 |---|---|
-| 📦 **Paczki** | CurseForge i Modrinth (`.mrpack`), wybór wersji, weryfikacja plików przed każdym startem, aktualizacje paczek z migawką „na wszelki wypadek". |
-| 🧩 **Mody** | Dodawanie pojedynczych modów, shaderów i zasobów z automatycznymi zależnościami, zaznaczanie wielu naraz, changelogi, aktualizacje. |
-| 🛠 **Własne instancje** | Pusta instancja z wybraną wersją MC i loaderem (Vanilla / Fabric / Quilt / Forge / NeoForge). |
-| ☁️ **Zapisy w chmurze** | Dwukierunkowa synchronizacja światów przez **prywatne** repo GitHub, z wykrywaniem konfliktów i kopiami zapasowymi. |
-| ⬇ **Pobieranie** | Pasek postępu z **prędkością pobierania (MB/s)**, ilością pobranych danych, ponawianiem i anulowaniem. |
-| 🔄 **Aktualizator** | Launcher sam sprawdza wydania w GitHub, weryfikuje SHA-256 i podmienia tylko pliki programu. Dane zostają nietknięte. |
-| 🧰 **Dla graczy** | Opcje uruchamiania (rozdzielczość, własna Java, zmienne), profil JVM, diagnoza crashy, rekomendacja RAM, ulubione serwery, czas gry, galeria zrzutów, kolejka zadań. |
-| 🌍 **Język i dostępność** | Interfejs PL / EN, wysoki kontrast, nawigacja klawiaturą, redukcja animacji. |
+| 📦 **Modpacks** | CurseForge and Modrinth (`.mrpack`), version picker, file verification before every launch, pack updates with an automatic safety snapshot. |
+| 🧩 **Mods** | Add single mods, shaders and resource packs with automatic dependencies, bulk actions, changelogs, updates. |
+| 🛠 **Custom instances** | An empty instance with the Minecraft version and loader you choose (Vanilla / Fabric / Quilt / Forge / NeoForge). |
+| ☁️ **Cloud saves** | Two-way world sync through a **private** GitHub repository with conflict detection and local backups. |
+| ⬇ **Downloads** | Progress bar with **download speed (MB/s)**, downloaded size, retries and cancel. |
+| 🔄 **Self-update** | Checks GitHub Releases, verifies SHA-256 and replaces only the program file. Your data stays untouched. |
+| 🧰 **For players** | Launch options (resolution, own Java, env), JVM profile, crash diagnosis, RAM recommendation, favourite servers, playtime, screenshot gallery, task queue. |
+| 🌍 **Language & a11y** | English and Polish UI, high contrast, keyboard navigation, reduced motion. |
 
 <table>
 <tr>
-<td><img src="docs/screenshots/f08-zapisy.png" alt="Zapisy w chmurze"><br><sub>Synchronizacja światów</sub></td>
-<td><img src="docs/screenshots/f11-gra-przygotowanie.png" alt="Przygotowanie gry"><br><sub>Przygotowanie gry i postęp</sub></td>
+<td><img src="docs/screenshots/cloud-saves.png" alt="Cloud saves"><br><sub>World sync</sub></td>
+<td><img src="docs/screenshots/instance.png" alt="Instance page"><br><sub>Instance page</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/i04-pasek-predkosc.png" alt="Prędkość pobierania"><br><sub>Prędkość pobierania na pasku zadań</sub></td>
-<td><img src="docs/screenshots/i02-okno-aktualizacji.png" alt="Aktualizacja launchera"><br><sub>Aktualizacja launchera z opisem zmian</sub></td>
+<td><img src="docs/screenshots/download-speed.png" alt="Download speed"><br><sub>Download speed in the task bar</sub></td>
+<td><img src="docs/screenshots/launcher-update.png" alt="Launcher update"><br><sub>Launcher update with release notes</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/g05-migawki.png" alt="Migawki"><br><sub>Migawki instancji</sub></td>
-<td><img src="docs/screenshots/g10-crash.png" alt="Diagnoza crasha"><br><sub>Diagnoza crasha</sub></td>
+<td><img src="docs/screenshots/snapshots.png" alt="Snapshots"><br><sub>Instance snapshots</sub></td>
+<td><img src="docs/screenshots/settings-about.png" alt="About and updates"><br><sub>Settings → About, update check</sub></td>
 </tr>
 </table>
 
-## 🔐 Bezpieczeństwo
+## 🔐 Security
 
-- **Repo z zapisami musi być prywatne.** Launcher odmawia pracy z publicznym repo przy każdej operacji i proponuje je uprywatnić.
-- **Nigdy nie tracisz zapisów:** przed nadpisaniem lokalnych światów powstaje kopia zapasowa, nie ma force-pusha, a błąd w trakcie cofa zmiany.
-- **Token GitHub** jest szyfrowany DPAPI (przypisany do konta Windows), nigdy nie trafia do logów ani do interfejsu.
-- **Cały ruch sieciowy** (CurseForge, Modrinth, GitHub, Mojang) idzie przez silnik Chromium (WebView2), więc działa tam, gdzie działa przeglądarka: proxy, certyfikaty firmowe, filtry.
-- **Zawartość z zewnątrz jest niezaufana:** ścieżki z paczek są walidowane (path traversal), a eksportowane i importowane instancje nie przenoszą własnej Javy, zmiennych środowiska ani poleceń przed/po grze.
-- **Aktualizator** pobiera wyłącznie z wydań tego repozytorium, wymaga zgodnej sumy SHA-256, sprawdza nagłówek pliku wykonywalnego i w razie błędu wraca do poprzedniej wersji.
+- **The saves repository must be private.** The launcher refuses to work with a public repo on every operation and offers to make it private.
+- **You never lose saves:** a backup is made before any local world is overwritten, there is no force-push, and a failure rolls changes back.
+- **Your GitHub token** is encrypted with Windows DPAPI (bound to your Windows account) and never reaches logs or the UI.
+- **All network traffic** (CurseForge, Modrinth, GitHub, Mojang) goes through the Chromium engine (WebView2), so it works wherever your browser works: proxies, corporate certificates, filters.
+- **External content is untrusted:** paths from packs are validated (path traversal), and exported or imported instances never carry a custom Java path, environment variables or pre/post-launch commands.
+- **The updater** downloads only from this repository's releases, requires a matching SHA-256, checks the executable header and rolls back on failure.
 
-> Launcher nie jest podpisany certyfikatem, więc Windows SmartScreen może przy pierwszym uruchomieniu zapytać o zgodę („Więcej informacji → Uruchom mimo to").
+> The executable is not code-signed, so Windows SmartScreen may ask for confirmation on first run ("More info → Run anyway").
 
-## 🔄 Wydania i autoaktualizacja
+## 🔄 Releases and auto-update
 
-Każdy push do `main` z **nową wersją w `Cargo.toml`** uruchamia workflow [Release](.github/workflows/release.yml): buduje program, tworzy tag `vX.Y.Z` i publikuje wydanie z plikami `GlassLauncher-win-x64.zip` oraz `.sha256`. Zwykłe commity bez podbicia wersji niczego nie publikują.
+Every push to `main` that bumps the **version in `Cargo.toml`** triggers the [Release](.github/workflows/release.yml) workflow: it builds the exe on a Windows runner, creates the tag `vX.Y.Z` and publishes a release with `GlassLauncher.exe` and its `.sha256`. Commits without a version bump publish nothing.
 
-Uruchomiony launcher pyta raz po starcie o najnowsze wydanie (można to wyłączyć w Ustawienia → Dane i diagnostyka → O launcherze) i proponuje aktualizację. Nic nie jest instalowane bez Twojej zgody.
+A running launcher asks GitHub once after start (can be disabled in Settings → Data & diagnostics → About) and offers the update. Nothing is installed without your consent.
 
-## 🛠 Budowanie ze źródeł
+## 🛠 Building from source
 
 ```bash
-# testy (Linux/macOS/Windows; na Linuksie potrzebne libwebkit2gtk-4.1-dev i libgtk-3-dev)
+# tests (Linux/macOS/Windows; on Linux install libwebkit2gtk-4.1-dev and libgtk-3-dev)
 cargo test
 
-# build Windows x64 (np. z Linuksa)
-sudo apt install mingw-w64
-rustup target add x86_64-pc-windows-gnu
-cargo build --release --target x86_64-pc-windows-gnu
+# Windows x64 build; the MSVC target links the WebView2 loader statically = a single exe
+cargo build --release
 ```
 
-Wynik: `target/x86_64-pc-windows-gnu/release/GlassLauncher.exe`. Plik `WebView2Loader.dll` powstaje podczas budowania w `target/.../build/webview2-com-sys-*/out/x64/`. Pełną paczkę składa workflow [Release](.github/workflows/release.yml).
+**Layout:** `src/` (Rust: networking, installation, loaders, sync, updater), `ui/` (HTML/CSS/JS interface embedded in the program), `tests/` (integration tests against local mock servers instead of the real network).
 
-**Struktura:** `src/` (Rust: sieć, instalacja, loadery, synchronizacja, aktualizator), `ui/` (interfejs HTML/CSS/JS osadzony w programie), `tests/` (testy integracyjne z lokalnymi serwerami zamiast prawdziwej sieci).
+## 📄 License
 
-## English
-
-**Glass Launcher** is a portable Minecraft launcher written in Rust with a glassmorphism UI (WebView2). It installs CurseForge and Modrinth modpacks (Java, Minecraft and loaders included), manages custom instances and individual mods, syncs worlds across PCs through a **private** GitHub repository, shows download speed, and updates itself from GitHub Releases (SHA-256 verified, data folder untouched). No installer, no admin rights: everything lives in the `data/` folder next to the executable. The interface is available in Polish and English (Settings → Game). Download the latest `GlassLauncher-win-x64.zip` from [Releases](https://github.com/MDevSolutions/glass-launcher/releases/latest).
-
-## 📄 Licencja
-
-[MIT](LICENSE) © MDevSolutions. Minecraft jest znakiem towarowym Mojang AB / Microsoft; projekt nie jest z nimi powiązany.
+[MIT](LICENSE) © MDevSolutions. Minecraft is a trademark of Mojang AB / Microsoft; this project is not affiliated with them.

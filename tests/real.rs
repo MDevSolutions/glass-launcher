@@ -1,4 +1,4 @@
-//! Test na prawdziwej sieci (uruchamiany ręcznie): `GLASS_REAL=1 cargo test --test real -- --ignored --nocapture`.
+//! Test against the real network (run manually): `GLASS_REAL=1 cargo test --test real -- --ignored --nocapture`.
 use std::sync::Arc;
 
 use glass_launcher::ctx::{Ctx, Progress};
@@ -18,22 +18,22 @@ async fn real_create_add_verify() {
     let ctx = Ctx::new(paths, Arc::new(Http::new(None).unwrap()), Arc::new(Endpoints::default()), Progress::new(|f, l| if (f * 100.0) as u32 % 20 == 0 { println!("  {:>3}% {l}", (f * 100.0) as u32) }), CancellationToken::new());
 
     let mcv = meta::mc_versions(&ctx).await.unwrap();
-    println!("wersji MC: {}, pierwsza: {}", mcv.len(), mcv[0].id);
+    println!("MC versions: {}, first: {}", mcv.len(), mcv[0].id);
     for t in ["fabric", "quilt", "forge", "neoforge"] {
         let l = meta::loader_versions(&ctx, t, "1.20.1").await.unwrap();
-        println!("{t} 1.20.1: {} wersji, pierwsza {:?}", l.len(), l.first().map(|x| (&x.version, x.recommended)));
+        println!("{t} 1.20.1: {} versions, first {:?}", l.len(), l.first().map(|x| (&x.version, x.recommended)));
     }
     for mc in ["1.21.1", "1.21.4"] {
         let l = meta::loader_versions(&ctx, "neoforge", mc).await.unwrap();
-        println!("neoforge {mc}: {} wersji, pierwsza {:?}", l.len(), l.first().map(|x| &x.version));
+        println!("neoforge {mc}: {} versions, first {:?}", l.len(), l.first().map(|x| &x.version));
     }
     let inst = modpack::create_instance(&ctx, &store, "Real Test", "1.20.1", Some(("fabric".into(), String::new())), None).await.expect("create");
-    println!("instancja: {} loader {:?}", inst.id, inst.loader);
+    println!("instance: {} loader {:?}", inst.id, inst.loader);
 
     let (cards, total) = providers::search(&ctx, "", &providers::Search { source: "modrinth", kind: "mod", query: "sodium", offset: 0, limit: 5, mc: Some("1.20.1"), loader: Some("fabric"), sort: "popular" }).await.unwrap();
-    println!("szukaj sodium: {total} wyników, pierwszy {}", cards[0].name);
+    println!("search sodium: {total} results, first {}", cards[0].name);
     let r = mods::add(&ctx, &store, &inst.id, &mods::AddReq { source: "modrinth".into(), kind: "mod".into(), project_id: cards[0].id.clone(), version_id: None }).await.expect("add");
-    println!("dodano {:?}, zależności {:?}, błędy {}", r.added, r.deps, r.failures.len());
+    println!("added {:?}, dependencies {:?}, errors {}", r.added, r.deps, r.failures.len());
     let (cards, _) = providers::search(&ctx, "", &providers::Search { source: "modrinth", kind: "shader", query: "complementary", offset: 0, limit: 3, mc: Some("1.20.1"), loader: None, sort: "popular" }).await.unwrap();
     let r = mods::add(&ctx, &store, &inst.id, &mods::AddReq { source: "modrinth".into(), kind: "shader".into(), project_id: cards[0].id.clone(), version_id: None }).await.expect("add shader");
     println!("shader {:?}", r.added);
@@ -41,14 +41,14 @@ async fn real_create_add_verify() {
         println!("  [{}] {} {} ({}) enabled={} dep={}", row.kind, row.name, row.version, row.file_name, row.enabled, row.dep);
     }
     let out = verify::verify_instance(&ctx, &store, &inst.id).await.expect("verify");
-    println!("weryfikacja: sprawdzono {}, naprawiono {}, błędy {}", out.checked, out.repaired, out.failures.len());
+    println!("verification: checked {}, repaired {}, errors {}", out.checked, out.repaired, out.failures.len());
     assert!(out.failures.is_empty());
 
-    // paczka Modrinth
+    // Modrinth pack
     let (packs, _) = providers::search(&ctx, "", &providers::Search { source: "modrinth", kind: "modpack", query: "fabulously optimized", offset: 0, limit: 3, mc: None, loader: None, sort: "popular" }).await.unwrap();
-    println!("paczka: {}", packs[0].name);
+    println!("pack: {}", packs[0].name);
     let res = modpack::install_pack(&ctx, &store, modpack::PackReq { source: "modrinth".into(), project_id: packs[0].id.clone(), version_id: String::new(), name: None }).await.expect("mrpack");
-    println!("zainstalowano {} (mc {}, loader {:?}), błędy {}", res.instance.name, res.instance.mc_version, res.instance.loader, res.failures.len());
+    println!("installed {} (mc {}, loader {:?}), errors {}", res.instance.name, res.instance.mc_version, res.instance.loader, res.failures.len());
     let rows = mods::list(&ctx, &res.instance.id);
-    println!("pliki: {}; przykład: {:?}", rows.len(), rows.iter().take(3).map(|r| &r.name).collect::<Vec<_>>());
+    println!("files: {}; example: {:?}", rows.len(), rows.iter().take(3).map(|r| &r.name).collect::<Vec<_>>());
 }

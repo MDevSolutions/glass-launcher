@@ -1,5 +1,5 @@
-//! Eksport i import instancji: własny ZIP (Glass), `.mrpack` (Modrinth), paczka CurseForge `.zip`, instancje Prism/MultiMC.
-//! Wszystko dzieje się lokalnie; wyeksportowane pliki trafiają do `data/exports/`, a do importu służy `data/import/`.
+//! Instance export and import: own ZIP (Glass), `.mrpack` (Modrinth), CurseForge `.zip` pack, Prism/MultiMC instances.
+//! Everything happens locally; exported files go to `data/exports/` and `data/import/` is used for importing.
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -29,7 +29,7 @@ pub fn import_dir(ctx: &Ctx) -> PathBuf {
 fn file_safe(s: &str) -> String {
     let t: String = s.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' || c == '.' { c } else { '_' }).collect();
     let t = t.trim().trim_matches('.').to_string();
-    if t.is_empty() { "instancja".into() } else { t.chars().take(60).collect() }
+    if t.is_empty() { "instance".into() } else { t.chars().take(60).collect() }
 }
 
 fn walk(base: &Path, dir: &Path, out: &mut Vec<(PathBuf, String)>) {
@@ -63,7 +63,7 @@ fn add_file(zw: &mut zip::ZipWriter<std::io::BufWriter<fs::File>>, name: &str, s
     Ok(())
 }
 
-/// Czy plik z blokady można pobrać ponownie (wtedy w lekkim eksporcie nie trzeba go dołączać).
+/// Whether a lock-file entry can be downloaded again (then a light export does not need to include it).
 fn redownloadable(e: &LockEntry) -> bool {
     e.source != "file" && (e.url.is_some() || !e.urls.is_empty() || e.file_id > 0)
 }
@@ -76,7 +76,7 @@ pub struct Exported {
     pub files: u32,
 }
 
-/// Eksport (blokująco). `format`: "glass" | "mrpack". `light`: bez plików, które da się pobrać z internetu.
+/// Export (blocking). `format`: "glass" | "mrpack". `light`: without files that can be downloaded from the internet.
 pub fn export_blocking(ctx: &Ctx, store: &Store, id: &str, format: &str, light: bool, saves: bool) -> Result<Exported> {
     let inst = store.get_instance(id)?;
     let lock = modpack::load_lock(ctx, id).unwrap_or_default();
@@ -140,14 +140,14 @@ pub fn export_blocking(ctx: &Ctx, store: &Store, id: &str, format: &str, light: 
                 };
                 deps.insert(k.into(), json!(l.version));
             }
-            let idx = json!({"formatVersion": 1, "game": "minecraft", "versionId": if inst.pack_version.is_empty() { "1.0.0".to_string() } else { inst.pack_version.clone() }, "name": inst.name, "summary": "Wyeksportowano z Glass Launcher", "dependencies": deps, "files": index_files});
+            let idx = json!({"formatVersion": 1, "game": "minecraft", "versionId": if inst.pack_version.is_empty() { "1.0.0".to_string() } else { inst.pack_version.clone() }, "name": inst.name, "summary": "Exported from Glass Launcher", "dependencies": deps, "files": index_files});
             zw.start_file("modrinth.index.json", defl)?;
             zw.write_all(&serde_json::to_vec_pretty(&idx)?)?;
             for (i, f) in over.iter().enumerate() {
                 add_file(&mut zw, &format!("overrides/{}", f.1), &f.0, &mut buf)?;
                 count += 1;
                 if i % 20 == 0 {
-                    ctx.report(i as f64 / total as f64, "Pakowanie…");
+                    ctx.report(i as f64 / total as f64, "Packing…");
                 }
             }
             count += idx["files"].as_array().map(|a| a.len() as u32).unwrap_or(0);
@@ -171,7 +171,7 @@ pub fn export_blocking(ctx: &Ctx, store: &Store, id: &str, format: &str, light: 
                 add_file(&mut zw, &format!("game/{}", f.1), &f.0, &mut buf)?;
                 count += 1;
                 if i % 20 == 0 {
-                    ctx.report(i as f64 / total as f64, "Pakowanie…");
+                    ctx.report(i as f64 / total as f64, "Packing…");
                 }
             }
         }
@@ -182,7 +182,7 @@ pub fn export_blocking(ctx: &Ctx, store: &Store, id: &str, format: &str, light: 
         Ok(n) => {
             fs::rename(&tmp, &out)?;
             let size = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
-            linfo!("Wyeksportowano „{}” → {} ({} B, {} plików)", inst.name, out.display(), size, n);
+            linfo!("Exported \"{}\" → {} ({} B, {} files)", inst.name, out.display(), size, n);
             Ok(Exported { path: out.to_string_lossy().into(), size, files: n })
         }
         Err(e) => {
@@ -234,10 +234,10 @@ fn kind_of(p: &Path) -> Option<(&'static str, String)> {
 
 fn label(kind: &str) -> &'static str {
     match kind {
-        "glass" => "Eksport Glass",
-        "mrpack" => "Paczka Modrinth (.mrpack)",
-        "curseforge" => "Paczka CurseForge (.zip)",
-        _ => "Instancja Prism / MultiMC",
+        "glass" => "Glass export",
+        "mrpack" => "Modrinth pack (.mrpack)",
+        "curseforge" => "CurseForge pack (.zip)",
+        _ => "Prism / MultiMC instance",
     }
 }
 
@@ -264,10 +264,10 @@ pub fn scan(ctx: &Ctx) -> Vec<Candidate> {
 pub async fn import(ctx: &Ctx, store: &Store, path: &str) -> Result<Instance> {
     let p = PathBuf::from(path);
     if !p.exists() {
-        return Err(Error::msg(format!("Nie znaleziono: {path}")));
+        return Err(Error::msg(format!("Not found: {path}")));
     }
-    let (kind, name) = kind_of(&p).ok_or_else(|| Error::msg("To nie wygląda na instancję ani paczkę, którą umiem zaimportować (obsługuję: eksport Glass, .mrpack, paczkę CurseForge .zip i instancję Prism/MultiMC)."))?;
-    linfo!("Import: {kind} „{name}” z {}", p.display());
+    let (kind, name) = kind_of(&p).ok_or_else(|| Error::msg("This does not look like an instance or pack I can import (supported: Glass export, .mrpack, CurseForge .zip pack and Prism/MultiMC instance)."))?;
+    linfo!("Import: {kind} \"{name}\" from {}", p.display());
     match kind {
         "glass" => import_glass(ctx, store, &p).await,
         "prism" => import_prism(ctx, store, &p, &name).await,
@@ -301,7 +301,7 @@ async fn import_glass(ctx: &Ctx, store: &Store, p: &Path) -> Result<Instance> {
             tokio::task::spawn_blocking(move || modpack::copy_dir(&src, &dst, &c)).await??;
         }
         inst.id = id.clone();
-        // plik pochodzi z zewnątrz: nigdy nie przejmujemy komend, własnej Javy ani zmiennych środowiskowych
+        // the file comes from outside: we never adopt commands, a custom Java or environment variables
         inst.java_path.clear();
         inst.env.clear();
         inst.pre_launch.clear();
@@ -328,7 +328,7 @@ async fn import_glass(ctx: &Ctx, store: &Store, p: &Path) -> Result<Instance> {
     .await;
     let _ = fs::remove_dir_all(&tmp);
     if res.is_err() {
-        // posprzątaj niedokończoną instancję
+        // clean up the unfinished instance
         if let Ok(rd) = fs::read_dir(&ctx.paths.instances) {
             for e in rd.flatten() {
                 if !e.path().join("instance.json").exists() {
@@ -354,7 +354,7 @@ async fn import_pack_zip(ctx: &Ctx, store: &Store, p: &Path, name: &str, mr: boo
             let mut lock = vec![];
             for f in &plan.files {
                 if !modpack::safe_rel(&f.path) {
-                    return Err(Error::msg(format!("Paczka zawiera niebezpieczną ścieżkę pliku: {}", f.path)));
+                    return Err(Error::msg(format!("The pack contains an unsafe file path: {}", f.path)));
                 }
                 let norm = f.path.replace('\\', "/");
                 let (folder, file_name) = norm.rsplit_once('/').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((String::new(), norm.clone()));
@@ -364,7 +364,7 @@ async fn import_pack_zip(ctx: &Ctx, store: &Store, p: &Path, name: &str, mr: boo
             (plan.mc, plan.loader, lock, vec![], vec!["overrides", "client-overrides"])
         } else {
             let m = rd_json(&tmp.join("manifest.json"))?;
-            let mc = m["minecraft"]["version"].as_str().ok_or_else(|| Error::msg("Manifest nie zawiera wersji Minecrafta."))?.to_string();
+            let mc = m["minecraft"]["version"].as_str().ok_or_else(|| Error::msg("The manifest does not contain a Minecraft version."))?.to_string();
             let arr = m["minecraft"]["modLoaders"].as_array().cloned().unwrap_or_default();
             let entry = arr.iter().find(|l| l["primary"].as_bool().unwrap_or(false)).or(arr.first());
             let loader = match entry.and_then(|l| l["id"].as_str()) {
@@ -395,7 +395,7 @@ async fn import_pack_zip(ctx: &Ctx, store: &Store, p: &Path, name: &str, mr: boo
 }
 
 async fn import_prism(ctx: &Ctx, store: &Store, p: &Path, name: &str) -> Result<Instance> {
-    let pack = rd_json(&p.join("mmc-pack.json")).map_err(|_| Error::msg("Brak pliku mmc-pack.json – nie wiem, jaka to wersja Minecrafta."))?;
+    let pack = rd_json(&p.join("mmc-pack.json")).map_err(|_| Error::msg("Missing mmc-pack.json – cannot tell which Minecraft version this is."))?;
     let mut mc = String::new();
     let mut loader: Option<(String, String)> = None;
     for c in pack["components"].as_array().cloned().unwrap_or_default() {
@@ -410,16 +410,16 @@ async fn import_prism(ctx: &Ctx, store: &Store, p: &Path, name: &str) -> Result<
         }
     }
     if mc.is_empty() {
-        return Err(Error::msg("Nie udało się odczytać wersji Minecrafta z tej instancji."));
+        return Err(Error::msg("Could not read the Minecraft version from this instance."));
     }
-    let src = ["minecraft", ".minecraft"].iter().map(|d| p.join(d)).find(|d| d.is_dir()).ok_or_else(|| Error::msg("Nie znaleziono folderu gry (minecraft) w tej instancji."))?;
+    let src = ["minecraft", ".minecraft"].iter().map(|d| p.join(d)).find(|d| d.is_dir()).ok_or_else(|| Error::msg("Game folder (minecraft) not found in this instance."))?;
     let id = store.unique_instance_id(name, chrono::Utc::now().timestamp() as u64);
     let game = ctx.paths.game_dir(&id);
     let res = async {
         fs::create_dir_all(&game)?;
         let v = modpack::verifier(ctx);
         let rt = modpack::prepare_runtime(&ctx.sub(0.0, 0.55), &v, &mc, &loader).await?;
-        ctx.report(0.55, "Kopiowanie plików…");
+        ctx.report(0.55, "Copying files…");
         let mut names: Vec<&str> = DIRS.to_vec();
         names.push("saves");
         for d in names.iter().chain(FILES.iter()) {
@@ -431,8 +431,8 @@ async fn import_prism(ctx: &Ctx, store: &Store, p: &Path, name: &str) -> Result<
                 fs::copy(&s, game.join(d))?;
             }
         }
-        // rozpoznaj mody po sumach SHA1 (nazwy, ikony, możliwość aktualizacji)
-        ctx.report(0.85, "Rozpoznawanie modów…");
+        // recognise mods by SHA1 hashes (names, icons, updatability)
+        ctx.report(0.85, "Recognising mods…");
         let mut lock: Vec<LockEntry> = vec![];
         for folder in crate::mods::FOLDERS {
             let dir = game.join(folder);

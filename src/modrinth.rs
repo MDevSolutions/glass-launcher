@@ -1,4 +1,4 @@
-//! Klient API Modrinth (v2): wyszukiwanie, wersje projektów, pliki `.mrpack`.
+//! Modrinth API (v2) client: search, project versions, `.mrpack` files.
 use serde_json::{json, Value};
 
 use crate::ctx::Ctx;
@@ -14,7 +14,7 @@ pub fn project_type_for(kind: &str) -> &'static str {
         "modpack" => "modpack",
         "resourcepack" => "resourcepack",
         "shader" => "shader",
-        _ => "mod", // mody i datapacki (te drugie wyróżnia kategoria)
+        _ => "mod", // mods and datapacks (the latter is told apart by category)
     }
 }
 
@@ -83,7 +83,7 @@ pub fn ver_from(v: &Value) -> Ver {
     }
 }
 
-/// Loadery Modrinth zgodne z loaderem instancji (Quilt uruchamia też mody Fabric).
+/// Modrinth loaders compatible with the instance loader (Quilt also runs Fabric mods).
 pub fn loader_filter(kind: &str, loader: Option<&str>) -> Vec<String> {
     match (kind, loader) {
         ("mod", Some("quilt")) => vec!["quilt".into(), "fabric".into()],
@@ -132,7 +132,7 @@ pub async fn search(ctx: &Ctx, kind: &str, query: &str, offset: u32, limit: u32,
 pub async fn project(ctx: &Ctx, id_or_slug: &str) -> Result<Card> {
     let url = format!("{}/project/{}", ctx.ep.modrinth_api, id_or_slug);
     let r = ctx.http.get_json(ctx, &url, &[]).await.map_err(|e| match &e {
-        Error::Msg(m) if m.contains("404") => Error::msg(format!("Nie znaleziono projektu „{id_or_slug}” w Modrinth.")),
+        Error::Msg(m) if m.contains("404") => Error::msg(format!("Project “{id_or_slug}” was not found on Modrinth.")),
         _ => e,
     })?;
     let mut c = card_from(&r);
@@ -188,7 +188,7 @@ pub async fn version(ctx: &Ctx, version_id: &str) -> Result<Ver> {
     Ok(ver_from(&r))
 }
 
-/// Jeden plik z `modrinth.index.json`.
+/// A single file from `modrinth.index.json`.
 #[derive(Debug, Clone)]
 pub struct MrFile {
     pub path: String,
@@ -207,7 +207,7 @@ pub struct MrPlan {
 
 pub fn parse_index(v: &Value) -> Result<MrPlan> {
     let deps = &v["dependencies"];
-    let mc = deps["minecraft"].as_str().ok_or_else(|| Error::msg("Paczka Modrinth nie podaje wersji Minecrafta."))?.to_string();
+    let mc = deps["minecraft"].as_str().ok_or_else(|| Error::msg("The Modrinth pack does not specify a Minecraft version."))?.to_string();
     let mut loader = None;
     for (key, ty) in [("fabric-loader", "fabric"), ("quilt-loader", "quilt"), ("neoforge", "neoforge"), ("forge", "forge")] {
         if let Some(ver) = deps[key].as_str() {

@@ -1,5 +1,5 @@
-//! Aktualizacje: nowa wersja paczki (z podglądem zmian) oraz aktualizacja pojedynczych modów.
-//! Przed każdą zmianą powstaje migawka, więc wszystko można cofnąć.
+//! Updates: a new pack version (with a preview of changes) and updates of individual mods.
+//! A snapshot is taken before every change, so everything can be undone.
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -28,7 +28,7 @@ fn is_content(e: &LockEntry) -> bool {
     matches!(e.folder.as_str(), "mods" | "shaderpacks" | "resourcepacks" | "datapacks")
 }
 
-// ───────────────────────── mody ─────────────────────────
+// ───────────────────────── mods ─────────────────────────
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -72,8 +72,8 @@ pub async fn check_mods(ctx: &Ctx, store: &Store, id: &str) -> Result<Vec<ModUpd
         changelog: v.changelog.clone(),
         ver: v.clone(),
     };
-    // Modrinth – jedno zapytanie po sumach SHA1 (osobno mody i dodatki, bo inny filtr loadera)
-    ctx.report(0.05, "Sprawdzanie aktualizacji (Modrinth)…");
+    // Modrinth – one query by SHA1 hashes (mods and add-ons separately, because the loader filter differs)
+    ctx.report(0.05, "Checking for updates (Modrinth)…");
     for is_mod in [true, false] {
         let group: Vec<&LockEntry> = lock.iter().filter(|e| is_content(e) && is_mr(e) && (e.folder == "mods") == is_mod).collect();
         if group.is_empty() || (is_mod && loader.is_none()) {
@@ -97,13 +97,13 @@ pub async fn check_mods(ctx: &Ctx, store: &Store, id: &str) -> Result<Vec<ModUpd
                 }
             }
             Err(e) if e.is_cancelled() => return Err(e),
-            Err(e) => lwarn!("Nie udało się sprawdzić aktualizacji w Modrinth: {}", e.detail()),
+            Err(e) => lwarn!("Could not check for updates on Modrinth: {}", e.detail()),
         }
     }
-    // CurseForge – po jednym zapytaniu na projekt
+    // CurseForge – one query per project
     let cf_items: Vec<LockEntry> = lock.iter().filter(|e| is_content(e) && e.project_id > 0 && e.file_id > 0 && !is_mr(e) && e.source != "file" && e.source != "modrinth").cloned().collect();
     if !cf_items.is_empty() && !cf_key.is_empty() {
-        ctx.report(0.4, "Sprawdzanie aktualizacji (CurseForge)…");
+        ctx.report(0.4, "Checking for updates (CurseForge)…");
         let res: std::sync::Mutex<Vec<ModUpdate>> = std::sync::Mutex::new(vec![]);
         let done = std::sync::atomic::AtomicUsize::new(0);
         let total = cf_items.len();
@@ -126,10 +126,10 @@ pub async fn check_mods(ctx: &Ctx, store: &Store, id: &str) -> Result<Vec<ModUpd
                         }
                     }
                     Err(er) if er.is_cancelled() => return Err(er),
-                    Err(er) => lwarn!("Aktualizacje: nie udało się sprawdzić „{}”: {}", e.name, er.detail()),
+                    Err(er) => lwarn!("Updates: could not check “{}”: {}", e.name, er.detail()),
                 }
                 let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                ctx.report(0.4 + 0.55 * n as f64 / total as f64, "Sprawdzanie aktualizacji (CurseForge)…");
+                ctx.report(0.4 + 0.55 * n as f64 / total as f64, "Checking for updates (CurseForge)…");
                 Ok(())
             }
         })
@@ -137,8 +137,8 @@ pub async fn check_mods(ctx: &Ctx, store: &Store, id: &str) -> Result<Vec<ModUpd
         out.extend(res.into_inner().unwrap());
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    linfo!("Aktualizacje modów w „{}”: {} dostępnych.", inst.name, out.len());
-    ctx.report(1.0, "Gotowe");
+    linfo!("Mod updates in “{}”: {} available.", inst.name, out.len());
+    ctx.report(1.0, "Done");
     Ok(out)
 }
 
@@ -148,16 +148,16 @@ pub struct ModApply {
     pub snapshot: Option<String>,
 }
 
-/// Aktualizuje wskazane pliki (puste `only` = wszystkie dostępne aktualizacje).
+/// Updates the given files (empty `only` = all available updates).
 pub async fn apply_mods(ctx: &Ctx, store: &Store, id: &str, only: &[String]) -> Result<ModApply> {
     let list = check_mods(&ctx.sub(0.0, 0.3), store, id).await?;
     let list: Vec<ModUpdate> = list.into_iter().filter(|u| only.is_empty() || only.contains(&u.file_name)).collect();
     if list.is_empty() {
-        ctx.report(1.0, "Wszystko jest aktualne");
+        ctx.report(1.0, "Everything is up to date");
         return Ok(ModApply { updated: vec![], failures: vec![], snapshot: None });
     }
-    ctx.report(0.3, "Zapisywanie migawki przed aktualizacją…");
-    let snap = crate::snapshot::create_blocking(&ctx.sub(0.3, 0.45), id, &format!("Przed aktualizacją modów ({})", list.len()), false).map(|s| s.id).ok();
+    ctx.report(0.3, "Saving a snapshot before updating…");
+    let snap = crate::snapshot::create_blocking(&ctx.sub(0.3, 0.45), id, &format!("Before mod update ({})", list.len()), false).map(|s| s.id).ok();
     let mut lock = modpack::load_lock(ctx, id).unwrap_or_default();
     let game = ctx.paths.game_dir(id);
     let mut news: Vec<(usize, LockEntry)> = vec![];
@@ -186,7 +186,7 @@ pub async fn apply_mods(ctx: &Ctx, store: &Store, id: &str, only: &[String]) -> 
     let mut updated = vec![];
     for (i, n) in news {
         if failed.contains(&n.name) {
-            // nowy plik się nie pobrał – zostaje stary
+            // the new file failed to download – the old one stays
             let _ = std::fs::remove_file(game.join(&n.folder).join(n.disk_name()));
             continue;
         }
@@ -198,12 +198,12 @@ pub async fn apply_mods(ctx: &Ctx, store: &Store, id: &str, only: &[String]) -> 
         lock[i] = n;
     }
     modpack::save_lock(ctx, id, &lock)?;
-    linfo!("Zaktualizowano {} plików w {id}, błędy: {}.", updated.len(), failures.len());
-    ctx.report(1.0, "Gotowe!");
+    linfo!("Updated {} files in {id}, errors: {}.", updated.len(), failures.len());
+    ctx.report(1.0, "Done!");
     Ok(ModApply { updated, failures, snapshot: snap })
 }
 
-// ───────────────────────── paczka ─────────────────────────
+// ───────────────────────── pack ─────────────────────────
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -300,19 +300,19 @@ async fn fetch_new(ctx: &Ctx, store: &Store, inst: &Instance, version_id: &str, 
     tokio::fs::create_dir_all(tmp_dir).await?;
     if let Some(mr) = inst.mr.as_ref().filter(|_| inst.origin == "modrinth") {
         let ver = modrinth::version(ctx, version_id).await?;
-        let url = ver.url.clone().ok_or_else(|| Error::msg("Ta wersja paczki nie ma pliku do pobrania."))?;
+        let url = ver.url.clone().ok_or_else(|| Error::msg("This pack version has no file to download."))?;
         modpack::download_archive(&ctx.sub(0.0, 0.3), &[url], &zip, ver.size).await?;
         modpack::extract_archive(ctx, &zip, &ex).await?;
         let ip = ex.join("modrinth.index.json");
         if !ip.exists() {
-            return Err(Error::msg("Plik nie zawiera modrinth.index.json."));
+            return Err(Error::msg("The file has no modrinth.index.json."));
         }
         let index: Value = serde_json::from_str(tokio::fs::read_to_string(&ip).await?.trim_start_matches('\u{feff}'))?;
         let plan = modrinth::parse_index(&index)?;
         let mut lock = vec![];
         for f in &plan.files {
             if !modpack::safe_rel(&f.path) {
-                return Err(Error::msg(format!("Paczka zawiera niebezpieczną ścieżkę pliku: {}", f.path)));
+                return Err(Error::msg(format!("The pack contains an unsafe file path: {}", f.path)));
             }
             let norm = f.path.replace('\\', "/");
             let (folder, file_name) = norm.rsplit_once('/').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((String::new(), norm.clone()));
@@ -331,8 +331,8 @@ async fn fetch_new(ctx: &Ctx, store: &Store, inst: &Instance, version_id: &str, 
         crate::mods::enrich_modrinth(&ctx.sub(0.3, 0.4), &mut lock).await;
         Ok(NewPack { mc: plan.mc, loader: plan.loader, lock, failures: vec![], overrides: vec!["overrides", "client-overrides"], name: ver.name.clone(), cf: None, cf_pairs: vec![], mr: Some(MrRef { project_id: mr.project_id.clone(), version_id: ver.id, url: mr.url.clone() }) })
     } else {
-        let cf_ref = inst.cf.as_ref().ok_or_else(|| Error::msg("Ta instancja nie pochodzi z paczki."))?;
-        let file_id: u64 = version_id.parse().map_err(|_| Error::msg("Nieprawidłowy identyfikator wersji."))?;
+        let cf_ref = inst.cf.as_ref().ok_or_else(|| Error::msg("This instance does not come from a pack."))?;
+        let file_id: u64 = version_id.parse().map_err(|_| Error::msg("Invalid version identifier."))?;
         let key = store.load_config().curseforge_api_key;
         let cf = CurseForge::new(&key);
         let file = cf.get_file(ctx, cf_ref.project_id, file_id).await?;
@@ -346,10 +346,10 @@ async fn fetch_new(ctx: &Ctx, store: &Store, inst: &Instance, version_id: &str, 
         modpack::extract_archive(ctx, &zip, &ex).await?;
         let mp = ex.join("manifest.json");
         if !mp.exists() {
-            return Err(Error::msg("Plik nie zawiera manifest.json."));
+            return Err(Error::msg("The file has no manifest.json."));
         }
         let manifest: Value = serde_json::from_str(tokio::fs::read_to_string(&mp).await?.trim_start_matches('\u{feff}'))?;
-        let mc = manifest["minecraft"]["version"].as_str().ok_or_else(|| Error::msg("Manifest nie zawiera wersji Minecrafta."))?.to_string();
+        let mc = manifest["minecraft"]["version"].as_str().ok_or_else(|| Error::msg("The manifest has no Minecraft version."))?.to_string();
         let arr = manifest["minecraft"]["modLoaders"].as_array().cloned().unwrap_or_default();
         let entry = arr.iter().find(|l| l["primary"].as_bool().unwrap_or(false)).or(arr.first());
         let loader = match entry.and_then(|l| l["id"].as_str()) {
@@ -364,7 +364,7 @@ async fn fetch_new(ctx: &Ctx, store: &Store, inst: &Instance, version_id: &str, 
         };
         let ov_name = manifest["overrides"].as_str().unwrap_or("overrides").to_string();
         if ov_name != ov && ex.join(&ov_name).exists() {
-            // nietypowa nazwa folderu – przenieś pod standardową nazwę
+            // unusual folder name – move it to the standard name
             let _ = std::fs::rename(ex.join(&ov_name), ex.join(ov));
         }
         Ok(NewPack { mc, loader, lock, failures, overrides: vec![ov], name: file.name.clone(), cf: Some((cf_ref.project_id, file.id)), cf_pairs: pairs, mr: None })
@@ -395,7 +395,7 @@ fn brief(e: &LockEntry) -> String {
     }
 }
 
-/// Porównuje obecne mody z nową wersją paczki; przy `apply` wprowadza zmiany (po zrobieniu migawki).
+/// Compares current mods with the new pack version; with `apply` it makes the changes (after taking a snapshot).
 pub async fn update_pack(ctx: &Ctx, store: &Store, id: &str, version_id: &str, apply: bool, overwrite_config: bool) -> Result<PackDiff> {
     let inst = store.get_instance(id)?;
     let tmp = ctx.paths.tmp.join(format!("upd-{id}"));
@@ -405,8 +405,8 @@ pub async fn update_pack(ctx: &Ctx, store: &Store, id: &str, version_id: &str, a
     res
 }
 
-/// Klucze plików należących do paczki (a nie dodanych przez gracza). Zapisane w `pack-owned.json`;
-/// dla starszych instancji wyliczane z ORYGINALNEJ wersji paczki. `None` = nie da się ustalić (nic nie usuwamy).
+/// Keys of files that belong to the pack (not added by the player). Stored in `pack-owned.json`;
+/// for older instances computed from the ORIGINAL pack version. `None` = cannot be determined (nothing is removed).
 async fn owned_set(ctx: &Ctx, store: &Store, inst: &Instance, tmp: &Path) -> Option<HashSet<String>> {
     let f = ctx.paths.instance_dir(&inst.id).join("pack-owned.json");
     if let Ok(t) = std::fs::read_to_string(&f) {
@@ -430,7 +430,7 @@ async fn owned_set(ctx: &Ctx, store: &Store, inst: &Instance, tmp: &Path) -> Opt
             Some(set)
         }
         Err(e) => {
-            lwarn!("Nie udało się ustalić, które pliki należą do paczki ({}). Nic nie zostanie usunięte automatycznie.", e.detail());
+            lwarn!("Could not determine which files belong to the pack ({}). Nothing will be removed automatically.", e.detail());
             None
         }
     }
@@ -449,7 +449,7 @@ async fn update_inner(ctx: &Ctx, store: &Store, mut inst: Instance, version_id: 
     let np = fetch_new(&ctx.sub(0.0, 0.4), store, &inst, version_id, tmp).await?;
     let old = modpack::load_lock(ctx, &id).unwrap_or_default();
     let owned = owned_set(ctx, store, &inst, tmp).await;
-    // plik jest „gracza”, gdy ma flagę user albo nie należy do oryginalnej paczki (lub nie umiemy tego ustalić)
+    // a file is the player's when it has the user flag or does not belong to the original pack (or we cannot tell)
     let is_user = |o: &LockEntry| o.user || owned.as_ref().map(|s| !s.contains(&key(o))).unwrap_or(true);
     let new_keys: HashMap<String, &LockEntry> = np.lock.iter().map(|e| (key(e), e)).collect();
     let old_keys: HashMap<String, &LockEntry> = old.iter().map(|e| (key(e), e)).collect();
@@ -472,15 +472,15 @@ async fn update_inner(ctx: &Ctx, store: &Store, mut inst: Instance, version_id: 
         l.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     }
     if !apply {
-        ctx.report(1.0, "Gotowe");
+        ctx.report(1.0, "Done");
         return Ok(diff);
     }
 
-    ctx.report(0.42, "Zapisywanie migawki przed aktualizacją…");
-    let snap = crate::snapshot::create_blocking(&ctx.sub(0.42, 0.55), &id, &format!("Przed aktualizacją paczki do {}", np.name), false)?;
+    ctx.report(0.42, "Saving a snapshot before updating…");
+    let snap = crate::snapshot::create_blocking(&ctx.sub(0.42, 0.55), &id, &format!("Before pack update to {}", np.name), false)?;
     diff.snapshot = Some(snap.id);
 
-    // środowisko (gdy zmienił się Minecraft/loader)
+    // environment (when Minecraft/loader changed)
     let v = modpack::verifier(ctx);
     let same_env = np.mc == inst.mc_version && inst.loader.as_ref().map(|l| (l.kind.clone(), l.version.clone())) == np.loader;
     if !same_env {
@@ -490,7 +490,7 @@ async fn update_inner(ctx: &Ctx, store: &Store, mut inst: Instance, version_id: 
         inst.mc_version = np.mc.clone();
         inst.loader = np.loader.clone().map(|(kind, version)| LoaderRef { kind, version });
     }
-    // nowa blokada = nowa paczka + mody gracza; zachowaj stan włączenia
+    // new lock = new pack + player mods; keep the enabled state
     let game = ctx.paths.game_dir(&id);
     let mut lock: Vec<LockEntry> = np.lock.clone();
     for e in lock.iter_mut() {
@@ -504,7 +504,7 @@ async fn update_inner(ctx: &Ctx, store: &Store, mut inst: Instance, version_id: 
             lock.push(o.clone());
         }
     }
-    // usuń pliki, których już nie ma w paczce lub które zmieniły nazwę
+    // remove files that are no longer in the pack or were renamed
     for o in &old {
         if is_user(o) {
             continue;
@@ -522,13 +522,13 @@ async fn update_inner(ctx: &Ctx, store: &Store, mut inst: Instance, version_id: 
     diff.failures.extend(f2);
     modpack::save_lock(ctx, &id, &lock)?;
     save_owned(ctx, &id, &np.lock.iter().map(key).collect());
-    ctx.report(0.95, "Aktualizowanie konfiguracji…");
+    ctx.report(0.95, "Updating config files…");
     for name in &np.overrides {
         let o = tmp.join("x").join(name);
         if o.exists() {
             let (o2, g2) = (o.clone(), game.clone());
             let n = tokio::task::spawn_blocking(move || copy_missing(&o2, &g2, overwrite_config)).await??;
-            linfo!("Konfiguracja paczki: skopiowano {n} plików (nadpisywanie: {overwrite_config}).");
+            linfo!("Pack config: copied {n} files (overwrite: {overwrite_config}).");
         }
     }
     inst.pack_version = np.name.clone();
@@ -543,7 +543,7 @@ async fn update_inner(ctx: &Ctx, store: &Store, mut inst: Instance, version_id: 
     }
     store.save_instance(&inst)?;
     diff.applied = true;
-    linfo!("Zaktualizowano paczkę „{}” do {} (+{} −{} ↑{}).", inst.name, np.name, diff.added.len(), diff.removed.len(), diff.updated.len());
-    ctx.report(1.0, "Gotowe!");
+    linfo!("Updated pack “{}” to {} (+{} −{} ↑{}).", inst.name, np.name, diff.added.len(), diff.removed.len(), diff.updated.len());
+    ctx.report(1.0, "Done!");
     Ok(diff)
 }

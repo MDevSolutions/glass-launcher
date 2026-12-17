@@ -1,4 +1,4 @@
-//! Listy wersji Minecrafta i loaderów (do kreatora własnych instancji).
+//! Minecraft and loader version lists (for the custom instance wizard).
 use serde::Serialize;
 use serde_json::Value;
 
@@ -59,7 +59,7 @@ fn neo_prefix(mc: &str) -> Option<String> {
     Some(format!("{major}.{minor}."))
 }
 
-/// Wersje loadera dla danej wersji gry, najlepsze (stabilne, najnowsze) pierwsze.
+/// Loader versions for a given game version, best (stable, newest) first.
 pub async fn loader_versions(ctx: &Ctx, ty: &str, mc: &str) -> Result<Vec<LoaderVer>> {
     let mut out: Vec<LoaderVer> = vec![];
     match ty {
@@ -98,7 +98,7 @@ pub async fn loader_versions(ctx: &Ctx, ty: &str, mc: &str) -> Result<Vec<Loader
                 }
             }
             if list.is_empty() {
-                // 1.20.1 miało osobny artefakt „forge” pod namespace NeoForged
+                // 1.20.1 had a separate “forge” artifact under the NeoForged namespace
                 if let Ok(r) = ctx.http.get_json(ctx, &ctx.ep.neoforge_legacy_versions, &[]).await {
                     list.extend(r["versions"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter_map(|v| v.strip_prefix(&legacy_prefix)).map(String::from));
                 }
@@ -109,12 +109,12 @@ pub async fn loader_versions(ctx: &Ctx, ty: &str, mc: &str) -> Result<Vec<Loader
                 first.recommended = true;
             }
         }
-        other => return Err(Error::msg(format!("Nieznany loader: {other}"))),
+        other => return Err(Error::msg(format!("Unknown loader: {other}"))),
     }
     Ok(out)
 }
 
 pub async fn default_loader_version(ctx: &Ctx, ty: &str, mc: &str) -> Result<String> {
     let list = loader_versions(ctx, ty, mc).await?;
-    list.iter().find(|l| l.recommended).or_else(|| list.first()).map(|l| l.version.clone()).ok_or_else(|| Error::msg(format!("Brak wersji loadera {ty} dla Minecrafta {mc}.")))
+    list.iter().find(|l| l.recommended).or_else(|| list.first()).map(|l| l.version.clone()).ok_or_else(|| Error::msg(format!("No {ty} loader versions for Minecraft {mc}.")))
 }

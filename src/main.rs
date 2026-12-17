@@ -1,5 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
-//! Glass Launcher – powłoka okna (tao + wry/WebView2). Interfejs to te same pliki HTML/CSS/JS co w wersji Electron.
+//! Glass Launcher – window shell (tao + wry/WebView2). The UI is plain HTML/CSS/JS embedded in the executable.
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
@@ -41,8 +41,8 @@ const INIT_JS: &str = r#"
   Object.defineProperty(window, '__resolve', { value: (id, res) => { const p = pending.get(id); if (p) { pending.delete(id); p(res); } } });
   Object.defineProperty(window, '__emit', { value: (ev, payload) => { (handlers[ev] || []).slice().forEach((cb) => { try { cb(payload); } catch (e) { console.error(e); } }); } });
   Object.defineProperty(window, 'api', { value: Object.freeze({
-    invoke: (channel, arg) => { if (!CHANNELS.has(channel)) throw new Error('Niedozwolony kanał: ' + channel); return new Promise((resolve) => { const id = ++seq; pending.set(id, resolve); post({ id, ch: channel, arg: arg === undefined ? null : arg }); }); },
-    on: (event, cb) => { if (!EVENTS.has(event)) throw new Error('Niedozwolone zdarzenie: ' + event); (handlers[event] = handlers[event] || []).push(cb); return () => { handlers[event] = (handlers[event] || []).filter((x) => x !== cb); }; },
+    invoke: (channel, arg) => { if (!CHANNELS.has(channel)) throw new Error('Channel not allowed: ' + channel); return new Promise((resolve) => { const id = ++seq; pending.set(id, resolve); post({ id, ch: channel, arg: arg === undefined ? null : arg }); }); },
+    on: (event, cb) => { if (!EVENTS.has(event)) throw new Error('Event not allowed: ' + event); (handlers[event] = handlers[event] || []).push(cb); return () => { handlers[event] = (handlers[event] || []).filter((x) => x !== cb); }; },
     win: { minimize: () => post({ win: 'minimize' }), toggleMaximize: () => post({ win: 'toggle-max' }), close: () => post({ win: 'close' }) },
   }) });
   window.addEventListener('DOMContentLoaded', () => {
@@ -145,7 +145,7 @@ fn build_webview(window: &Window, builder: WebViewBuilder) -> wry::Result<WebVie
 }
 
 fn main() {
-    // po aktualizacji poprzedni proces jeszcze chwilę się zamyka (wspólny profil WebView2)
+    // after an update the previous process is still shutting down for a moment (shared WebView2 profile)
     if std::env::args().any(|a| a == "--updated") {
         std::thread::sleep(std::time::Duration::from_millis(1800));
     }
@@ -154,22 +154,22 @@ fn main() {
     }
     let paths = Arc::new(Paths::detect());
     if let Err(e) = paths.ensure() {
-        crash_log(&format!("Brak dostępu do folderu danych: {e}"));
-        error_box("Glass Launcher", &format!("Nie mogę zapisywać w folderze:\n{}\n\nRozpakuj launcher w miejscu, gdzie masz prawa zapisu (np. Pulpit lub Dokumenty) i nie uruchamiaj go z podglądu archiwum ZIP.\n\n{e}", paths.data.display()));
+        crash_log(&format!("No access to the data folder: {e}"));
+        error_box("Glass Launcher", &format!("Cannot write to the folder:\n{}\n\nPlace the launcher somewhere you have write access (e.g. Desktop or Documents) and do not run it from inside a ZIP archive preview.\n\n{e}", paths.data.display()));
         return;
     }
     logger::init(&paths.logs.join("launcher.log"));
     std::panic::set_hook(Box::new(|info| {
         let msg = format!("panic: {info}");
         crash_log(&msg);
-        error_box("Glass Launcher – błąd", &msg);
+        error_box("Glass Launcher – error", &msg);
     }));
 
-    // jedna instancja launchera naraz
+    // only one launcher instance at a time
     let lock_file = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(paths.data.join(".lock")).ok();
     if let Some(f) = &lock_file {
         if f.try_lock().is_err() {
-            error_box("Glass Launcher", "Launcher jest już uruchomiony.");
+            error_box("Glass Launcher", "The launcher is already running.");
             return;
         }
     }
@@ -178,7 +178,7 @@ fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy: EventLoopProxy<UserEvent> = event_loop.create_proxy();
 
-    // log → konsola w interfejsie
+    // log → console in the UI
     {
         let p = proxy.clone();
         logger::set_sink(Arc::new(move |line: &str| {
@@ -211,8 +211,8 @@ fn main() {
     let app = match App::new(paths.clone(), Endpoints::default(), hooks) {
         Ok(a) => a,
         Err(e) => {
-            crash_log(&format!("Nie udało się zainicjować aplikacji: {e}"));
-            error_box("Glass Launcher", &format!("Nie udało się zainicjować sieci:\n{e}"));
+            crash_log(&format!("Failed to initialize the application: {e}"));
+            error_box("Glass Launcher", &format!("Failed to initialize networking:\n{e}"));
             return;
         }
     };
@@ -228,10 +228,10 @@ fn main() {
 
     linfo!("=== Glass Launcher {} start ===", env!("CARGO_PKG_VERSION"));
     linfo!("System: {} {}, RAM {} MB", std::env::consts::OS, std::env::consts::ARCH, glass_launcher::app::total_ram_mb());
-    linfo!("Folder launchera: {}", paths.root.display());
-    linfo!("Folder danych: {}", paths.data.display());
-    linfo!("Plik dziennika: {}", logger::file_path().display());
-    linfo!("Klucz CurseForge: {}", if app.store.load_config().curseforge_api_key.is_empty() { "brak" } else { "ustawiony" });
+    linfo!("Launcher folder: {}", paths.root.display());
+    linfo!("Data folder: {}", paths.data.display());
+    linfo!("Log file: {}", logger::file_path().display());
+    linfo!("CurseForge key: {}", if app.store.load_config().curseforge_api_key.is_empty() { "missing" } else { "set" });
 
     let window = WindowBuilder::new()
         .with_title("Glass Launcher")
@@ -240,7 +240,7 @@ fn main() {
         .with_decorations(false)
         .with_window_icon(load_icon())
         .build(&event_loop)
-        .expect("okno");
+        .expect("window");
     #[cfg(windows)]
     if let Some(m) = window.current_monitor() {
         let (ms, ws) = (m.size(), window.outer_size());
@@ -304,7 +304,7 @@ fn main() {
         .with_drag_drop_handler({
             let p = proxy.clone();
             move |ev| {
-                // upuszczenie pliku/folderu na okno → interfejs proponuje import
+                // a file/folder dropped on the window → the UI offers to import it
                 if let wry::DragDropEvent::Drop { paths, .. } = ev {
                     let v: Vec<String> = paths.iter().map(|x| x.to_string_lossy().to_string()).collect();
                     let _ = p.send_event(UserEvent::Eval(format!("window.__emit('files:dropped',{})", json!(v))));
@@ -325,13 +325,13 @@ fn main() {
     let webview = match build_webview(&window, builder) {
         Ok(w) => w,
         Err(e) => {
-            crash_log(&format!("Nie udało się utworzyć widoku WebView2: {e}"));
-            error_box("Glass Launcher", &format!("Nie udało się uruchomić interfejsu (WebView2).\n\nZainstaluj „Microsoft Edge WebView2 Runtime” (jest w Windows 11 i nowszych Windows 10; pobierz: https://developer.microsoft.com/microsoft-edge/webview2/ ) i uruchom ponownie.\n\n{e}"));
+            crash_log(&format!("Failed to create the WebView2 view: {e}"));
+            error_box("Glass Launcher", &format!("Could not start the interface (WebView2).\n\nInstall the \"Microsoft Edge WebView2 Runtime\" (it ships with Windows 11 and recent Windows 10; download: https://developer.microsoft.com/microsoft-edge/webview2/ ) and start the launcher again.\n\n{e}"));
             return;
         }
     };
 
-    // ukryte okno sieciowe: żądania launchera wykonuje stos sieciowy Chromium (WebView2)
+    // hidden network window: launcher requests are performed by the Chromium (WebView2) network stack
     let net_mode = app.store.load_config().extra.get("networkMode").and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
     let use_browser = (cfg!(windows) || std::env::var("GLASS_NET").as_deref() == Ok("browser")) && net_mode != "native";
     let mut net_view: Option<(Window, WebView)> = None;
@@ -344,14 +344,14 @@ fn main() {
         });
         let (app2, bridge2) = (app.clone(), bridge.clone());
         let net_html = Assets::get("net.html").map(|f| String::from_utf8_lossy(&f.data).to_string()).unwrap_or_default();
-        let nw = WindowBuilder::new().with_title("Glass Launcher – sieć").with_visible(false).with_inner_size(LogicalSize::new(200.0, 120.0)).build(&event_loop);
+        let nw = WindowBuilder::new().with_title("Glass Launcher – network").with_visible(false).with_inner_size(LogicalSize::new(200.0, 120.0)).build(&event_loop);
         match nw {
             Ok(nw) => {
                 let nb = with_args(WebViewBuilder::new_with_web_context(&mut web_ctx))
                     .with_ipc_handler(move |req: Request<String>| {
                         let body = req.body();
                         if body.contains("\"t\":\"ready\"") {
-                            linfo!("Sieć: most Chromium (WebView2) gotowy – pobieranie idzie przez stos sieciowy przeglądarki.");
+                            linfo!("Network: Chromium (WebView2) bridge ready – downloads go through the browser network stack.");
                             app2.http.set_bridge(Some(bridge2.clone()));
                         } else {
                             bridge2.on_message(body);
@@ -360,16 +360,16 @@ fn main() {
                     .with_html(net_html);
                 match build_webview(&nw, nb) {
                     Ok(v) => net_view = Some((nw, v)),
-                    Err(e) => lwarn!("Nie udało się uruchomić mostu Chromium ({e}) – używam zwykłej sieci."),
+                    Err(e) => lwarn!("Could not start the Chromium bridge ({e}) – using the regular network."),
                 }
             }
-            Err(e) => lwarn!("Nie udało się utworzyć okna sieciowego ({e}) – używam zwykłej sieci."),
+            Err(e) => lwarn!("Could not create the network window ({e}) – using the regular network."),
         }
     } else {
-        linfo!("Sieć: zwykłe połączenia (tryb natywny).");
+        linfo!("Network: regular connections (native mode).");
     }
 
-    // okno logowania Microsoft (tworzone na żądanie)
+    // Microsoft sign-in window (created on demand)
     struct LoginWin {
         window: Window,
         _webview: WebView,
@@ -415,12 +415,12 @@ fn main() {
             },
             Event::UserEvent(UserEvent::Login(url, tx)) => {
                 if login.is_some() {
-                    let _ = tx.send(Err("Okno logowania jest już otwarte.".into()));
+                    let _ = tx.send(Err("The sign-in window is already open.".into()));
                     return;
                 }
-                let lw = WindowBuilder::new().with_title("Logowanie Microsoft").with_inner_size(LogicalSize::new(500.0, 680.0)).with_resizable(false).with_window_icon(load_icon()).build(target);
+                let lw = WindowBuilder::new().with_title("Microsoft sign-in").with_inner_size(LogicalSize::new(500.0, 680.0)).with_resizable(false).with_window_icon(load_icon()).build(target);
                 let Ok(lw) = lw else {
-                    let _ = tx.send(Err("Nie można otworzyć okna logowania.".into()));
+                    let _ = tx.send(Err("Cannot open the sign-in window.".into()));
                     return;
                 };
                 let shared = Arc::new(Mutex::new(Some(tx)));
@@ -434,11 +434,11 @@ fn main() {
                                 let q: std::collections::HashMap<_, _> = p.query_pairs().into_owned().collect();
                                 match q.get("code") {
                                     Some(c) => Ok(c.clone()),
-                                    None => Err(q.get("error_description").or(q.get("error")).cloned().unwrap_or_else(|| "Logowanie nie zwróciło kodu.".into())),
+                                    None => Err(q.get("error_description").or(q.get("error")).cloned().unwrap_or_else(|| "The sign-in returned no code.".into())),
                                 }
                             });
                             if let Some(tx) = s2.lock().unwrap().take() {
-                                let _ = tx.send(res.unwrap_or_else(|| Err("Nieprawidłowa odpowiedź logowania.".into())));
+                                let _ = tx.send(res.unwrap_or_else(|| Err("Invalid sign-in response.".into())));
                             }
                             let _ = p2.send_event(UserEvent::CloseLogin);
                             return false;
@@ -450,7 +450,7 @@ fn main() {
                     Ok(wv) => login = Some(LoginWin { window: lw, _webview: wv, _ctx: lctx, tx: shared }),
                     Err(e) => {
                         if let Some(tx) = shared.lock().unwrap().take() {
-                            let _ = tx.send(Err(format!("Nie można uruchomić okna logowania: {e}")));
+                            let _ = tx.send(Err(format!("Cannot start the sign-in window: {e}")));
                         }
                     }
                 }
@@ -462,11 +462,11 @@ fn main() {
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
                 if window_id == main_id {
                     app.shutdown();
-                    logger::log(logger::Level::Info, "Zamykanie launchera.");
+                    logger::log(logger::Level::Info, "Closing the launcher.");
                     *flow = ControlFlow::Exit;
                 } else if let Some(l) = login.take() {
                     if let Some(tx) = l.tx.lock().unwrap().take() {
-                        let _ = tx.send(Err("Okno logowania zostało zamknięte.".into()));
+                        let _ = tx.send(Err("The sign-in window was closed.".into()));
                     }
                     drop(l.window);
                 }

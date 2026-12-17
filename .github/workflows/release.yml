@@ -1,7 +1,7 @@
 name: Release
 
-# Autorelease: każdy push do main z NOWĄ wersją w Cargo.toml tworzy tag vX.Y.Z
-# i wydanie z gotową paczką. Zwykłe commity bez podbicia wersji nic nie publikują.
+# Autorelease: every push to main that bumps the version in Cargo.toml creates the tag vX.Y.Z
+# and a GitHub Release with the single-file executable. Commits without a version bump publish nothing.
 on:
   push:
     branches: [main]
@@ -15,77 +15,70 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  check:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      skip: ${{ steps.ver.outputs.skip }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Ustal wersję i sprawdź, czy wydanie już istnieje
-        id: ver
+      - id: ver
+        shell: bash
         run: |
           VERSION=$(grep -m1 '^version' Cargo.toml | sed -E 's/version *= *"([^"]+)"/\1/')
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::Wersja w Cargo.toml ($VERSION) musi mieć postać X.Y.Z (aktualizator nie obsługuje wersji próbnych)"; exit 1
+            echo "::error::Version in Cargo.toml ($VERSION) must look like X.Y.Z (the updater does not support pre-releases)"; exit 1
           fi
-          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null 2>&1; then
-            echo "Tag v$VERSION już istnieje - pomijam."
+          if git ls-remote --exit-code --tags "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/v$VERSION" >/dev/null 2>&1; then
+            echo "Tag v$VERSION already exists - nothing to do."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Toolchain MinGW
-        if: steps.ver.outputs.skip == 'false'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mingw-w64 zip
+  release:
+    needs: check
+    if: needs.check.outputs.skip == 'false'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        if: steps.ver.outputs.skip == 'false'
-        with:
-          targets: x86_64-pc-windows-gnu
       - uses: Swatinem/rust-cache@v2
-        if: steps.ver.outputs.skip == 'false'
 
-      - name: Build (Windows x64)
-        if: steps.ver.outputs.skip == 'false'
-        run: cargo build --release --locked --target x86_64-pc-windows-gnu
+      - name: Build (MSVC, statically linked WebView2 loader and CRT = one self-contained exe)
+        run: cargo build --release --locked
 
-      - name: Paczka GlassLauncher-win-x64.zip
-        if: steps.ver.outputs.skip == 'false'
+      - name: Package
+        shell: bash
         run: |
           set -euo pipefail
-          T=target/x86_64-pc-windows-gnu/release
-          ls -la "$T" | head -20
-          WV_VER=$(grep -A1 '^name = "webview2-com-sys"' Cargo.lock | grep -m1 version | sed -E 's/.*"([^"]+)".*/\1/')
-          DLL=$(find "$T/build" -path '*webview2-com-sys-*/out/x64/WebView2Loader.dll' 2>/dev/null | head -n1 || true)
-          if [ -z "$DLL" ]; then
-            DLL=$(find "$HOME/.cargo/registry/src" -path "*webview2-com-sys-$WV_VER/x64/WebView2Loader.dll" 2>/dev/null | head -n1 || true)
-          fi
-          echo "exe: $T/GlassLauncher.exe  dll: ${DLL:-BRAK}"
-          test -f "$T/GlassLauncher.exe" || { echo "::error::brak GlassLauncher.exe"; exit 1; }
-          test -n "$DLL" && test -f "$DLL" || { echo "::error::brak WebView2Loader.dll"; find target -name 'WebView2Loader.dll' | head; exit 1; }
-          rm -rf pkg && mkdir -p pkg/GlassLauncher
-          cp "$T/GlassLauncher.exe" pkg/GlassLauncher/
-          cp "$DLL" pkg/GlassLauncher/WebView2Loader.dll
-          cp dist/CZYTAJ.txt pkg/GlassLauncher/
-          (cd pkg && zip -qr ../GlassLauncher-win-x64.zip GlassLauncher)
-          sha256sum GlassLauncher-win-x64.zip | awk '{print $1"  GlassLauncher-win-x64.zip"}' > GlassLauncher-win-x64.zip.sha256
-          cat GlassLauncher-win-x64.zip.sha256
-          # szybka kontrola zawartości
-          unzip -l GlassLauncher-win-x64.zip
+          EXE=target/release/GlassLauncher.exe
+          test -f "$EXE"
+          mkdir -p out
+          cp "$EXE" out/GlassLauncher.exe
+          (cd out && sha256sum GlassLauncher.exe | awk '{print $1"  GlassLauncher.exe"}' > GlassLauncher.exe.sha256)
+          cat out/GlassLauncher.exe.sha256
+          # Legacy zip: launchers older than 2.7 self-update from GlassLauncher-win-x64.zip.
+          mkdir -p legacy/GlassLauncher
+          cp "$EXE" legacy/GlassLauncher/GlassLauncher.exe
+          cp dist/README.txt legacy/GlassLauncher/README.txt
+          # Old updaters expect WebView2Loader.dll in the package; the new exe does not use it.
+          cp dist/WebView2Loader.dll legacy/GlassLauncher/WebView2Loader.dll
+          (cd legacy && 7z a -tzip ../out/GlassLauncher-win-x64.zip GlassLauncher >/dev/null)
+          (cd out && sha256sum GlassLauncher-win-x64.zip | awk '{print $1"  GlassLauncher-win-x64.zip"}' > GlassLauncher-win-x64.zip.sha256)
+          ls -la out
 
-      - name: Utwórz wydanie
-        if: steps.ver.outputs.skip == 'false'
+      - name: Create release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.ver.outputs.version }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
           gh release create "v$VERSION" \
-            GlassLauncher-win-x64.zip GlassLauncher-win-x64.zip.sha256 \
+            out/GlassLauncher.exe out/GlassLauncher.exe.sha256 \
+            out/GlassLauncher-win-x64.zip out/GlassLauncher-win-x64.zip.sha256 \
             --target "$GITHUB_SHA" \
             --title "Glass Launcher $VERSION" \
             --generate-notes \
-            --notes "Rozpakuj cały folder \`GlassLauncher\` i uruchom \`GlassLauncher.exe\`. Instalacja i prawa administratora nie są potrzebne. Suma SHA-256 paczki: plik \`.sha256\` w załącznikach."
+            --notes "Download **GlassLauncher.exe** and run it anywhere you can write files - no installer, no admin rights. SHA-256 sums are attached. (\`GlassLauncher-win-x64.zip\` exists only so that launchers older than 2.7 can still self-update.)"

@@ -1,4 +1,4 @@
-//! Testy czystej logiki: diagnoza crashy, rekomendacja RAM, adresy serwerów i ping.
+//! Pure-logic tests: crash diagnosis, RAM recommendation, server addresses and ping.
 use glass_launcher::crash::{analyze_text, recommend_ram, Env};
 use glass_launcher::servers;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -41,7 +41,7 @@ fn crash_out_of_memory_suggests_more_ram() {
 fn crash_java_version_and_corrupt_and_args() {
     let r = analyze_text("java.lang.UnsupportedClassVersionError: x has been compiled by a more recent version of the Java Runtime (class file version 65.0), this version only recognizes up to 61.0", "", Some(1), &env());
     let f = r.findings.iter().find(|f| f.id == "java-version").unwrap();
-    assert!(f.detail.contains("Javy 21"), "{}", f.detail);
+    assert!(f.detail.contains("Java 21"), "{}", f.detail);
     assert!(ids(&analyze_text("java.util.zip.ZipException: zip END header not found", "", Some(1), &env())).contains(&"corrupt".to_string()));
     assert!(ids(&analyze_text("Unrecognized VM option 'UseFoo'", "", Some(1), &env())).contains(&"jvm-args".to_string()));
     let mut e = env();
@@ -57,15 +57,15 @@ fn crash_report_suspects_get_disable_action() {
     let f = r.findings.iter().find(|f| f.id == "suspects").unwrap();
     assert_eq!(f.actions[0].kind, "disable");
     assert_eq!(f.actions[0].arg["fileName"], "badmod-1.0.jar");
-    // brak podejrzanych
+    // no suspects
     let r = analyze_text("", "Suspected Mods: NONE\n", Some(-1), &env());
     assert!(r.suspects.is_empty());
 }
 
 #[test]
 fn crash_unknown_fallback_and_clean_exit() {
-    assert_eq!(ids(&analyze_text("nic ciekawego", "", Some(1), &env())), vec!["unknown"]);
-    assert!(analyze_text("nic ciekawego", "", Some(0), &env()).findings.is_empty());
+    assert_eq!(ids(&analyze_text("nothing interesting", "", Some(1), &env())), vec!["unknown"]);
+    assert!(analyze_text("nothing interesting", "", Some(0), &env()).findings.is_empty());
 }
 
 #[test]
@@ -74,8 +74,8 @@ fn ram_recommendation() {
     assert_eq!(recommend_ram(60, 16384), 4096);
     assert_eq!(recommend_ram(200, 16384), 6144);
     assert_eq!(recommend_ram(400, 16384), 8192);
-    assert_eq!(recommend_ram(400, 8192), 5120, "nie więcej niż ~65% pamięci komputera");
-    assert_eq!(recommend_ram(400, 4096), 2560 + 0, "mały komputer: {}", recommend_ram(400, 4096));
+    assert_eq!(recommend_ram(400, 8192), 5120, "no more than ~65% of the computer's memory");
+    assert_eq!(recommend_ram(400, 4096), 2560 + 0, "small computer: {}", recommend_ram(400, 4096));
 }
 
 #[test]
@@ -99,7 +99,7 @@ async fn server_ping_against_fake_server() {
         let (mut s, _) = l.accept().await.unwrap();
         let mut buf = [0u8; 256];
         let _ = s.read(&mut buf).await; // handshake + status request
-        let json = br#"{"version":{"name":"1.20.1","protocol":763},"players":{"max":20,"online":3},"description":{"text":"\u00a7aWitaj ","extra":[{"text":"graczu"}]}}"#;
+        let json = br#"{"version":{"name":"1.20.1","protocol":763},"players":{"max":20,"online":3},"description":{"text":"\u00a7aWelcome ","extra":[{"text":"player"}]}}"#;
         let mut payload = vec![0u8];
         let mut len = json.len() as u32;
         loop {
@@ -128,7 +128,7 @@ async fn server_ping_against_fake_server() {
     });
     let st = servers::ping(&format!("127.0.0.1:{port}")).await;
     assert!(st.online, "{:?}", st.error);
-    assert_eq!((st.players, st.max, st.version.as_str(), st.motd.as_str()), (3, 20, "1.20.1", "Witaj graczu"));
+    assert_eq!((st.players, st.max, st.version.as_str(), st.motd.as_str()), (3, 20, "1.20.1", "Welcome player"));
     let off = servers::ping("127.0.0.1:1").await;
     assert!(!off.online && off.error.is_some());
 }
@@ -141,11 +141,11 @@ fn crash_new_rules() {
     let f = r.findings.iter().find(|f| f.id == "mixin").expect("mixin");
     assert_eq!(f.actions[0].arg["fileName"], "badmod-1.0.jar");
     assert!(ids(&analyze_text("Error: Could not find or load main class net.minecraft.client.main.Main", "", Some(1), &env())).contains(&"main-class".to_string()));
-    // Forge – brakujące zależności
+    // Forge – missing dependencies
     let forge = "Missing or unsupported mandatory dependencies:\n\tMod ID: 'geckolib', Requested by: 'someMod', Expected range: '[4.0,)', Actual version: '[MISSING]'";
     let r = analyze_text(forge, "", Some(1), &env());
     assert!(r.findings.iter().any(|f| f.id == "missing-dep" && f.detail.contains("geckolib")), "{:?}", ids(&r));
-    // zwykły OOM nie jest błędem niezgodności
+    // a plain OOM is not an incompatibility error
     assert!(!ids(&analyze_text("OutOfMemoryError: NoClassDefFoundError", "", Some(1), &env())).contains(&"incompatible".to_string()));
 }
 
@@ -163,9 +163,9 @@ fn servers_dat_parser_reads_names_and_addresses() {
     d.extend(nbt_string("servers"));
     d.push(10);
     d.extend(2i32.to_be_bytes());
-    for (name, ip, extra) in [("Moj serwer", "mc.example.pl", true), ("Drugi", "play.test:25570", false)] {
+    for (name, ip, extra) in [("My server", "mc.example.pl", true), ("Second", "play.test:25570", false)] {
         if extra {
-            d.push(1); // byte (np. hidden) – ma zostać pominięty
+            d.push(1); // byte (e.g. hidden) – must be skipped
             d.extend(nbt_string("hidden"));
             d.push(0);
         }
@@ -179,15 +179,15 @@ fn servers_dat_parser_reads_names_and_addresses() {
     }
     d.push(0);
     let v = servers::parse_servers_dat(&d);
-    assert_eq!(v, vec![("Moj serwer".to_string(), "mc.example.pl".to_string()), ("Drugi".to_string(), "play.test:25570".to_string())]);
-    // śmieci i obcięte dane nie powodują paniki
+    assert_eq!(v, vec![("My server".to_string(), "mc.example.pl".to_string()), ("Second".to_string(), "play.test:25570".to_string())]);
+    // garbage and truncated data do not cause a panic
     assert!(servers::parse_servers_dat(&d[..20]).len() <= 2);
     assert!(servers::parse_servers_dat(b"\x1f\x8b garbage").is_empty());
 }
 
 #[test]
 fn env_parsing_and_downscale() {
-    let (ok, bad) = glass_launcher::launch::parse_env("FOO=bar\n# komentarz\n\nMESA_GL_VERSION_OVERRIDE = 4.5\n9BAD=1\nbez_rownosci\nA B=1");
+    let (ok, bad) = glass_launcher::launch::parse_env("FOO=bar\n# comment\n\nMESA_GL_VERSION_OVERRIDE = 4.5\n9BAD=1\nno_equals_sign\nA B=1");
     assert_eq!(ok, vec![("FOO".into(), "bar".into()), ("MESA_GL_VERSION_OVERRIDE".into(), "4.5".into())]);
     assert_eq!(bad.len(), 3);
     let src = vec![100u8; 8 * 4 * 3];
@@ -202,7 +202,7 @@ fn json_backup_recovers_from_corruption() {
     let p = dir.path().join("cfg.json");
     glass_launcher::store::write_json_atomic(&p, &serde_json::json!({"v": 1})).unwrap();
     glass_launcher::store::write_json_atomic(&p, &serde_json::json!({"v": 2})).unwrap();
-    std::fs::write(&p, b"{ uszkodzony").unwrap();
-    let v: serde_json::Value = glass_launcher::store::read_json(&p).expect("odzyskano z .bak");
+    std::fs::write(&p, b"{ corrupted").unwrap();
+    let v: serde_json::Value = glass_launcher::store::read_json(&p).expect("recovered from .bak");
     assert_eq!(v["v"], 1);
 }

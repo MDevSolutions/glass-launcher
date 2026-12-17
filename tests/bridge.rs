@@ -1,4 +1,4 @@
-//! Most Chromium: Http kieruje żądania przez Bridge (symulowane tu przez zamiennik okna sieciowego).
+//! Chromium bridge: Http routes requests through the Bridge (simulated here by a stand-in for the network window).
 use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine;
@@ -19,7 +19,7 @@ async fn http_goes_through_browser_bridge() {
     let cell: Arc<OnceLock<Arc<Bridge>>> = Arc::new(OnceLock::new());
     let payload: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
     let (s2, c2, p2) = (seen.clone(), cell.clone(), payload.clone());
-    // „okno sieciowe”: odbiera window.__netStart(id,{...}) i odpowiada jak net.html
+    // "network window": receives window.__netStart(id,{...}) and answers like net.html
     let bridge = Bridge::new(Arc::new(move |js: String| {
         let Some(rest) = js.strip_prefix("window.__netStart(") else { return };
         let (id, req) = rest.trim_end_matches(')').split_once(',').unwrap();

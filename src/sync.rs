@@ -1,13 +1,13 @@
-//! Synchronizacja zapisów (światów) z prywatnym repozytorium GitHub.
+//! Synchronisation of saves (worlds) with a private GitHub repository.
 //!
-//! Zasady bezpieczeństwa:
-//! * wysyłamy wyłącznie do repozytorium PRYWATNEGO (sprawdzane przy każdej operacji),
-//! * jednostką synchronizacji jest cały świat; gdy zmienił się po obu stronach – to konflikt, który rozstrzyga
-//!   użytkownik (nigdy nie mieszamy plików z dwóch różnych historii świata),
-//! * porównanie trójstronne (lokalnie / GitHub / ostatnia wspólna wersja),
-//! * każdy lokalny plik, który miałby zostać nadpisany albo usunięty, trafia najpierw do kopii zapasowej,
-//! * pobrane pliki są weryfikowane sumą SHA-1 (Git) i podmieniane dopiero po pobraniu wszystkiego, z wycofaniem przy błędzie,
-//! * wysyłka to zwykły commit (bez force-push) – cała historia zostaje na GitHubie.
+//! Safety rules:
+//! * we only upload to a PRIVATE repository (checked on every operation),
+//! * the unit of synchronisation is a whole world; when it changed on both sides that is a conflict, which the
+//!   user resolves (we never mix files from two different histories of a world),
+//! * three-way comparison (local / GitHub / last common version),
+//! * every local file that would be overwritten or deleted goes to a backup first,
+//! * downloaded files are verified with a SHA-1 checksum (Git) and swapped in only after everything is downloaded, with rollback on error,
+//! * an upload is a plain commit (no force-push) – the whole history stays on GitHub.
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -32,7 +32,7 @@ fn excluded(name: &str) -> bool {
     matches!(name, "session.lock" | ".DS_Store" | "Thumbs.db" | "desktop.ini") || name == META || name.ends_with(".part")
 }
 
-/// Ścieżka względna bezpieczna na każdym systemie (zawartość repozytorium traktujemy jak niezaufaną).
+/// A relative path that is safe on every system (repository content is treated as untrusted).
 pub fn safe_rel(p: &str) -> bool {
     !p.is_empty()
         && p.split('/').all(|c| {
@@ -40,7 +40,7 @@ pub fn safe_rel(p: &str) -> bool {
         })
 }
 
-// ---------------------------------------------------------------- stan
+// ---------------------------------------------------------------- state
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]
 pub struct WorldState {
@@ -86,7 +86,7 @@ fn device_name(store: &Store) -> String {
     if !c.device_name.trim().is_empty() {
         return c.device_name.trim().to_string();
     }
-    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "komputer".into())
+    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "computer".into())
 }
 
 fn ensure_device_id(st: &mut State) {
@@ -100,7 +100,7 @@ fn ensure_device_id(st: &mut State) {
     }
 }
 
-// ---------------------------------------------------------------- lokalne światy
+// ---------------------------------------------------------------- local worlds
 #[derive(Clone, Debug)]
 pub struct LocalWorld {
     pub inst: Instance,
@@ -111,7 +111,7 @@ pub struct LocalWorld {
 
 fn inst_slug(i: &Instance) -> String {
     let s = slugify(&i.name);
-    if s.is_empty() { "instancja".into() } else { s }
+    if s.is_empty() { "instance".into() } else { s }
 }
 
 pub fn local_worlds(ctx: &Ctx, store: &Store, st: &State) -> Vec<LocalWorld> {
@@ -154,7 +154,7 @@ fn read_range(path: &Path, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
     Ok(buf)
 }
 
-/// Skanuje świat. Klucz mapy = nazwa przechowywana w repozytorium (duże pliki dzielone na części `.glpart.NNNN`).
+/// Scans a world. Map key = the name stored in the repository (large files are split into `.glpart.NNNN` parts).
 fn scan_world(dir: &Path, cache: &mut HashMap<String, CacheEnt>, deep: bool, cancel: &tokio_util::sync::CancellationToken) -> Result<BTreeMap<String, LFile>> {
     let mut out = BTreeMap::new();
     let part = part_size();
@@ -169,7 +169,7 @@ fn scan_world(dir: &Path, cache: &mut HashMap<String, CacheEnt>, deep: bool, can
             let name = e.file_name().to_string_lossy().to_string();
             let md = std::fs::symlink_metadata(e.path())?;
             if md.file_type().is_symlink() {
-                lwarn!("Pomijam dowiązanie symboliczne: {}", e.path().display());
+                lwarn!("Skipping symbolic link: {}", e.path().display());
                 continue;
             }
             let rel = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
@@ -181,7 +181,7 @@ fn scan_world(dir: &Path, cache: &mut HashMap<String, CacheEnt>, deep: bool, can
                 continue;
             }
             if !safe_rel(&rel) {
-                return Err(Error::msg(format!("Plik „{rel}” ma nazwę, której nie da się bezpiecznie zsynchronizować (niedozwolone znaki). Zmień jego nazwę lub usuń go ze świata.")));
+                return Err(Error::msg(format!("File \"{rel}\" has a name that cannot be synchronised safely (forbidden characters). Rename it or remove it from the world.")));
             }
             let (size, mt) = (md.len(), mtime_ms(&md));
             let ck = e.path().to_string_lossy().to_string();
@@ -227,7 +227,7 @@ fn base_rel(key: &str) -> (String, Option<usize>) {
     (key.to_string(), None)
 }
 
-// ---------------------------------------------------------------- zdalne
+// ---------------------------------------------------------------- remote
 #[derive(Default, Clone, Debug)]
 pub struct RWorld {
     pub files: BTreeMap<String, (String, u64)>,
@@ -254,12 +254,12 @@ pub struct Remote {
 pub async fn open_repo(ctx: &Ctx, store: &Store) -> Result<(Gh, RepoInfo)> {
     let c = store.load_config();
     if c.github_user.is_empty() || c.github_repo.is_empty() || c.github_token.is_empty() {
-        return Err(Error::msg("Synchronizacja nie jest skonfigurowana. Uzupełnij dane GitHub w Ustawieniach."));
+        return Err(Error::msg("Synchronisation is not configured. Fill in your GitHub details in Settings."));
     }
     let gh = Gh::new(&c.github_user, &c.github_repo, &crate::auth::unseal(&c.github_token))?;
-    let info = gh.repo_info(ctx).await?.ok_or_else(|| Error::msg(format!("Repozytorium {}/{} nie istnieje albo token nie ma do niego dostępu.", c.github_user, c.github_repo)))?;
+    let info = gh.repo_info(ctx).await?.ok_or_else(|| Error::msg(format!("Repository {}/{} does not exist or the token has no access to it.", c.github_user, c.github_repo)))?;
     if !info.private {
-        return Err(Error::msg(format!("Repozytorium {}/{} jest PUBLICZNE. Odmawiam wysyłania zapisów, dopóki nie będzie prywatne (Ustawienia → „Ustaw jako prywatne” albo zmień na GitHubie).", c.github_user, c.github_repo)));
+        return Err(Error::msg(format!("Repository {}/{} is PUBLIC. Refusing to upload saves until it is private (Settings → \"Make private\" or change it on GitHub).", c.github_user, c.github_repo)));
     }
     Ok((gh, info))
 }
@@ -328,7 +328,7 @@ async fn read_meta(ctx: &Ctx, gh: &Gh, w: &RWorld) -> Option<Value> {
 }
 
 fn diff_stats(a: &BTreeMap<String, String>, sizes_a: impl Fn(&str) -> u64, b: Option<&BTreeMap<String, String>>) -> Value {
-    // pliki z `a`, których `b` nie ma lub ma inne
+    // files from `a` that `b` does not have or has with different content
     let mut files = 0u64;
     let mut bytes = 0u64;
     for (k, s) in a {
@@ -351,7 +351,7 @@ pub async fn status(ctx: &Ctx, store: &Store, deep: bool) -> Result<Value> {
         st.repo = repo_id.clone();
     }
     ensure_device_id(&mut st);
-    ctx.report(0.02, "Łączę z GitHub…");
+    ctx.report(0.02, "Connecting to GitHub…");
     let remote = fetch_remote(ctx, store).await?;
     let locals = local_worlds(ctx, store, &st);
     let mut out = vec![];
@@ -366,7 +366,7 @@ pub async fn status(ctx: &Ctx, store: &Store, deep: bool) -> Result<Value> {
     let mut cache = std::mem::take(&mut st.cache);
     for (i, key) in keys.keys().enumerate() {
         ctx.check()?;
-        ctx.report(0.1 + 0.85 * i as f64 / total as f64, &format!("Sprawdzam: {}", key.split_once('/').map(|x| x.1).unwrap_or(key)));
+        ctx.report(0.1 + 0.85 * i as f64 / total as f64, &format!("Checking: {}", key.split_once('/').map(|x| x.1).unwrap_or(key)));
         let lw = locals.iter().find(|l| &l.key == key);
         let rw = remote.worlds.get(key);
         let (lmap, lfiles) = match lw {
@@ -416,7 +416,7 @@ pub async fn status(ctx: &Ctx, store: &Store, deep: bool) -> Result<Value> {
     }
     st.cache = cache;
     let _ = save_state(ctx, &st);
-    ctx.report(1.0, "Gotowe");
+    ctx.report(1.0, "Done");
     Ok(json!({"repo": repo_id, "device": {"id": st.device_id, "name": device_name(store)}, "commit": remote.commit, "worlds": out}))
 }
 
@@ -436,7 +436,7 @@ fn newest_mtime(dir: &Path) -> Option<i64> {
     if best > 0 { Some(best) } else { None }
 }
 
-// ---------------------------------------------------------------- wysyłanie
+// ---------------------------------------------------------------- upload
 #[derive(Serialize, Debug, Default)]
 pub struct PushResult {
     pub pushed: Vec<String>,
@@ -466,7 +466,7 @@ pub async fn push(ctx: &Ctx, store: &Store, keys: &[String], force: &[String]) -
     for attempt in 0..4 {
         ctx.check()?;
         result = PushResult::default();
-        ctx.report(0.02, "Łączę z GitHub…");
+        ctx.report(0.02, "Connecting to GitHub…");
         let remote = fetch_remote(ctx, store).await?;
         let locals = local_worlds(ctx, store, &st);
         let mut plans: Vec<Plan> = vec![];
@@ -474,10 +474,10 @@ pub async fn push(ctx: &Ctx, store: &Store, keys: &[String], force: &[String]) -
         for key in keys {
             ctx.check()?;
             let Some(lw) = locals.iter().find(|l| &l.key == key).cloned() else {
-                result.skipped.push((key.clone(), "świata nie ma na tym komputerze".into()));
+                result.skipped.push((key.clone(), "the world is not on this computer".into()));
                 continue;
             };
-            ctx.label(&format!("Skanuję: {}", lw.name));
+            ctx.label(&format!("Scanning: {}", lw.name));
             let (dir, c, cancel) = (lw.dir.clone(), std::mem::take(&mut cache), ctx.cancel.clone());
             let (res, c) = tokio::task::spawn_blocking(move || {
                 let mut c = c;
@@ -490,7 +490,7 @@ pub async fn push(ctx: &Ctx, store: &Store, keys: &[String], force: &[String]) -
             let lmap = shas(&files);
             let rw = remote.worlds.get(key);
             if rw.map(|w| !w.bad.is_empty()).unwrap_or(false) {
-                result.skipped.push((key.clone(), "w repozytorium są pliki o niebezpiecznych nazwach".into()));
+                result.skipped.push((key.clone(), "the repository contains files with unsafe names".into()));
                 continue;
             }
             let rmap = rw.map(|w| w.shas());
@@ -504,7 +504,7 @@ pub async fn push(ctx: &Ctx, store: &Store, keys: &[String], force: &[String]) -
                     continue;
                 }
                 St::Pull | St::Conflict if !forced => {
-                    let why = if state == St::Pull { "na GitHubie jest nowsza wersja – najpierw pobierz" } else { "konflikt: świat zmieniono po obu stronach – rozstrzygnij w widoku Zapisy" };
+                    let why = if state == St::Pull { "there is a newer version on GitHub – download it first" } else { "conflict: the world changed on both sides – resolve it in the Saves view" };
                     result.skipped.push((key.clone(), why.into()));
                     continue;
                 }
@@ -522,7 +522,7 @@ pub async fn push(ctx: &Ctx, store: &Store, keys: &[String], force: &[String]) -
             return Ok(result);
         }
 
-        // 1. bloby
+        // 1. blobs
         let mut need: BTreeMap<String, (PathBuf, u64, u64)> = BTreeMap::new();
         let known: HashSet<String> = remote.worlds.values().flat_map(|w| w.files.values().map(|v| v.0.clone())).chain(st.uploaded.iter().cloned()).collect();
         for p in &plans {
@@ -545,7 +545,7 @@ pub async fn push(ctx: &Ctx, store: &Store, keys: &[String], force: &[String]) -
             async move {
                 let data = tokio::task::spawn_blocking(move || read_range(&path, off, len)).await??;
                 if blob_sha(&data) != sha {
-                    return Err(Error::msg("Plik zmienił się w trakcie wysyłania (czy gra nadal działa?). Spróbuj ponownie po zamknięciu gry."));
+                    return Err(Error::msg("A file changed during the upload (is the game still running?). Try again after closing the game."));
                 }
                 gh.blob_put(&ctx, &data).await?;
                 up.lock().unwrap().push(sha);
@@ -554,7 +554,7 @@ pub async fn push(ctx: &Ctx, store: &Store, keys: &[String], force: &[String]) -
                     *g += len;
                     *g
                 };
-                ctx.report(0.1 + 0.7 * d as f64 / total as f64, &format!("Wysyłanie: {} z {}", crate::sync::human(d), crate::sync::human(total)));
+                ctx.report(0.1 + 0.7 * d as f64 / total as f64, &format!("Uploading: {} of {}", crate::sync::human(d), crate::sync::human(total)));
                 Ok(())
             }
         })
@@ -564,8 +564,8 @@ pub async fn push(ctx: &Ctx, store: &Store, keys: &[String], force: &[String]) -
         res?;
         let _ = n_items;
 
-        // 2. drzewo
-        ctx.report(0.82, "Tworzę commit…");
+        // 2. tree
+        ctx.report(0.82, "Creating commit…");
         let mut entries: Vec<Value> = vec![];
         let (mut up_n, mut del_n, mut up_bytes) = (0u64, 0u64, 0u64);
         let now = chrono::Utc::now().to_rfc3339();
@@ -590,8 +590,8 @@ pub async fn push(ctx: &Ctx, store: &Store, keys: &[String], force: &[String]) -
             tree = match remote.gh.tree_create(ctx, &tree, chunk).await {
                 Ok(t) => t,
                 Err(Error::Http { status: 422, .. }) if !cleared => {
-                    // zapamiętany blob mógł zniknąć (np. repozytorium utworzone od nowa) – wysyłamy wszystko jeszcze raz
-                    lwarn!("GitHub nie zna części zapamiętanych plików – ponawiam wysyłkę bez pamięci podręcznej.");
+                    // a remembered blob may have disappeared (e.g. the repository was recreated) – upload everything again
+                    lwarn!("GitHub does not know some of the remembered files – retrying the upload without the cache.");
                     st.uploaded.clear();
                     cleared = true;
                     let _ = save_state(ctx, &st);
@@ -606,10 +606,10 @@ pub async fn push(ctx: &Ctx, store: &Store, keys: &[String], force: &[String]) -
         }
         let names: Vec<String> = plans.iter().map(|p| p.lw.name.clone()).collect();
         let mut msg = format!("Glass: {} – {} (+{up_n} −{del_n})", device, names.join(", "));
-        msg.push_str(&format!("\n\nUrządzenie: {} ({})\nŚwiaty: {}\nPliki wysłane: {up_n}, usunięte: {del_n}", device, st.device_id, plans.iter().map(|p| p.key.clone()).collect::<Vec<_>>().join(", ")));
+        msg.push_str(&format!("\n\nDevice: {} ({})\nWorlds: {}\nFiles uploaded: {up_n}, deleted: {del_n}", device, st.device_id, plans.iter().map(|p| p.key.clone()).collect::<Vec<_>>().join(", ")));
         let commit = remote.gh.commit_create(ctx, &msg, &tree, &remote.commit).await?;
         if !remote.gh.ref_update(ctx, &remote.branch, &commit).await? {
-            lwarn!("Gałąź zmieniła się w trakcie wysyłki (inne urządzenie?) – sprawdzam ponownie (próba {}).", attempt + 2);
+            lwarn!("The branch changed during the upload (another device?) – checking again (attempt {}).", attempt + 2);
             continue;
         }
         let ts = chrono::Utc::now().timestamp_millis();
@@ -621,12 +621,12 @@ pub async fn push(ctx: &Ctx, store: &Store, keys: &[String], force: &[String]) -
         result.bytes = up_bytes;
         result.commit = Some(commit);
         save_state(ctx, &st)?;
-        ctx.report(1.0, "Gotowe");
-        linfo!("Wysłano do GitHub: {} (+{up_n} −{del_n}).", names.join(", "));
+        ctx.report(1.0, "Done");
+        linfo!("Uploaded to GitHub: {} (+{up_n} −{del_n}).", names.join(", "));
         return Ok(result);
     }
     let _ = save_state(ctx, &st);
-    Err(Error::msg("Nie udało się zakończyć wysyłki: repozytorium ciągle zmienia się z innego urządzenia. Spróbuj ponownie za chwilę."))
+    Err(Error::msg("Could not finish the upload: the repository keeps changing from another device. Try again in a moment."))
 }
 
 pub fn human(b: u64) -> String {
@@ -639,11 +639,11 @@ pub fn human(b: u64) -> String {
     }
 }
 
-// ---------------------------------------------------------------- pobieranie
+// ---------------------------------------------------------------- download
 pub struct PullReq {
     pub key: String,
     pub inst_id: Option<String>,
-    /// "replace" – zastąp lokalny świat; "copy" – zapisz jako osobną kopię obok
+    /// "replace" – replace the local world; "copy" – save as a separate copy next to it
     pub copy: bool,
     pub confirm_overwrite: bool,
     pub allow_version_mismatch: bool,
@@ -685,14 +685,14 @@ pub async fn pull(ctx: &Ctx, store: &Store, req: &PullReq) -> Result<PullResult>
     let cfg = store.load_config();
     st.repo = format!("{}/{}", cfg.github_user, cfg.github_repo);
     ensure_device_id(&mut st);
-    ctx.report(0.02, "Łączę z GitHub…");
+    ctx.report(0.02, "Connecting to GitHub…");
     let remote = fetch_remote(ctx, store).await?;
-    let rw = remote.worlds.get(&req.key).ok_or_else(|| Error::msg("Tego świata nie ma w repozytorium."))?;
+    let rw = remote.worlds.get(&req.key).ok_or_else(|| Error::msg("This world is not in the repository."))?;
     if !rw.bad.is_empty() {
-        return Err(Error::msg(format!("Ten świat w repozytorium zawiera pliki o niebezpiecznych nazwach ({}) – nie pobieram go.", rw.bad[0])));
+        return Err(Error::msg(format!("This world in the repository contains files with unsafe names ({}) – not downloading it.", rw.bad[0])));
     }
-    let (slug, wname) = req.key.split_once('/').ok_or_else(|| Error::msg("Nieprawidłowy klucz świata."))?;
-    // instancja docelowa
+    let (slug, wname) = req.key.split_once('/').ok_or_else(|| Error::msg("Invalid world key."))?;
+    // target instance
     let inst = match &req.inst_id {
         Some(id) => store.get_instance(id)?,
         None => st
@@ -700,12 +700,12 @@ pub async fn pull(ctx: &Ctx, store: &Store, req: &PullReq) -> Result<PullResult>
             .get(&req.key)
             .and_then(|w| store.get_instance(&w.inst_id).ok())
             .or_else(|| store.list_instances().into_iter().find(|i| inst_slug(i) == slug))
-            .ok_or_else(|| Error::msg("Nie ma instancji pasującej do tego świata. Wybierz instancję, do której ma trafić."))?,
+            .ok_or_else(|| Error::msg("There is no instance matching this world. Choose the instance it should go to."))?,
     };
     let meta = read_meta(ctx, &remote.gh, rw).await;
     if let Some(mc) = meta.as_ref().and_then(|m| m["mc"].as_str()) {
         if mc != inst.mc_version && !req.allow_version_mismatch {
-            return Err(Error::msg(format!("Ten świat był zapisany w Minecrafcie {mc}, a instancja „{}” to {}. Wczytanie świata w starszej wersji może go uszkodzić.", inst.name, inst.mc_version)));
+            return Err(Error::msg(format!("This world was saved in Minecraft {mc}, but instance \"{}\" is {}. Loading a world in an older version may corrupt it.", inst.name, inst.mc_version)));
         }
     }
     let saves = ctx.paths.game_dir(&inst.id).join("saves");
@@ -724,11 +724,11 @@ pub async fn pull(ctx: &Ctx, store: &Store, req: &PullReq) -> Result<PullResult>
         }
     }
     if !safe_rel(&target_name) {
-        return Err(Error::msg("Nazwa świata zawiera niedozwolone znaki."));
+        return Err(Error::msg("The world name contains forbidden characters."));
     }
     let dir = saves.join(&target_name);
 
-    // lokalny stan
+    // local state
     let mut cache = std::mem::take(&mut st.cache);
     let local: BTreeMap<String, LFile> = if dir.exists() {
         let (d, c, cancel) = (dir.clone(), std::mem::take(&mut cache), ctx.cancel.clone());
@@ -750,12 +750,12 @@ pub async fn pull(ctx: &Ctx, store: &Store, req: &PullReq) -> Result<PullResult>
         let b = st.worlds.get(&req.key).map(|w| &w.base);
         let local_changed = b != Some(&lmap);
         if local_changed && !req.confirm_overwrite {
-            return Err(Error::msg("LOCAL_CHANGES: Lokalny świat ma zmiany, których nie ma w chmurze. Pobranie je zastąpi (kopia zapasowa zostanie zachowana) – potwierdź to jawnie."));
+            return Err(Error::msg("LOCAL_CHANGES: The local world has changes that are not in the cloud. Downloading will replace them (a backup is kept) – confirm this explicitly."));
         }
     }
     let local_for_diff: BTreeMap<String, LFile> = if req.copy { BTreeMap::new() } else { local.clone() };
 
-    // jednostki = pliki (z częściami)
+    // units = files (with parts)
     let mut units: BTreeMap<String, Vec<(usize, String)>> = BTreeMap::new(); // rel -> (idx, key)
     for k in rw.files.keys() {
         let (b, i) = base_rel(k);
@@ -764,9 +764,9 @@ pub async fn pull(ctx: &Ctx, store: &Store, req: &PullReq) -> Result<PullResult>
     for v in units.values_mut() {
         v.sort();
         if v.len() > 1 || base_rel(&v[0].1).1.is_some() {
-            // części muszą tworzyć ciągły ciąg 0..n
+            // the parts must form a contiguous sequence 0..n
             if !v.iter().enumerate().all(|(n, (i, _))| n == *i) {
-                return Err(Error::msg("Plik w repozytorium jest podzielony na części, ale brakuje którejś z nich – nie pobieram, żeby nie uszkodzić świata."));
+                return Err(Error::msg("A file in the repository is split into parts, but one of them is missing – not downloading, to avoid corrupting the world."));
             }
         }
     }
@@ -787,7 +787,7 @@ pub async fn pull(ctx: &Ctx, store: &Store, req: &PullReq) -> Result<PullResult>
     };
     let bytes: u64 = update.iter().flat_map(|r| units[r].iter().map(|(_, k)| rw.files[k].1)).sum();
 
-    // pobieranie do katalogu tymczasowego
+    // download into a temporary directory
     let stage = ctx.paths.tmp.join(format!("sync-{}", chrono::Utc::now().timestamp_millis()));
     let _ = std::fs::remove_dir_all(&stage);
     std::fs::create_dir_all(&stage)?;
@@ -800,12 +800,12 @@ pub async fn pull(ctx: &Ctx, store: &Store, req: &PullReq) -> Result<PullResult>
         let _ = std::fs::remove_dir_all(&stage);
     })?;
 
-    // podmiana z kopią zapasową i wycofaniem
-    ctx.report(0.92, "Zapisuję świat…");
+    // swap with backup and rollback
+    ctx.report(0.92, "Saving the world…");
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
     let backup = ctx.paths.data.join("sync").join("backups").join(format!("{stamp}_{}", slugify(&target_name).chars().take(40).collect::<String>()));
     let backup_slug = slugify(&target_name).chars().take(40).collect::<String>();
-    let mut done: Vec<(PathBuf, PathBuf)> = vec![]; // (przeniesiono z, do) – do wycofania
+    let mut done: Vec<(PathBuf, PathBuf)> = vec![]; // (moved from, to) – for rollback
     let mut created: Vec<PathBuf> = vec![];
     let mut backed_up = false;
     let apply: std::io::Result<()> = (|| {
@@ -828,7 +828,7 @@ pub async fn pull(ctx: &Ctx, store: &Store, req: &PullReq) -> Result<PullResult>
         Ok(())
     })();
     if let Err(e) = apply {
-        lwarn!("Błąd podczas podmiany plików świata ({e}) – przywracam poprzedni stan.");
+        lwarn!("Error while swapping the world files ({e}) – restoring the previous state.");
         for c in &created {
             let _ = std::fs::remove_file(c);
         }
@@ -836,13 +836,13 @@ pub async fn pull(ctx: &Ctx, store: &Store, req: &PullReq) -> Result<PullResult>
             let _ = move_file(b, orig);
         }
         let _ = std::fs::remove_dir_all(&stage);
-        return Err(Error::msg(format!("Nie udało się zapisać świata: {e}. Poprzedni stan przywrócono.")));
+        return Err(Error::msg(format!("Could not save the world: {e}. The previous state has been restored.")));
     }
     if backed_up {
-        let _ = write_json_atomic(&backup.join("_info.json"), &json!({"world": target_name, "key": req.key, "time": chrono::Utc::now().to_rfc3339(), "reason": "nadpisane/usunięte podczas pobierania z GitHub"}));
+        let _ = write_json_atomic(&backup.join("_info.json"), &json!({"world": target_name, "key": req.key, "time": chrono::Utc::now().to_rfc3339(), "reason": "overwritten/deleted while downloading from GitHub"}));
     }
     let _ = std::fs::remove_dir_all(&stage);
-    // czyszczenie pustych katalogów po usuniętych plikach
+    // cleaning up empty directories left by deleted files
     for rel in &remove {
         let mut p = dir.join(rel);
         while p.pop() && p != dir && std::fs::remove_dir(&p).is_ok() {}
@@ -856,8 +856,8 @@ pub async fn pull(ctx: &Ctx, store: &Store, req: &PullReq) -> Result<PullResult>
         st.worlds.insert(req.key.clone(), WorldState { base: rmap, commit: remote.commit.clone(), synced: chrono::Utc::now().timestamp_millis(), inst_id: inst.id.clone(), name: target_name.clone() });
     }
     save_state(ctx, &st)?;
-    ctx.report(1.0, "Gotowe");
-    linfo!("Pobrano świat „{}” do instancji „{}” ({} plików, {}).", target_name, inst.name, update.len(), human(bytes));
+    ctx.report(1.0, "Done");
+    linfo!("Downloaded world \"{}\" into instance \"{}\" ({} files, {}).", target_name, inst.name, update.len(), human(bytes));
     Ok(PullResult { path: dir.to_string_lossy().to_string(), files: update.len() as u64, bytes, backup: if backed_up { Some(backup.to_string_lossy().to_string()) } else { None }, name: target_name })
 }
 
@@ -882,7 +882,7 @@ async fn download_units(ctx: &Ctx, gh: &Gh, units: &BTreeMap<String, Vec<(usize,
                 let (sha, size) = &files[key];
                 let data = gh.blob_get(&ctx, sha).await?;
                 if &blob_sha(&data) != sha {
-                    return Err(Error::msg(format!("Plik „{key}” pobrany z GitHub ma niepoprawną sumę kontrolną – przerywam, lokalny świat nie został zmieniony.")));
+                    return Err(Error::msg(format!("File \"{key}\" downloaded from GitHub has an invalid checksum – aborting, the local world was not changed.")));
                 }
                 if let Some(f) = f.as_mut() {
                     use std::io::Write;
@@ -895,7 +895,7 @@ async fn download_units(ctx: &Ctx, gh: &Gh, units: &BTreeMap<String, Vec<(usize,
                     *g += *size;
                     *g
                 };
-                ctx.report(0.05 + 0.85 * d as f64 / total as f64, &format!("Pobieranie: {} z {}", human(d), human(total)));
+                ctx.report(0.05 + 0.85 * d as f64 / total as f64, &format!("Downloading: {} of {}", human(d), human(total)));
             }
             if f.is_none() {
                 std::fs::write(&out, &buf)?;
@@ -906,11 +906,11 @@ async fn download_units(ctx: &Ctx, gh: &Gh, units: &BTreeMap<String, Vec<(usize,
     .await
 }
 
-/// Usuwa świat z repozytorium (lokalna kopia zostaje; historia GitHuba też).
+/// Deletes a world from the repository (the local copy stays; so does the GitHub history).
 pub async fn delete_remote(ctx: &Ctx, store: &Store, key: &str) -> Result<()> {
     let mut st = load_state(ctx);
     let remote = fetch_remote(ctx, store).await?;
-    let rw = remote.worlds.get(key).ok_or_else(|| Error::msg("Tego świata nie ma w repozytorium."))?;
+    let rw = remote.worlds.get(key).ok_or_else(|| Error::msg("This world is not in the repository."))?;
     let mut entries: Vec<Value> = rw.files.keys().map(|k| json!({"path": format!("saves/{key}/{k}"), "mode": "100644", "type": "blob", "sha": Value::Null})).collect();
     if rw.meta_sha.is_some() {
         entries.push(json!({"path": format!("saves/{key}/{META}"), "mode": "100644", "type": "blob", "sha": Value::Null}));
@@ -919,45 +919,45 @@ pub async fn delete_remote(ctx: &Ctx, store: &Store, key: &str) -> Result<()> {
     for chunk in entries.chunks(400) {
         tree = remote.gh.tree_create(ctx, &tree, chunk).await?;
     }
-    let commit = remote.gh.commit_create(ctx, &format!("Glass: usunięto świat {key} z chmury (historia zachowana)"), &tree, &remote.commit).await?;
+    let commit = remote.gh.commit_create(ctx, &format!("Glass: removed world {key} from the cloud (history preserved)"), &tree, &remote.commit).await?;
     if !remote.gh.ref_update(ctx, &remote.branch, &commit).await? {
-        return Err(Error::msg("Repozytorium zmieniło się w międzyczasie – spróbuj ponownie."));
+        return Err(Error::msg("The repository changed in the meantime – try again."));
     }
     st.worlds.remove(key);
     save_state(ctx, &st)?;
     Ok(())
 }
 
-/// Weryfikuje dane logowania i (jeśli trzeba) tworzy prywatne repozytorium. Zwraca opis do pokazania użytkownikowi.
+/// Verifies the credentials and (if needed) creates a private repository. Returns a description to show the user.
 pub async fn connect(ctx: &Ctx, store: &Store, user: &str, repo: &str, token: &str, device: &str, make_private: bool) -> Result<Value> {
     let gh = Gh::new(user, repo, token)?;
     let login = gh.login(ctx).await?;
     if !login.eq_ignore_ascii_case(user) {
-        return Err(Error::msg(format!("Token należy do użytkownika „{login}”, a w polu wpisano „{user}”. Popraw nazwę użytkownika.")));
+        return Err(Error::msg(format!("The token belongs to user \"{login}\", but \"{user}\" was entered. Correct the username.")));
     }
     let mut created = false;
     let mut info = gh.repo_info(ctx).await?;
     if info.is_none() {
-        linfo!("Tworzę prywatne repozytorium {user}/{repo}…");
+        linfo!("Creating private repository {user}/{repo}…");
         gh.create_repo(ctx).await.map_err(|e| match e {
-            Error::Http { status: 403 | 404, .. } => Error::msg("Token nie ma uprawnień do tworzenia repozytoriów (potrzebne: Administration → Read and write albo klasyczny token z zakresem „repo”). Możesz też utworzyć puste PRYWATNE repozytorium ręcznie i wpisać jego nazwę."),
+            Error::Http { status: 403 | 404, .. } => Error::msg("The token is not allowed to create repositories (needed: Administration → Read and write, or a classic token with the \"repo\" scope). You can also create an empty PRIVATE repository manually and enter its name."),
             e => e,
         })?;
         created = true;
         info = gh.repo_info(ctx).await?;
     }
-    let mut info = info.ok_or_else(|| Error::msg("Nie udało się odczytać repozytorium po utworzeniu."))?;
+    let mut info = info.ok_or_else(|| Error::msg("Could not read the repository after creating it."))?;
     if !info.private {
         if make_private {
-            gh.make_private(ctx).await.map_err(|_| Error::msg("Repozytorium jest publiczne, a token nie ma uprawnień administratora, by je uprywatnić. Zrób to ręcznie na GitHubie."))?;
+            gh.make_private(ctx).await.map_err(|_| Error::msg("The repository is public and the token has no admin rights to make it private. Do it manually on GitHub."))?;
             info.private = true;
         } else {
-            return Err(Error::msg("PUBLIC_REPO: To repozytorium jest publiczne – zapisy trafiłyby do internetu. Launcher odmawia. Ustaw je jako prywatne (przycisk poniżej) albo wybierz inną nazwę."));
+            return Err(Error::msg("PUBLIC_REPO: This repository is public – the saves would end up on the internet. The launcher refuses. Make it private (button below) or choose another name."));
         }
     }
-    // sprawdzenie dostępu do zawartości (zapis sprawdzimy przy pierwszej wysyłce)
+    // check access to the content (write access is checked on the first upload)
     gh.head(ctx, &info.branch).await.map_err(|e| match e {
-        Error::Http { status: 404 | 409, .. } => Error::msg("Repozytorium jest puste (bez żadnego commita). Dodaj do niego dowolny plik (np. README) na GitHubie i spróbuj ponownie."),
+        Error::Http { status: 404 | 409, .. } => Error::msg("The repository is empty (no commits). Add any file (e.g. README) to it on GitHub and try again."),
         e => e,
     })?;
     store.update_config(|c| {
@@ -978,7 +978,7 @@ pub async fn connect(ctx: &Ctx, store: &Store, user: &str, repo: &str, token: &s
     Ok(json!({"created": created, "private": true, "admin": info.admin, "branch": info.branch}))
 }
 
-/// Szybka lista lokalnych światów (bez sieci i bez haszowania).
+/// Quick list of local worlds (no network, no hashing).
 pub fn quick_list(ctx: &Ctx, store: &Store) -> Value {
     let st = load_state(ctx);
     let mut out = vec![];

@@ -1,4 +1,4 @@
-//! Instalacja i weryfikacja Minecrafta: manifest wersji, jar klienta, biblioteki, natywne dll, zasoby.
+//! Minecraft installation and verification: version manifest, client jar, libraries, native libs, assets.
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -29,7 +29,7 @@ fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(Value::as_str)
 }
 
-// ---------------------------------------------------------------- reguły
+// ---------------------------------------------------------------- rules
 fn rule_matches(rule: &Value, features: &Value) -> bool {
     if let Some(os) = rule.get("os") {
         if let Some(n) = s(os, "name") {
@@ -42,7 +42,7 @@ fn rule_matches(rule: &Value, features: &Value) -> bool {
                 return false;
             }
         }
-        // reguła "version" (regex wersji systemu) dotyczy tylko starych wpisów macOS – ignorujemy ją
+        // the "version" rule (OS version regex) only applies to old macOS entries – ignored
     }
     if let Some(f) = rule.get("features").and_then(Value::as_object) {
         for (k, want) in f {
@@ -85,7 +85,7 @@ pub fn lib_key(lib: &Value) -> String {
     format!("{}:{}:{}:{}", p.first().unwrap_or(&""), p.get(1).unwrap_or(&""), p.get(3).unwrap_or(&""), ext)
 }
 
-// ---------------------------------------------------------------- wersje
+// ---------------------------------------------------------------- versions
 static MANIFEST: Mutex<Option<(String, Value)>> = Mutex::new(None);
 
 pub async fn get_manifest(ctx: &Ctx) -> Result<Value> {
@@ -94,9 +94,9 @@ pub async fn get_manifest(ctx: &Ctx) -> Result<Value> {
             return Ok(v.clone());
         }
     }
-    linfo!("Pobieranie manifestu wersji Minecrafta…");
+    linfo!("Downloading the Minecraft version manifest…");
     let m = ctx.http.get_json(ctx, &ctx.ep.mojang_manifest, &[]).await?;
-    linfo!("Manifest wersji: {} wersji.", m["versions"].as_array().map(|a| a.len()).unwrap_or(0));
+    linfo!("Version manifest: {} versions.", m["versions"].as_array().map(|a| a.len()).unwrap_or(0));
     *MANIFEST.lock().unwrap() = Some((ctx.ep.mojang_manifest.clone(), m.clone()));
     Ok(m)
 }
@@ -109,14 +109,14 @@ pub async fn get_version_json(ctx: &Ctx, id: &str) -> Result<Value> {
                 return Ok(v);
             }
         }
-        crate::lwarn!("Plik opisu wersji {} jest uszkodzony – pobieram ponownie.", local.display());
+        crate::lwarn!("The version descriptor {} is corrupted – downloading again.", local.display());
     }
     let manifest = get_manifest(ctx).await?;
     let entry = manifest["versions"].as_array().and_then(|a| a.iter().find(|v| s(v, "id") == Some(id))).cloned();
     let Some(entry) = entry else {
-        return Err(Error::msg(format!("Nie znaleziono wersji Minecrafta „{id}” w manifeście Mojang.")));
+        return Err(Error::msg(format!("Minecraft version “{id}” was not found in the Mojang manifest.")));
     };
-    linfo!("Pobieranie opisu wersji {id}…");
+    linfo!("Downloading the version descriptor {id}…");
     let url = s(&entry, "url").unwrap_or("").to_string();
     let json = ctx.http.get_json(ctx, &url, &[]).await?;
     if let Some(d) = local.parent() {
@@ -159,7 +159,7 @@ pub async fn resolve_version(ctx: &Ctx, id: &str) -> Result<Value> {
     let mut chain = vec![get_version_json(ctx, id).await?];
     while let Some(parent) = s(chain.last().unwrap(), "inheritsFrom").map(String::from) {
         if chain.len() > 8 {
-            return Err(Error::msg("Zbyt głębokie dziedziczenie wersji."));
+            return Err(Error::msg("Version inheritance is too deep."));
         }
         chain.push(get_version_json(ctx, &parent).await?);
     }
@@ -176,7 +176,7 @@ pub fn java_major_for(json: &Value) -> u32 {
     json["javaVersion"]["majorVersion"].as_u64().unwrap_or(8) as u32
 }
 
-// ---------------------------------------------------------------- biblioteki
+// ---------------------------------------------------------------- libraries
 #[derive(Debug, Clone)]
 pub struct LibDl {
     pub path: String,
@@ -207,7 +207,7 @@ pub fn collect_libraries(ctx: &Ctx, json: &Value) -> Libs {
         }
         let name = s(lib, "name").unwrap_or("");
         let dl = lib.get("downloads");
-        // stary format "natives"
+        // old "natives" format
         if let Some(cls) = lib["natives"][OS_NAME].as_str() {
             let arch_bits = if cfg!(target_arch = "x86") { "32" } else { "64" };
             let classifier = cls.replace("${arch}", arch_bits);
@@ -242,7 +242,7 @@ fn lib_spec(ctx: &Ctx, l: &LibDl) -> FileSpec {
 async fn install_natives(ctx: &Ctx, id: &str, natives: &[NativeDl]) -> Result<PathBuf> {
     let dir = ctx.paths.natives.join(id);
     let marker = dir.join(".ok");
-    // odcisk: zmiana któregokolwiek jara z natywnymi bibliotekami wymusza ponowne rozpakowanie
+    // fingerprint: a change in any natives jar forces re-extraction
     let mut fp = String::new();
     for n in natives {
         let p = ctx.paths.libraries.join(n.dl.path.replace('/', std::path::MAIN_SEPARATOR_STR));
@@ -254,7 +254,7 @@ async fn install_natives(ctx: &Ctx, id: &str, natives: &[NativeDl]) -> Result<Pa
             return Ok(dir);
         }
     }
-    ldebug!("Rozpakowywanie natywnych bibliotek do {}", dir.display());
+    ldebug!("Extracting native libraries to {}", dir.display());
     let _ = tokio::fs::remove_dir_all(&dir).await;
     tokio::fs::create_dir_all(&dir).await?;
     for n in natives {
@@ -274,7 +274,7 @@ async fn install_natives(ctx: &Ctx, id: &str, natives: &[NativeDl]) -> Result<Pa
     Ok(dir)
 }
 
-// ---------------------------------------------------------------- zasoby
+// ---------------------------------------------------------------- assets
 pub struct AssetsInfo {
     pub index_name: String,
     pub virtual_dir: Option<PathBuf>,
@@ -288,8 +288,8 @@ async fn install_assets(ctx: &Ctx, v: &Arc<Verifier>, json: &Value, mode: Mode, 
     let id = s(ai, "id").unwrap_or("legacy").to_string();
     let index_path = ctx.paths.assets.join("indexes").join(format!("{id}.json"));
     let spec = FileSpec { path: index_path.clone(), urls: s(ai, "url").map(String::from).into_iter().collect(), sha1: s(ai, "sha1").map(String::from), size: ai["size"].as_u64() };
-    stats.merge(sync_files(&ctx.sub(0.0, 0.02), v, vec![spec], mode, "indeks zasobów", true, 1).await?);
-    let index: Value = serde_json::from_str(&tokio::fs::read_to_string(&index_path).await?).map_err(|e| Error::msg(format!("Uszkodzony indeks zasobów {id}: {e}")))?;
+    stats.merge(sync_files(&ctx.sub(0.0, 0.02), v, vec![spec], mode, "asset index", true, 1).await?);
+    let index: Value = serde_json::from_str(&tokio::fs::read_to_string(&index_path).await?).map_err(|e| Error::msg(format!("Corrupted asset index {id}: {e}")))?;
     let objects = index["objects"].as_object().cloned().unwrap_or_default();
 
     let mut seen = HashSet::new();
@@ -307,7 +307,7 @@ async fn install_assets(ctx: &Ctx, v: &Arc<Verifier>, json: &Value, mode: Mode, 
             size: o["size"].as_u64(),
         });
     }
-    stats.merge(sync_files(&ctx.sub(0.02, 1.0), v, specs, mode, "zasoby gry", true, 24).await?);
+    stats.merge(sync_files(&ctx.sub(0.02, 1.0), v, specs, mode, "game assets", true, 24).await?);
 
     let mut virtual_dir = None;
     let virt = index["virtual"].as_bool().unwrap_or(false) || index["map_to_resources"].as_bool().unwrap_or(false);
@@ -332,7 +332,7 @@ async fn install_assets(ctx: &Ctx, v: &Arc<Verifier>, json: &Value, mode: Mode, 
     Ok(AssetsInfo { index_name: id, virtual_dir, map_to_resources: index["map_to_resources"].as_bool().unwrap_or(false) })
 }
 
-// ---------------------------------------------------------------- główna funkcja
+// ---------------------------------------------------------------- main function
 pub struct Prepared {
     pub json: Value,
     pub classpath: Vec<PathBuf>,
@@ -342,18 +342,18 @@ pub struct Prepared {
     pub log_arg: Option<String>,
     pub jar_path: PathBuf,
     pub stats: SyncStats,
-    /// Pliki bez źródła do pobrania (tworzone przez instalator loadera), których brakuje.
+    /// Missing files with no download source (created by the loader installer).
     pub generated_missing: Vec<PathBuf>,
 }
 
-/// Upewnia się, że wersja (także wersja loadera) jest w pełni zainstalowana i – w trybie `Verify` – poprawna.
+/// Makes sure the version (including a loader version) is fully installed and – in `Verify` mode – correct.
 pub async fn ensure_version(ctx: &Ctx, v: &Arc<Verifier>, id: &str, mode: Mode) -> Result<Prepared> {
-    ctx.report(0.0, "Sprawdzanie wersji Minecrafta…");
-    linfo!("{} wersji {id}…", if mode == Mode::Verify { "Weryfikacja" } else { "Sprawdzanie" });
+    ctx.report(0.0, "Checking the Minecraft version…");
+    linfo!("{} version {id}…", if mode == Mode::Verify { "Verifying" } else { "Checking" });
     let json = resolve_version(ctx, id).await?;
     let mut stats = SyncStats::default();
 
-    // 1. jar klienta
+    // 1. client jar
     let jar_id = s(&json, "_jarId").unwrap_or(id).to_string();
     let jar_path = ctx.paths.versions.join(&jar_id).join(format!("{jar_id}.jar"));
     let mut client = json["downloads"]["client"].clone();
@@ -364,24 +364,24 @@ pub async fn ensure_version(ctx: &Ctx, v: &Arc<Verifier>, id: &str, mode: Mode) 
     }
     if !client.is_null() {
         let spec = FileSpec { path: jar_path.clone(), urls: s(&client, "url").map(String::from).into_iter().collect(), sha1: s(&client, "sha1").map(String::from), size: client["size"].as_u64() };
-        stats.merge(sync_files(&ctx.sub(0.0, 0.15), v, vec![spec], mode, "klient Minecrafta", true, 1).await?);
+        stats.merge(sync_files(&ctx.sub(0.0, 0.15), v, vec![spec], mode, "Minecraft client", true, 1).await?);
     }
     ctx.check()?;
 
-    // 2. biblioteki i natywne
+    // 2. libraries and natives
     let libs = collect_libraries(ctx, &json);
     let mut specs: Vec<FileSpec> = libs.downloads.iter().map(|l| lib_spec(ctx, l)).collect();
     specs.extend(libs.natives.iter().map(|n| lib_spec(ctx, &n.dl)));
-    let ls = sync_files(&ctx.sub(0.15, 0.4), v, specs, mode, "biblioteki", true, 12).await?;
+    let ls = sync_files(&ctx.sub(0.15, 0.4), v, specs, mode, "libraries", true, 12).await?;
     let generated_missing = ls.no_source.clone();
     stats.merge(ls);
     ctx.check()?;
     let natives_dir = install_natives(ctx, id, &libs.natives).await?;
 
-    // 3. zasoby
+    // 3. assets
     let assets = install_assets(&ctx.sub(0.4, 0.95), v, &json, mode, &mut stats).await?;
 
-    // 4. konfiguracja logowania log4j
+    // 4. log4j logging config
     let mut log_config = None;
     let mut log_arg = None;
     if let Some(lc) = json["logging"]["client"].as_object() {
@@ -389,7 +389,7 @@ pub async fn ensure_version(ctx: &Ctx, v: &Arc<Verifier>, id: &str, mode: Mode) 
         if let (Some(url), Some(fid)) = (s(file, "url"), s(file, "id")) {
             let p = ctx.paths.assets.join("log_configs").join(fid);
             let spec = FileSpec { path: p.clone(), urls: vec![url.to_string()], sha1: s(file, "sha1").map(String::from), size: file["size"].as_u64() };
-            stats.merge(sync_files(&ctx.sub(0.95, 1.0), v, vec![spec], mode, "konfiguracja logowania", true, 1).await?);
+            stats.merge(sync_files(&ctx.sub(0.95, 1.0), v, vec![spec], mode, "logging config", true, 1).await?);
             log_config = Some(p);
             log_arg = lc.get("argument").and_then(Value::as_str).map(String::from);
         }
@@ -403,16 +403,16 @@ pub async fn ensure_version(ctx: &Ctx, v: &Arc<Verifier>, id: &str, mode: Mode) 
             classpath.push(ctx.paths.libraries.join(p.replace('/', std::path::MAIN_SEPARATOR_STR)));
         }
     }
-    // Nowoczesny Forge/NeoForge (1.17+) sam składa klienta z bibliotek i wyklucza `${version_name}.jar` przez -DignoreList.
-    // Surowy jar vanilla na classpath powoduje wtedy konflikt modułów, więc go pomijamy (jak oficjalny launcher).
+    // Modern Forge/NeoForge (1.17+) assembles the client from libraries itself and excludes `${version_name}.jar` via -DignoreList.
+    // A raw vanilla jar on the classpath then causes a module conflict, so we skip it (like the official launcher).
     let modular_loader = json["arguments"]["jvm"].as_array().map(|a| a.iter().any(|x| x.as_str().map(|t| t.contains("${version_name}.jar")).unwrap_or(false))).unwrap_or(false);
     if modular_loader {
-        ldebug!("Loader używa własnego klienta z bibliotek – pomijam {} na classpath.", jar_path.display());
+        ldebug!("The loader uses its own client from libraries – skipping {} on the classpath.", jar_path.display());
     } else if jar_path.exists() {
         classpath.push(jar_path.clone());
     }
-    linfo!("Wersja {id} gotowa (classpath: {} plików).", classpath.len());
-    ctx.report(1.0, "Minecraft gotowy");
+    linfo!("Version {id} ready (classpath: {} files).", classpath.len());
+    ctx.report(1.0, "Minecraft ready");
     Ok(Prepared { json, classpath, natives_dir, assets, log_config, log_arg, jar_path, stats, generated_missing })
 }
 

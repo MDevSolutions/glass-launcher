@@ -1,4 +1,4 @@
-//! Ulubione serwery: lista w `data/servers.json`, sprawdzanie statusu (Server List Ping) i szybkie dołączanie.
+//! Favourite servers: a list in `data/servers.json`, status checks (Server List Ping) and quick join.
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ pub struct Server {
     pub id: String,
     pub name: String,
     pub address: String,
-    /// Instancja, którą uruchomić przy szybkim dołączaniu (puste = ostatnio grana).
+    /// Instance to launch on quick join (empty = last played).
     pub instance: String,
 }
 
@@ -28,7 +28,7 @@ pub fn save(paths: &Paths, list: &[Server]) -> Result<()> {
     write_json_atomic(&paths.data.join("servers.json"), &list)
 }
 
-/// "host" | "host:port" → (host, port). Zwraca None dla pustego/niepoprawnego adresu.
+/// "host" | "host:port" → (host, port). Returns None for an empty/invalid address.
 pub fn parse_addr(a: &str) -> Option<(String, u16)> {
     let a = a.trim().trim_start_matches("minecraft://");
     if a.is_empty() || a.len() > 255 || a.chars().any(|c| c.is_whitespace() || c == '/' || c == '"' || c == '\\') {
@@ -42,12 +42,12 @@ pub fn parse_addr(a: &str) -> Option<(String, u16)> {
     Some((a.to_string(), 25565))
 }
 
-/// Argumenty gry do wejścia na serwer (nowe wersje: quick play; starsze: --server/--port).
+/// Game arguments for joining a server (new versions: quick play; older: --server/--port).
 pub fn join_args(mc: &str, host: &str, port: u16) -> Vec<String> {
     let minor = mc.strip_prefix("1.").and_then(|r| r.split(['.', '-']).next()).and_then(|m| m.parse::<u32>().ok());
     let modern = match minor {
         Some(m) => m >= 20,
-        None => !mc.starts_with("1."), // snapshoty „24w14a” i wersje „26.1”
+        None => !mc.starts_with("1."), // snapshots like "24w14a" and versions like "26.1"
     };
     if modern {
         vec!["--quickPlayMultiplayer".into(), format!("{host}:{port}")]
@@ -78,7 +78,7 @@ async fn read_varint(s: &mut TcpStream) -> std::io::Result<u32> {
         }
         shift += 7;
         if shift > 35 {
-            return Err(std::io::Error::other("zły VarInt"));
+            return Err(std::io::Error::other("bad VarInt"));
         }
     }
 }
@@ -127,10 +127,10 @@ pub struct Status {
 
 pub async fn ping(addr: &str) -> Status {
     let off = |e: String| Status { online: false, players: 0, max: 0, version: String::new(), motd: String::new(), ping_ms: 0, error: Some(e) };
-    let Some((host, port)) = parse_addr(addr) else { return off("Niepoprawny adres".into()) };
+    let Some((host, port)) = parse_addr(addr) else { return off("Invalid address".into()) };
     let r = tokio::time::timeout(Duration::from_secs(5), async {
         let t0 = Instant::now();
-        let mut s = TcpStream::connect((host.as_str(), port)).await.map_err(|e| Error::msg(format!("Nie można połączyć: {e}")))?;
+        let mut s = TcpStream::connect((host.as_str(), port)).await.map_err(|e| Error::msg(format!("Cannot connect: {e}")))?;
         let mut hs = vec![0u8];
         varint(765, &mut hs);
         varint(host.len() as u32, &mut hs);
@@ -144,12 +144,12 @@ pub async fn ping(addr: &str) -> Status {
         s.write_all(&pkt).await?;
         let len = read_varint(&mut s).await? as usize;
         if len == 0 || len > 1 << 20 {
-            return Err(Error::msg("Dziwna odpowiedź serwera"));
+            return Err(Error::msg("Unexpected server response"));
         }
         let _id = read_varint(&mut s).await?;
         let jl = read_varint(&mut s).await? as usize;
         if jl > len || jl > 1 << 20 {
-            return Err(Error::msg("Dziwna odpowiedź serwera"));
+            return Err(Error::msg("Unexpected server response"));
         }
         let mut buf = vec![0u8; jl];
         s.read_exact(&mut buf).await?;
@@ -169,13 +169,13 @@ pub async fn ping(addr: &str) -> Status {
     match r {
         Ok(Ok(s)) => s,
         Ok(Err(e)) => off(e.detail()),
-        Err(_) => off("Serwer nie odpowiada (przekroczono czas)".into()),
+        Err(_) => off("Server is not responding (timed out)".into()),
     }
 }
 
-// ───────────────────────── import z servers.dat ─────────────────────────
+// ───────────────────────── import from servers.dat ─────────────────────────
 
-/// Minimalny, tylko-do-odczytu parser NBT (bez kompresji) – wyciąga wpisy `servers[].{name,ip}`.
+/// Minimal read-only NBT parser (no compression) – extracts the `servers[].{name,ip}` entries.
 pub fn parse_servers_dat(data: &[u8]) -> Vec<(String, String)> {
     struct R<'a>(&'a [u8], usize);
     impl R<'_> {
@@ -193,7 +193,7 @@ pub fn parse_servers_dat(data: &[u8]) -> Vec<(String, String)> {
             Some(String::from_utf8_lossy(self.take(n)?).to_string())
         }
     }
-    // zwraca wartość tylko dla String; resztę pomija. depth chroni przed nadmierną rekurencją
+    // returns a value only for String; skips the rest. depth guards against excessive recursion
     fn skip(r: &mut R, t: u8, depth: u32) -> Option<()> {
         if depth > 16 { return None; }
         match t {
@@ -258,10 +258,10 @@ pub fn parse_servers_dat(data: &[u8]) -> Vec<(String, String)> {
     out
 }
 
-/// Dodaje do listy serwery z `servers.dat` danej instancji (bez duplikatów). Zwraca liczbę dodanych.
+/// Adds servers from the instance's `servers.dat` to the list (no duplicates). Returns the number added.
 pub fn import_dat(paths: &Paths, inst_id: &str) -> Result<usize> {
     let f = paths.game_dir(inst_id).join("servers.dat");
-    let data = std::fs::read(&f).map_err(|_| Error::msg("Ta instancja nie ma jeszcze zapisanych serwerów (plik servers.dat pojawi się po dodaniu serwera w grze)."))?;
+    let data = std::fs::read(&f).map_err(|_| Error::msg("This instance has no saved servers yet (servers.dat appears after you add a server in the game)."))?;
     let found = parse_servers_dat(&data);
     let mut list = load(paths);
     let mut added = 0;
