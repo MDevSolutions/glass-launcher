@@ -9,6 +9,12 @@ window.addEventListener('unhandledrejection', (e) => reportUi('error', 'Unhandle
 const $ = (sel, el = document) => el.querySelector(sel);
 
 // ---------------------------------------------------------------- DOM helpers
+// append/prepend/replaceChildren would print "null" for null/false children – drop them
+for (const m of ['append', 'prepend', 'replaceChildren']) {
+  const orig = Element.prototype[m];
+  Element.prototype[m] = function (...a) { return orig.apply(this, a.filter((x) => x != null && x !== false)); };
+}
+
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -1070,6 +1076,8 @@ function logNode(l) { return h('span', { class: lineClass(l) }, l + '\n'); }
 
 function viewConsole() {
   const pre = h('pre', { id: 'log', tabindex: '0', 'aria-label': 'Launcher log' }, S.logs.map(logNode));
+  S.logStick = true; // follow the newest line until the player scrolls up
+  pre.addEventListener('scroll', () => { S.logStick = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 60; });
   return h('div', {},
     pageHead('Console', 'Installation log and game output. Useful when something goes wrong.',
       h('div', { class: 'actions' },
@@ -1082,16 +1090,15 @@ function appendLog(line) {
   if (line.includes('[game]')) {
     S.gameLines.push(line.replace(/^.*?\[game\]\s*/, ''));
     if (S.gameLines.length > 300) S.gameLines.splice(0, 100);
-    if (!S.gameReady && /Sound engine started|OpenAL initialized|Created: \d+x\d+/.test(line)) S.gameReady = true;
+    if (!S.gameReady && /Sound engine started|OpenAL initialized|Created: \d+x\d+|Narrator library|Backend library/.test(line)) S.gameReady = true;
     if (S.view === 'game' && G.paint) G.paint();
   }
   S.logs.push(line);
   if (S.logs.length > 3000) S.logs.splice(0, S.logs.length - 3000);
   const pre = $('#log');
   if (pre && S.view === 'console') {
-    const stick = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 60;
     pre.append(logNode(line));
-    if (stick) pre.scrollTop = pre.scrollHeight;
+    if (S.logStick !== false) pre.scrollTop = pre.scrollHeight;
   }
 }
 
@@ -1588,6 +1595,8 @@ function viewGame() {
   const acc = S.config.account || { name: 'Player' };
   const pill = h('div', { class: 'status-pill' }), timeEl = h('div', { class: 'timer' }), timeSub = h('small');
   const stepper = h('div', { class: 'stepper' }), logBox = h('div', { class: 'mini-log' }), taskHolder = h('div');
+  let logStuck = true; // follow the newest line until the player scrolls up
+  logBox.addEventListener('scroll', () => { logStuck = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 40; });
   const card = taskCard(false);
   taskHolder.append(card.el);
   const stop = h('button', { class: 'btn danger big' }, svg('stop'), 'Stop game');
@@ -1618,9 +1627,8 @@ function viewGame() {
     if (S.task) card.update(S.task);
     if (S.gameLines.length !== shown) {
       shown = S.gameLines.length;
-      const atEnd = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 40;
       logBox.replaceChildren(...(S.gameLines.length ? S.gameLines.slice(-60).map((l) => h('div', { class: /ERROR|Exception/.test(l) ? 'ln-err' : /WARN/.test(l) ? 'ln-warn' : '' }, l)) : [h('div', { class: 'dim' }, 'Game output will appear here as soon as it starts.')]));
-      if (atEnd) logBox.scrollTop = logBox.scrollHeight;
+      if (logStuck) { logBox.scrollTop = logBox.scrollHeight; requestAnimationFrame(() => { if (logStuck) logBox.scrollTop = logBox.scrollHeight; }); }
     }
     stop.hidden = !(S.running || S.task);
     stop.lastChild.textContent = S.running ? 'Stop game' : 'Cancel launch';
@@ -2164,6 +2172,7 @@ async function init() {
   });
   api.on('log', appendLog);
   api.on('game', (g) => {
+    if (g.ready) { S.gameReady = true; if (S.view === 'game' && G.paint) G.paint(); return; }
     const was = S.running;
     S.running = g.id || null;
     S.launching = null;

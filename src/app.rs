@@ -1147,9 +1147,12 @@ impl App {
             linfo!("Joining server {host}:{port}");
             cmd.args.extend(servers::join_args(&inst.mc_version, &host, port));
         }
+        let last_log = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(chrono::Utc::now().timestamp_millis()));
         let running = launch::launch_game(&self.paths, &out.prepared, &cmd, &account.access_token, {
             let folder = std::sync::Mutex::new(launch::Log4jFolder::default());
+            let seen = last_log.clone();
             move |l: String| {
+                seen.store(chrono::Utc::now().timestamp_millis(), std::sync::atomic::Ordering::Relaxed);
                 let lines = folder.lock().map(|mut f| f.feed(&l)).unwrap_or_default();
                 for (lvl, text) in lines {
                     crate::logger::log(lvl, &format!("[game] {text}"));
@@ -1167,6 +1170,25 @@ impl App {
         self.emit("game", json!({"id": id}));
         self.emit("instances", self.instances_json());
 
+        // "game is up" fallback for the status in the UI: a visible Minecraft window and a quiet log (the log markers
+        // the UI also watches are not printed by every modpack)
+        {
+            let (app3, idr, pid, seen) = (self.clone(), id.to_string(), running.pid, last_log.clone());
+            tokio::spawn(async move {
+                for _ in 0..900 {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    let still = app3.inner.lock().unwrap().game.as_ref().map(|g| g.0 == idr).unwrap_or(false);
+                    if !still {
+                        return;
+                    }
+                    let quiet = chrono::Utc::now().timestamp_millis() - seen.load(std::sync::atomic::Ordering::Relaxed) >= 8000;
+                    if quiet && launch::has_visible_window(pid) {
+                        app3.emit("game", json!({"id": idr, "ready": true}));
+                        return;
+                    }
+                }
+            });
+        }
         let app2 = self.clone();
         let idc = id.to_string();
         tokio::spawn(async move {

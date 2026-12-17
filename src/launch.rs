@@ -367,3 +367,36 @@ impl Log4jFolder {
         out
     }
 }
+
+/// Does the process `pid` own a visible top-level window with a title? (Minecraft's GLFW window.) Windows only.
+pub fn has_visible_window(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{HWND, LPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible};
+        struct St {
+            pid: u32,
+            found: bool,
+        }
+        unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> i32 {
+            let st = &mut *(lparam as *mut St);
+            let mut p = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut p);
+            if p == st.pid && IsWindowVisible(hwnd) != 0 && GetWindowTextLengthW(hwnd) > 0 {
+                st.found = true;
+                return 0;
+            }
+            1
+        }
+        let mut st = St { pid, found: false };
+        unsafe {
+            EnumWindows(Some(cb), &mut st as *mut St as LPARAM);
+        }
+        st.found
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        false
+    }
+}
