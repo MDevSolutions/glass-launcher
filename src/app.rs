@@ -1170,18 +1170,38 @@ impl App {
         self.emit("game", json!({"id": id}));
         self.emit("instances", self.instances_json());
 
-        // "game is up" fallback for the status in the UI: a visible Minecraft window and a quiet log (the log markers
-        // the UI also watches are not printed by every modpack)
+        // "game is up" detection for the UI status. Many modpacks stop printing to the console once mods are loaded, so we
+        // also read the game's own logs/latest.log (only if written after launch) and look for the "client is up" markers.
+        // Last resort: a visible window and 60 s of silence in both logs (long single mod loads are common, so be patient).
         {
             let (app3, idr, pid, seen) = (self.clone(), id.to_string(), running.pid, last_log.clone());
+            let latest = game_dir.join("logs").join("latest.log");
             tokio::spawn(async move {
-                for _ in 0..900 {
+                let mut file_quiet_since = chrono::Utc::now().timestamp_millis();
+                let mut last_len = 0u64;
+                for _ in 0..1800 {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     let still = app3.inner.lock().unwrap().game.as_ref().map(|g| g.0 == idr).unwrap_or(false);
                     if !still {
                         return;
                     }
-                    let quiet = chrono::Utc::now().timestamp_millis() - seen.load(std::sync::atomic::Ordering::Relaxed) >= 8000;
+                    let now = chrono::Utc::now().timestamp_millis();
+                    if let Ok(md) = std::fs::metadata(&latest) {
+                        let fresh = md.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64 >= started - 2000).unwrap_or(false);
+                        if fresh {
+                            if md.len() != last_len {
+                                last_len = md.len();
+                                file_quiet_since = now;
+                            }
+                            if let Some(tail) = read_tail(&latest, 96 * 1024) {
+                                if ["Sound engine started", "OpenAL initialized", "Narrator library", "Backend library"].iter().any(|m| tail.contains(m)) {
+                                    app3.emit("game", json!({"id": idr, "ready": true}));
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    let quiet = now - seen.load(std::sync::atomic::Ordering::Relaxed) >= 60_000 && now - file_quiet_since >= 60_000;
                     if quiet && launch::has_visible_window(pid) {
                         app3.emit("game", json!({"id": idr, "ready": true}));
                         return;
@@ -1330,4 +1350,15 @@ pub fn copy_instance(from: &std::path::Path, to: &std::path::Path, with_saves: b
         Ok(())
     }
     rec(from, to, "", with_saves, cancel)
+}
+
+/// Last `max` bytes of a file as lossy text (None if unreadable).
+fn read_tail(p: &std::path::Path, max: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(p).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(max))).ok()?;
+    let mut b = Vec::new();
+    f.read_to_end(&mut b).ok()?;
+    Some(String::from_utf8_lossy(&b).into_owned())
 }

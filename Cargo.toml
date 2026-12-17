@@ -1,6 +1,6 @@
 [package]
 name = "glass-launcher"
-version = "2.8.1"
+version = "2.8.2"
 edition = "2021"
 description = "Portable Minecraft launcher with CurseForge and Modrinth modpacks"
 
