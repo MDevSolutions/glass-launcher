@@ -16,6 +16,7 @@ pub mod transfer;
 pub mod app;
 pub mod browser;
 pub mod auth;
+pub mod installer;
 pub mod java;
 pub mod launch;
 pub mod logger;

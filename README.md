@@ -19,13 +19,20 @@
 
 ## 🚀 Quick start
 
-1. Download **`GlassLauncher.exe`** from the [latest release](https://github.com/MDevSolutions/glass-launcher/releases/latest) and put it anywhere you can write files (Desktop, a USB stick…).
-2. Run it. A `data/` folder appears next to it.
+1. Download **`GlassLauncher.exe`** from the [latest release](https://github.com/MDevSolutions/glass-launcher/releases/latest) and run it.
+2. A small setup window appears:
+   - **not installed yet** → *Install* (default folder `%LOCALAPPDATA%\GlassLauncher`, changeable),
+   - **an older version is installed** → *Update*,
+   - **the same version is installed** → *Repair*.
+
+   Setup creates the folder, copies the launcher and creates / refreshes the desktop shortcut. Your data (`data/` inside the install folder) is never touched by update or repair.
 3. Open **Discover**, pick a modpack, press **Install**. The launcher downloads Java, Minecraft, the loader and the mods by itself.
+
+<p align="center"><img src="docs/screenshots/installer.png" alt="Setup window" width="360"></p>
 
 **Requirements:** Windows 10/11 64-bit and the Microsoft Edge WebView2 Runtime (shipped with Windows 11 and recent Windows 10). Modrinth works immediately; browsing CurseForge needs a free API key (Settings → Pack sources).
 
-> Nothing is written to `AppData`, the registry or the Start menu. Copy the exe together with `data/` to move the whole launcher to another PC.
+> Nothing is written to the registry or the Start menu, and no admin rights are needed. Everything lives in the install folder (`data/` next to the exe); the launcher location can be changed later in Settings → Data & diagnostics → Launcher location (the whole folder is copied and verified first). An exe that is placed next to an existing `data/` folder keeps working as a portable copy.
 
 ## ✨ Features
 

@@ -5,6 +5,17 @@
 const t = (s) => (window.I18N && window.I18N.tr ? window.I18N.tr(s) : s);
 const pl3 = (n, a, b, c) => (n === 1 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c);
 const dict = {
+  "Moving the launcher": "Przenoszenie launchera",
+  "Copying files…": "Kopiowanie plików…",
+  "Close the game before moving the launcher.": "Zamknij grę przed przeniesieniem launchera.",
+  "The launcher is already in this folder.": "Launcher jest już w tym folderze.",
+  "This version is already installed – restart the launcher to start using it.": "Ta wersja jest już zainstalowana – uruchom launcher ponownie, aby jej używać.",
+  "Choose a full folder path (for example C:\\Games\\GlassLauncher).": "Podaj pełną ścieżkę folderu (na przykład C:\\Games\\GlassLauncher).",
+  "Do not install into a drive root – choose a folder (for example C:\\Games\\GlassLauncher).": "Nie instaluj w głównym katalogu dysku – wybierz folder (na przykład C:\\Games\\GlassLauncher).",
+  "This folder needs administrator rights. Choose a folder you can write to, for example one inside your user profile.": "Ten folder wymaga praw administratora. Wybierz folder, do którego możesz zapisywać, na przykład w swoim profilu użytkownika.",
+  "The chosen path is a file, not a folder.": "Wybrana ścieżka to plik, a nie folder.",
+  "The new location cannot be inside the current folder (or the other way round).": "Nowa lokalizacja nie może być wewnątrz obecnego folderu (ani odwrotnie).",
+
   "(403 = server reachable, but the API key is missing or wrong)": "(403 = serwer osiągalny, ale klucz API brakuje/jest zły)",
   "A GitHub username may only contain letters, digits, \"-\", \"_\" and \".\".": "Nazwa użytkownika GitHub może zawierać tylko litery, cyfry, „-”, „_” i „.”.",
   "A file changed during the upload (is the game still running?). Try again after closing the game.": "Plik zmienił się w trakcie wysyłania (czy gra nadal działa?). Spróbuj ponownie po zamknięciu gry.",

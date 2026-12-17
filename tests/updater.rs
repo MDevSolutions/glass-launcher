@@ -149,3 +149,25 @@ async fn rejects_download_urls_outside_the_release_host() {
     let rel = selfupdate::fetch_release(&c).await.unwrap();
     assert!(!rel.info.installable && rel.asset_url.is_none(), "a URL from the API response outside the repository is rejected");
 }
+
+#[test]
+fn restart_path_never_points_at_the_renamed_old_exe() {
+    use glass_launcher::selfupdate::strip_update_suffix;
+    use std::path::Path;
+    // after an update the running exe has been renamed to *.old; a restart must start the NEW GlassLauncher.exe
+    assert_eq!(strip_update_suffix(Path::new("C:/L/GlassLauncher.exe.old")), Path::new("C:/L/GlassLauncher.exe"));
+    assert_eq!(strip_update_suffix(Path::new("C:/L/GlassLauncher.exe.NEW")), Path::new("C:/L/GlassLauncher.exe"));
+    assert_eq!(strip_update_suffix(Path::new("C:/L/GlassLauncher.exe")), Path::new("C:/L/GlassLauncher.exe"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn second_install_before_restart_is_refused_and_flagged() {
+    let b = server(Mode::Good);
+    let (c, _r) = ctx(&b);
+    let (_d, exe) = install_dir();
+    selfupdate::install(&c, &exe).await.unwrap();
+    let rel = selfupdate::fetch_release(&c).await.unwrap();
+    assert!(rel.info.pending_restart, "the UI must offer a restart, not another download");
+    let e = selfupdate::install(&c, &exe).await.expect_err("must not download again");
+    assert!(e.to_string().contains("restart"), "{e}");
+}

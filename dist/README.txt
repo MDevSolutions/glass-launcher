@@ -2,9 +2,11 @@ GLASS LAUNCHER - portable Minecraft launcher (Rust)
 ===================================================
 
 RUNNING
-  1. Put GlassLauncher.exe anywhere you can write files (Desktop, Documents, a USB stick).
-     It is a single self-contained file. No installer, no administrator rights.
-  2. Double-click it. Everything the launcher downloads or creates goes into a "data" folder next to the exe.
+  Double-click GlassLauncher.exe. A small setup window offers to:
+    - install (default folder %LOCALAPPDATA%\GlassLauncher, you can pick another one),
+    - update (when an older version is installed),
+    - repair (when the same version is installed).
+  Setup copies the launcher, creates / refreshes the desktop shortcut and starts it. No admin rights needed.
 
 REQUIREMENTS
   - Windows 10/11 64-bit.
@@ -13,10 +15,10 @@ REQUIREMENTS
   - Modrinth works out of the box. Browsing CurseForge needs a free API key
     (Settings -> Pack sources -> console.curseforge.com).
 
-PORTABILITY
-  Minecraft, Java, mods, settings, logs and UI data all live in "data" next to GlassLauncher.exe.
-  Nothing is written to AppData, the registry or the Start menu. Copy the exe together with "data" to move
-  everything to another PC; delete them to remove everything.
+DATA
+  Minecraft, Java, mods, settings, logs and UI data all live in "data" inside the install folder. Nothing is written to
+  the registry or the Start menu. Move the launcher folder in Settings -> Data & diagnostics -> Launcher location.
+  An exe placed next to an existing "data" folder runs as a portable copy.
 
 UPDATES
   The launcher checks GitHub Releases once after start (Settings -> Data & diagnostics -> About) and offers

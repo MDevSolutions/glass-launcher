@@ -34,7 +34,7 @@ enum UserEvent {
 
 const INIT_JS: &str = r#"
 (() => {
-  const CHANNELS = new Set(['state:get','config:set','discover:search','discover:versions','instance:create','meta:mcVersions','meta:loaders','mods:list','mods:add','mods:toggle','mods:remove','pack:install','task:cancel','instance:play','instance:stop','instance:delete','instance:folder','instance:update','instance:repair','auth:microsoft','auth:offline','auth:removeNick','auth:useMicrosoft','auth:logout','shell:openData','shell:external','storage:size','ui:log','net:diagnose','shell:openLogs','saves:list','sync:connect','sync:disconnect','sync:status','sync:push','sync:pull','sync:deleteRemote','sync:makePrivate','sync:openBackups','snapshot:list','snapshot:create','snapshot:restore','snapshot:delete','update:checkPack','update:pack','update:checkMods','update:mods','transfer:scan','transfer:export','transfer:import','transfer:openFolder','crash:analyze','crash:openReport','ram:recommend','servers:list','servers:save','servers:remove','servers:ping','servers:importDat','selfupdate:check','selfupdate:install','selfupdate:restart','queue:cancel','instance:duplicate','dialog:pick','screens:list','screens:thumb','screens:open','screens:folder','mods:bulk','mods:info']);
+  const CHANNELS = new Set(['state:get','config:set','discover:search','discover:versions','instance:create','meta:mcVersions','meta:loaders','mods:list','mods:add','mods:toggle','mods:remove','pack:install','task:cancel','instance:play','instance:stop','instance:delete','instance:folder','instance:update','instance:repair','auth:microsoft','auth:offline','auth:removeNick','auth:useMicrosoft','auth:logout','shell:openData','shell:external','storage:size','ui:log','net:diagnose','shell:openLogs','saves:list','sync:connect','sync:disconnect','sync:status','sync:push','sync:pull','sync:deleteRemote','sync:makePrivate','sync:openBackups','snapshot:list','snapshot:create','snapshot:restore','snapshot:delete','update:checkPack','update:pack','update:checkMods','update:mods','transfer:scan','transfer:export','transfer:import','transfer:openFolder','crash:analyze','crash:openReport','ram:recommend','servers:list','servers:save','servers:remove','servers:ping','servers:importDat','selfupdate:check','selfupdate:install','selfupdate:restart','setup:state','setup:pick','setup:run','setup:launch','location:get','location:move','queue:cancel','instance:duplicate','dialog:pick','screens:list','screens:thumb','screens:open','screens:folder','mods:bulk','mods:info']);
   const EVENTS = new Set(['task','log','game','instances','toast','win:max','crash','queue','files:dropped','sync:hint','app:update']);
   const pending = new Map(); let seq = 0; const handlers = {};
   const post = (m) => window.ipc.postMessage(JSON.stringify(m));
@@ -144,13 +144,138 @@ fn build_webview(window: &Window, builder: WebViewBuilder) -> wry::Result<WebVie
     }
 }
 
+/// The small installer / updater window (a downloaded exe that is not an installed copy). Returns when the window closes.
+fn run_setup() {
+    use glass_launcher::installer::{self, Env};
+    let env = Env::system();
+    let exe = glass_launcher::selfupdate::installed_exe().unwrap_or_default();
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+    let window = match WindowBuilder::new()
+        .with_title("Glass Launcher Setup")
+        .with_inner_size(LogicalSize::new(560.0, 560.0))
+        .with_resizable(false)
+        .with_decorations(false)
+        .with_window_icon(load_icon())
+        .build(&event_loop)
+    {
+        Ok(w) => w,
+        Err(e) => {
+            error_box("Glass Launcher Setup", &format!("Cannot open the window: {e}"));
+            return;
+        }
+    };
+    #[cfg(windows)]
+    if let Some(m) = window.current_monitor() {
+        let (ms, ws, mp) = (m.size(), window.outer_size(), m.position());
+        window.set_outer_position(PhysicalPosition::new(mp.x + (ms.width as i32 - ws.width as i32) / 2, mp.y + (ms.height as i32 - ws.height as i32) / 2));
+    }
+    // the WebView2 profile goes to the temp folder – nothing may be created next to the downloaded exe
+    let wv_dir = std::env::temp_dir().join("GlassLauncherSetup");
+    let mut web_ctx = WebContext::new(Some(wv_dir.clone()));
+    let start_url = if cfg!(windows) { "http://app.localhost/setup.html" } else { "app://localhost/setup.html" };
+    let ipc_proxy = proxy.clone();
+    let builder = with_args(WebViewBuilder::new_with_web_context(&mut web_ctx))
+        .with_background_color((11, 13, 23, 255))
+        .with_initialization_script(INIT_JS)
+        .with_custom_protocol("app".into(), |_id, req: Request<Vec<u8>>| {
+            let mut path = req.uri().path().trim_start_matches('/').to_string();
+            if path.is_empty() {
+                path = "setup.html".into();
+            }
+            match Assets::get(&path) {
+                Some(f) => Response::builder().header(CONTENT_TYPE, mime(&path)).header("Cache-Control", "no-store").body(Cow::Owned(f.data.into_owned())).unwrap(),
+                None => Response::builder().status(404).body(Cow::Borrowed(&b"not found"[..])).unwrap(),
+            }
+        })
+        .with_navigation_handler(|url| url.starts_with("app://") || url.starts_with("http://app.localhost") || url.starts_with("about:"))
+        .with_ipc_handler(move |req: Request<String>| {
+            let Ok(m) = serde_json::from_str::<Value>(req.body()) else { return };
+            if let Some(w) = m["win"].as_str() {
+                let _ = ipc_proxy.send_event(UserEvent::Native(w.to_string()));
+                return;
+            }
+            let id = m["id"].as_u64().unwrap_or(0);
+            let ch = m["ch"].as_str().unwrap_or("").to_string();
+            let arg = m["arg"].clone();
+            let (proxy, env, exe) = (ipc_proxy.clone(), env.clone(), exe.clone());
+            std::thread::spawn(move || {
+                let res: Result<Value, String> = match ch.as_str() {
+                    "setup:state" => Ok(json!(installer::setup_state(&env))),
+                    "setup:pick" => Ok(json!(glass_launcher::dialog::pick("folder", "Choose the install folder"))),
+                    "setup:run" => {
+                        let dir = std::path::PathBuf::from(arg["dir"].as_str().unwrap_or(""));
+                        installer::perform(&env, &exe, &dir, arg["shortcut"].as_bool().unwrap_or(true)).map(|o| json!(o)).map_err(|e| e.to_string())
+                    }
+                    "setup:launch" => {
+                        let target = std::path::PathBuf::from(arg["exe"].as_str().unwrap_or(""));
+                        let mut cmd = std::process::Command::new(&target);
+                        if let Some(d) = target.parent() {
+                            cmd.current_dir(d);
+                        }
+                        match cmd.spawn() {
+                            Ok(_) => {
+                                let _ = proxy.send_event(UserEvent::Native("close".into()));
+                                Ok(json!(true))
+                            }
+                            Err(e) => Err(format!("Could not start {}: {e}", target.display())),
+                        }
+                    }
+                    _ => Err(format!("Unknown channel: {ch}")),
+                };
+                let payload = match res {
+                    Ok(d) => json!({"ok": true, "data": d}),
+                    Err(e) => json!({"ok": false, "error": e}),
+                };
+                if id != 0 {
+                    let _ = proxy.send_event(UserEvent::Eval(format!("window.__resolve({id},{payload})")));
+                }
+            });
+        })
+        .with_url(start_url);
+    let webview = match build_webview(&window, builder) {
+        Ok(w) => w,
+        Err(e) => {
+            error_box("Glass Launcher Setup", &format!("Could not start the interface (WebView2).\n\nInstall the \"Microsoft Edge WebView2 Runtime\" (it ships with Windows 11 and recent Windows 10; download: https://developer.microsoft.com/microsoft-edge/webview2/).\n\n{e}"));
+            return;
+        }
+    };
+    event_loop.run(move |event, _t, flow| {
+        *flow = ControlFlow::Wait;
+        match event {
+            Event::UserEvent(UserEvent::Eval(js)) => {
+                let _ = webview.evaluate_script(&js);
+            }
+            Event::UserEvent(UserEvent::Native(cmd)) => match cmd.as_str() {
+                "close" => *flow = ControlFlow::Exit,
+                "drag" => {
+                    let _ = window.drag_window();
+                }
+                _ => {}
+            },
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
+            _ => {}
+        }
+    });
+}
+
 fn main() {
+    // a downloaded exe that is not an installed copy → installer / updater / repair window
+    if let Ok(exe) = glass_launcher::selfupdate::installed_exe() {
+        if glass_launcher::installer::is_setup_mode(&exe) {
+            run_setup();
+            return;
+        }
+    }
     // after an update the previous process is still shutting down for a moment (shared WebView2 profile)
-    if std::env::args().any(|a| a == "--updated") {
+    if std::env::args().any(|a| a == "--updated" || a == "--moved-from") {
         std::thread::sleep(std::time::Duration::from_millis(1800));
     }
     if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
         glass_launcher::selfupdate::cleanup_old(&d);
+    }
+    if let Ok(exe) = glass_launcher::selfupdate::installed_exe() {
+        glass_launcher::installer::refresh_install_info(&glass_launcher::installer::Env::system(), &exe);
     }
     let paths = Arc::new(Paths::detect());
     if let Err(e) = paths.ensure() {
@@ -171,6 +296,28 @@ fn main() {
         if f.try_lock().is_err() {
             error_box("Glass Launcher", "The launcher is already running.");
             return;
+        }
+    }
+
+    // after "move the launcher": the old folder is removed once the previous process has exited
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if let (Some(i), true) = (args.iter().position(|a| a == "--moved-from"), args.iter().any(|a| a == "--delete-old")) {
+            if let Some(old) = args.get(i + 1).map(std::path::PathBuf::from) {
+                let new = paths.root.clone();
+                std::thread::spawn(move || {
+                    for attempt in 1..=30 {
+                        match glass_launcher::installer::remove_old_folder(&old, &new) {
+                            Ok(()) => {
+                                linfo!("✓ Old launcher folder removed: {}", old.display());
+                                return;
+                            }
+                            Err(e) if attempt == 30 => lwarn!("{e}"),
+                            Err(_) => std::thread::sleep(std::time::Duration::from_millis(1000)),
+                        }
+                    }
+                });
+            }
         }
     }
 

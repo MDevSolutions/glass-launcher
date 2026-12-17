@@ -668,8 +668,10 @@ impl App {
             "servers:ping" => Ok(json!(servers::ping(&s_of(arg, "address")).await)),
             "dialog:pick" => {
                 let kind: &'static str = match s_of(arg, "kind").as_str() { "folder" => "folder", "exe" => "exe", _ => "file" };
-                let title = match kind { "folder" => "Choose a folder to import", "exe" => "Choose the java.exe file", _ => "Choose a file to import" };
-                let p = tokio::task::spawn_blocking(move || crate::dialog::pick(kind, title)).await?;
+                let default_title = match kind { "folder" => "Choose a folder to import", "exe" => "Choose the java.exe file", _ => "Choose a file to import" };
+                let custom = s_of(arg, "title");
+                let title: String = if custom.is_empty() { default_title.to_string() } else { custom };
+                let p = tokio::task::spawn_blocking(move || crate::dialog::pick(kind, &title)).await?;
                 Ok(json!(p))
             }
             "screens:list" => {
@@ -730,12 +732,15 @@ impl App {
                 if self.inner.lock().unwrap().game.is_some() {
                     return Err(Error::msg("Close the game before updating the launcher."));
                 }
-                let exe = std::env::current_exe().map_err(|e| Error::msg(format!("Cannot determine the launcher path: {e}")))?;
+                let exe = crate::selfupdate::installed_exe().map_err(|e| Error::msg(format!("Cannot determine the launcher path: {e}")))?;
                 let v = self.run_task("Updating launcher".into(), |ctx| async move { crate::selfupdate::install(&ctx, &exe).await }).await?;
                 Ok(json!({"version": v}))
             }
             "selfupdate:restart" => {
-                let exe = std::env::current_exe().map_err(|e| Error::msg(format!("Cannot determine the launcher path: {e}")))?;
+                let exe = crate::selfupdate::installed_exe().map_err(|e| Error::msg(format!("Cannot determine the launcher path: {e}")))?;
+                if !exe.is_file() {
+                    return Err(Error::msg(format!("The launcher file {} was not found – start it manually.", exe.display())));
+                }
                 let mut cmd = std::process::Command::new(&exe);
                 cmd.arg("--updated");
                 if let Some(d) = exe.parent() {
@@ -748,6 +753,56 @@ impl App {
                     std::process::exit(0);
                 });
                 Ok(json!(true))
+            }
+            "location:get" => {
+                let env = crate::installer::Env::system();
+                Ok(json!({
+                    "dir": self.paths.root.to_string_lossy(),
+                    "defaultDir": env.default_dir().to_string_lossy(),
+                    "installed": crate::installer::read_info(&self.paths.root).is_some(),
+                }))
+            }
+            "location:move" => {
+                use crate::installer as ins;
+                if self.inner.lock().unwrap().game.is_some() {
+                    return Err(Error::msg("Close the game before moving the launcher."));
+                }
+                let env = ins::Env::system();
+                let target = std::path::PathBuf::from(s_of(arg, "dir"));
+                let delete_old = arg["deleteOld"].as_bool().unwrap_or(false);
+                ins::validate_dir(&target)?;
+                let dst = ins::effective_dir(&target);
+                let src = self.paths.root.clone();
+                if dst == src {
+                    return Err(Error::msg("The launcher is already in this folder."));
+                }
+                let (src2, dst2) = (src.clone(), dst.clone());
+                let n = self
+                    .run_task("Moving the launcher".into(), |ctx| async move {
+                        ctx.report(0.0, "Copying files…");
+                        let c2 = ctx.clone();
+                        tokio::task::spawn_blocking(move || {
+                            ins::copy_launcher_folder(&src2, &dst2, &|d, t| c2.report(if t > 0 { d as f64 / t as f64 * 0.95 } else { 0.0 }, "Copying files…"), &|| c2.cancel.is_cancelled())
+                        })
+                        .await?
+                    })
+                    .await?;
+                let shortcut_error = ins::finish_move(&env, &dst);
+                linfo!("✓ Launcher folder copied to {} ({n} files).", dst.display());
+                let exe = dst.join(ins::EXE_NAME);
+                let mut cmd = std::process::Command::new(&exe);
+                cmd.arg("--moved-from").arg(&src);
+                if delete_old {
+                    cmd.arg("--delete-old");
+                }
+                cmd.current_dir(&dst);
+                cmd.spawn().map_err(|e| Error::msg(format!("The files were copied to {}, but the launcher could not be started there: {e}", dst.display())))?;
+                self.shutdown();
+                tokio::spawn(async {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    std::process::exit(0);
+                });
+                Ok(json!({"dir": dst.to_string_lossy(), "shortcutError": shortcut_error}))
             }
             "queue:cancel" => {
                 let qid = arg["id"].as_u64().unwrap_or(0);

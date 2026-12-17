@@ -1460,6 +1460,11 @@ function viewSettings() {
           h('p', { class: 'desc' }, 'Everything – Java, Minecraft, mods and worlds – lives in a single folder next to the launcher. To move it to another computer or a USB stick, copy the whole folder.'),
           h('div', { class: 'path' }, S.paths.data || ''), sizes,
           h('div', {}, h('button', { class: 'btn', onclick: () => call('shell:openData').catch(() => {}) }, svg('folder'), 'Open data folder'))),
+        h('section', { class: 'panel glass' }, h('h2', {}, 'Launcher location'),
+          h('p', { class: 'desc' }, 'The folder with the launcher and all your data (Java, Minecraft, instances, worlds). You can move it to another disk or folder – everything is copied and verified first.'),
+          (() => { const path = h('div', { class: 'path' }, S.paths.root || S.paths.data || ''); const b = h('button', { class: 'btn', onclick: () => moveLauncher(b) }, svg('folder'), 'Change location…');
+            call('location:get', {}, { quiet: true }).then((l) => { path.textContent = l.dir; }).catch(() => {});
+            return h('div', { class: 'line wrap' }, path, b); })()),
         h('section', { class: 'panel glass' }, h('h2', {}, 'About'),
           h('p', { class: 'desc' }, `Glass Launcher ${S.version || ''}. Updating replaces only the program files – the data/ folder is left untouched.`),
           (() => { const out = h('span', { class: 'desc', style: 'margin:0' }); const b = h('button', { class: 'btn', onclick: () => checkUpdateNow(b, out) }, 'Check for updates'); return h('div', { class: 'line wrap' }, b, out); })(),
@@ -2070,9 +2075,11 @@ function updBanner() {
   if (!u || !u.available) return null;
   return h('div', { class: 'banner glass', role: 'status' },
     h('div', { class: 'b-ico' }, svg('download')),
-    h('div', { class: 'grow' }, h('b', {}, `A new launcher version is available: ${u.latest}`), h('p', {}, `You have ${u.current}. Updating does not touch your worlds, instances or settings.`)),
-    h('button', { class: 'btn primary', onclick: () => openUpdate(u) }, 'View and update'));
+    h('div', { class: 'grow' }, h('b', {}, u.pendingRestart ? `Version ${u.latest} is installed – restart to start using it` : `A new launcher version is available: ${u.latest}`), h('p', {}, u.pendingRestart ? 'The old version is still running until you restart.' : `You have ${u.current}. Updating does not touch your worlds, instances or settings.`)),
+    u.pendingRestart ? restartBtn() : h('button', { class: 'btn primary', onclick: () => openUpdate(u) }, 'View and update'));
 }
+
+const restartBtn = () => h('button', { class: 'btn primary', onclick: async () => { try { await call('selfupdate:restart', {}, { quiet: true }); } catch (e) { toast(e.message, 'error'); } } }, svg('refresh'), 'Restart now');
 
 function openUpdate(u) {
   openModal((modal, close) => {
@@ -2085,9 +2092,9 @@ function openUpdate(u) {
       status.textContent = 'Downloading and verifying the package… progress is shown in the bottom bar.';
       try {
         const r = await call('selfupdate:install', {}, { quiet: true });
-        S.appUpd = null; renderView();
+        S.appUpd = { ...u, pendingRestart: true }; renderView();
         status.textContent = `Version ${r.version} installed. Restart the launcher to use it.`;
-        go.replaceWith(h('button', { class: 'btn primary', onclick: async () => { try { await call('selfupdate:restart', {}, { quiet: true }); } catch (e) { toast(e.message, 'error'); } } }, 'Restart'));
+        go.replaceWith(restartBtn());
         later.textContent = 'Close'; later.disabled = false;
       } catch (e) {
         status.textContent = e.cancelled ? 'Cancelled. Nothing was changed.' : e.message;
@@ -2101,7 +2108,27 @@ function openUpdate(u) {
       status,
       h('div', { class: 'foot' },
         h('button', { class: 'btn ghost', onclick: () => api.invoke('shell:external', { url: u.page || REPO_URL + '/releases' }) }, svg('external'), 'Release page'),
-        later, ...(u.installable ? [go] : [])));
+        later, ...(u.pendingRestart ? [restartBtn()] : u.installable ? [go] : [])));
+  });
+}
+
+async function moveLauncher(btn) {
+  let dir;
+  try { dir = await call('dialog:pick', { kind: 'folder', title: 'Choose the new launcher folder' }, { quiet: true }); } catch (e) { toast(e.message, 'error'); return; }
+  if (!dir) return;
+  let del = true;
+  openModal((m, close) => {
+    const chk = h('input', { type: 'checkbox', checked: true, onchange: (e) => { del = e.target.checked; } });
+    m.append(h('h2', {}, 'Move the launcher?'),
+      h('p', {}, 'All launcher files and your data will be copied to:'), h('div', { class: 'path' }, dir),
+      h('p', { class: 'hint' }, 'The copy is verified file by file before anything is switched. The launcher then restarts from the new location and the desktop shortcut is updated. This can take a while for large instances.'),
+      h('label', { class: 'chk' }, chk, 'Delete the old folder afterwards (only the launcher’s own files)'),
+      h('div', { class: 'foot' }, h('button', { class: 'btn ghost', onclick: close }, 'Cancel'),
+        h('button', { class: 'btn primary', onclick: async () => {
+          close();
+          try { const r = await call('location:move', { dir, deleteOld: del }, { quiet: true }); if (r.shortcutError) toast(r.shortcutError, 'warn'); }
+          catch (e) { toast(e.cancelled ? 'Cancelled. Nothing was changed.' : e.message, e.cancelled ? 'warn' : 'error'); }
+        } }, 'Move')));
   });
 }
 

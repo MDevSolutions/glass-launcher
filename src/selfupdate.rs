@@ -28,7 +28,12 @@ pub struct Info {
     pub size: u64,
     /// Whether the release has an installable file (asset + checksum).
     pub installable: bool,
+    /// This version was already installed by this running process – only a restart is missing.
+    pub pending_restart: bool,
 }
+
+/// Version installed by this process but not running yet (the old exe keeps running until a restart).
+static PENDING_RESTART: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
 
 pub struct Release {
     pub info: Info,
@@ -88,6 +93,7 @@ pub async fn fetch_release(ctx: &Ctx) -> Result<Release> {
         page: v["html_url"].as_str().unwrap_or("").to_string(),
         size: asset.and_then(|a| a["size"].as_u64()).unwrap_or(0),
         installable,
+        pending_restart: PENDING_RESTART.lock().map(|p| p.iter().any(|(k, v)| k == &ctx.paths.root && *v == format!("{}.{}.{}", latest.0, latest.1, latest.2))).unwrap_or(false),
     };
     Ok(Release { info, asset_url, digest, digest_url })
 }
@@ -203,6 +209,9 @@ pub fn cleanup_old(dir: &Path) {
 /// Downloads, verifies and installs the release. Returns the installed version number.
 pub async fn install(ctx: &Ctx, exe: &Path) -> Result<String> {
     let rel = fetch_release(ctx).await?;
+    if rel.info.pending_restart {
+        return Err(Error::msg("This version is already installed – restart the launcher to start using it."));
+    }
     if !rel.info.available {
         return Err(Error::msg("You already have the latest launcher version."));
     }
@@ -259,9 +268,31 @@ pub async fn install(ctx: &Ctx, exe: &Path) -> Result<String> {
         let files = tokio::task::spawn_blocking(move || swap_files(&d2, &e2)).await??;
         crate::linfo!("✓ Launcher updated to {} (files: {}).", rel.info.latest, files.join(", "));
         ctx.report(1.0, "Done");
+        if let Ok(mut p) = PENDING_RESTART.lock() {
+            p.retain(|(k, _)| k != &ctx.paths.root);
+            p.push((ctx.paths.root.clone(), rel.info.latest.clone()));
+        }
         Ok(rel.info.latest.clone())
     }
     .await;
     let _ = tokio::fs::remove_dir_all(&tmp).await;
     res
+}
+
+/// Path of the launcher exe that a restart must start.
+/// On Windows a running exe can be renamed but keeps running, and `current_exe()` then reports the NEW name
+/// (`GlassLauncher.exe.old`). Restarting that path would start the old version again, so the suffix is stripped.
+pub fn installed_exe() -> std::io::Result<PathBuf> {
+    Ok(strip_update_suffix(&std::env::current_exe()?))
+}
+
+pub fn strip_update_suffix(p: &Path) -> PathBuf {
+    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let lower = name.to_lowercase();
+    for suf in [".old", ".new"] {
+        if lower.ends_with(suf) && lower.len() > suf.len() {
+            return p.with_file_name(&name[..name.len() - suf.len()]);
+        }
+    }
+    p.to_path_buf()
 }
