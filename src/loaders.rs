@@ -143,7 +143,8 @@ async fn run_installer(ctx: &Ctx, java: &Path, args: &[String], cwd: &Path) -> R
                 tail.push(line.clone());
                 if tail.len() > 40 { tail.remove(0); }
                 if let Some(m) = dl_re.captures(&line) { last_url = m[1].to_string(); }
-                if line.trim_start().starts_with("at ") || line.starts_with("Caused by:") { ldebug!("[installer] {line}"); } else { linfo!("[installer] {line}"); }
+                // installers list every extracted file (indented lines) – keep that out of the normal log
+                if line.trim_start().starts_with("at ") || line.starts_with("Caused by:") || line.starts_with(char::is_whitespace) { ldebug!("[installer] {line}"); } else { linfo!("[installer] {line}"); }
                 lines_n += 1;
                 let short: String = line.chars().take(70).collect();
                 ctx.report((0.0 + lines_n as f64 / 600.0).min(0.95), &short);

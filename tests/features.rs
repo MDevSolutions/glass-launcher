@@ -206,3 +206,31 @@ fn json_backup_recovers_from_corruption() {
     let v: serde_json::Value = glass_launcher::store::read_json(&p).expect("recovered from .bak");
     assert_eq!(v["v"], 1);
 }
+
+#[test]
+fn log4j_xml_from_the_game_is_folded_into_readable_lines() {
+    use glass_launcher::launch::Log4jFolder;
+    use glass_launcher::logger::Level;
+    let mut f = Log4jFolder::default();
+    let raw = [
+        r#"  <log4j:Event logger="net.neoforged.fml.loading.ImmediateWindowHandler" timestamp="1797528077924" level="INFO" thread="main">"#,
+        r#"    <log4j:Message><![CDATA[Loading ImmediateWindowProvider fmlearlywindow]]></log4j:Message>"#,
+        r#"  </log4j:Event>"#,
+    ];
+    let mut out = vec![];
+    for l in raw {
+        out.extend(f.feed(l));
+    }
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].1, "[main] ImmediateWindowHandler: Loading ImmediateWindowProvider fmlearlywindow");
+    assert!(matches!(out[0].0, Level::Info));
+    // warnings keep their level, multi-line messages and plain lines pass through
+    let mut out = vec![];
+    for l in [r#"<log4j:Event logger="a.b.Mixin" timestamp="1" level="WARN" thread="Render thread">"#, "<log4j:Message><![CDATA[first", "second]]></log4j:Message>", "</log4j:Event>", "plain stderr line"] {
+        out.extend(f.feed(l));
+    }
+    assert_eq!(out.len(), 3);
+    assert!(matches!(out[0].0, Level::Warn) && out[0].1.starts_with("WARN [Render thread] Mixin: first"));
+    assert_eq!(out[1].1, "    second");
+    assert_eq!(out[2].1, "plain stderr line");
+}

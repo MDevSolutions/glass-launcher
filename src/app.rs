@@ -1092,7 +1092,15 @@ impl App {
             linfo!("Joining server {host}:{port}");
             cmd.args.extend(servers::join_args(&inst.mc_version, &host, port));
         }
-        let running = launch::launch_game(&self.paths, &out.prepared, &cmd, &account.access_token, |l| linfo!("[game] {l}")).await?;
+        let running = launch::launch_game(&self.paths, &out.prepared, &cmd, &account.access_token, {
+            let folder = std::sync::Mutex::new(launch::Log4jFolder::default());
+            move |l: String| {
+                let lines = folder.lock().map(|mut f| f.feed(&l)).unwrap_or_default();
+                for (lvl, text) in lines {
+                    crate::logger::log(lvl, &format!("[game] {text}"));
+                }
+            }
+        }).await?;
         {
             let mut i = self.inner.lock().unwrap();
             i.game = Some((id.to_string(), running.pid));

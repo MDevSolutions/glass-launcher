@@ -280,3 +280,90 @@ pub async fn run_hook(label: &str, command: &str, cwd: &Path, env: &[(String, St
     }
     Ok(())
 }
+
+/// The game's logging config (Mojang's `client-1.12.xml`) makes Java print every record as multi-line log4j XML.
+/// This folds each `<log4j:Event>…</log4j:Event>` block into one readable line:
+/// `LEVEL [thread] logger: message` (stack traces follow as separate lines).
+#[derive(Default)]
+pub struct Log4jFolder {
+    buf: Option<String>,
+}
+
+impl Log4jFolder {
+    /// Feeds one raw output line; returns the lines to show (possibly none while an event is still being collected).
+    pub fn feed(&mut self, raw: &str) -> Vec<(crate::logger::Level, String)> {
+        let t = raw.trim();
+        if let Some(buf) = self.buf.as_mut() {
+            buf.push('\n');
+            buf.push_str(raw);
+            if t.contains("</log4j:Event>") {
+                let ev = self.buf.take().unwrap_or_default();
+                return Self::render(&ev);
+            }
+            if buf.len() > 200_000 {
+                self.buf = None; // runaway block: give up and drop it
+            }
+            return vec![];
+        }
+        if t.starts_with("<log4j:Event") {
+            if t.contains("</log4j:Event>") {
+                return Self::render(t);
+            }
+            self.buf = Some(raw.to_string());
+            return vec![];
+        }
+        if t.is_empty() {
+            return vec![];
+        }
+        vec![(crate::logger::Level::Info, t.to_string())]
+    }
+
+    fn attr(ev: &str, name: &str) -> String {
+        let key = format!("{name}=\"");
+        ev.find(&key)
+            .and_then(|i| {
+                let rest = &ev[i + key.len()..];
+                rest.find('"').map(|j| rest[..j].to_string())
+            })
+            .unwrap_or_default()
+    }
+
+    fn cdata(ev: &str, tag: &str) -> String {
+        let open = format!("<log4j:{tag}>");
+        let close = format!("</log4j:{tag}>");
+        let (Some(a), Some(b)) = (ev.find(&open), ev.find(&close)) else { return String::new() };
+        if b < a + open.len() {
+            return String::new();
+        }
+        let inner = ev[a + open.len()..b].trim();
+        inner.strip_prefix("<![CDATA[").and_then(|x| x.strip_suffix("]]>")).unwrap_or(inner).trim_end().to_string()
+    }
+
+    fn render(ev: &str) -> Vec<(crate::logger::Level, String)> {
+        use crate::logger::Level;
+        let level = Self::attr(ev, "level").to_uppercase();
+        let thread = Self::attr(ev, "thread");
+        let logger = Self::attr(ev, "logger");
+        let msg = Self::cdata(ev, "Message");
+        let lvl = match level.as_str() {
+            "FATAL" | "ERROR" => Level::Error,
+            "WARN" => Level::Warn,
+            "DEBUG" | "TRACE" => Level::Debug,
+            _ => Level::Info,
+        };
+        let short_logger = logger.rsplit('.').next().unwrap_or(&logger);
+        let mut out = vec![];
+        let mut lines = msg.lines();
+        let first = lines.next().unwrap_or("");
+        let head = if matches!(lvl, Level::Warn | Level::Error) { format!("{level} ") } else { String::new() };
+        out.push((lvl, format!("{head}[{thread}] {short_logger}: {first}")));
+        for l in lines {
+            out.push((lvl, format!("    {l}")));
+        }
+        let thr = Self::cdata(ev, "Throwable");
+        for l in thr.lines().take(60) {
+            out.push((lvl, format!("    {l}")));
+        }
+        out
+    }
+}
