@@ -124,6 +124,12 @@ pub fn show(app: &mut GlassApp, ctx: &egui::Context) {
                     "dup" => app.views.pending_menu = Some((2, fid)),
                     "look" => app.views.pending_menu = Some((1, fid)),
                     "export" => app.views.pending_menu = Some((6, fid)),
+                    "import" => app.views.open_import = true,
+                    "crash" => {
+                        if let Some(v) = std::env::var("GLASS_CRASH").ok().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+                            app.views.extra.crash = Some(v);
+                        }
+                    }
                     _ => {}
                 }
                 app.views.modal_env_done = m != "create";

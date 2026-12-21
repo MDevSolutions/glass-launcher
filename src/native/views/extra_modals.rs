@@ -1,5 +1,5 @@
 //! Export, import, crash diagnosis and launcher update dialogs.
-use egui::Ui;
+use egui::{pos2, vec2, Color32, Rect, Sense, Ui};
 use serde_json::{json, Value};
 
 use super::super::theme::*;
@@ -125,19 +125,19 @@ fn export(app: &mut GlassApp, ctx: &egui::Context) {
     let mut act = 0;
     let closed = modal(ctx, "m_export", 520.0, |ui| {
         h2(ui, &format!("Export: {}", e.name), 24.0);
+        // `.exp-opts`: column, gap 14
+        ui.spacing_mut().item_spacing.y = 14.0;
         segmented(ui, &[("glass", "Glass (.zip)".into()), ("mrpack", "Modrinth (.mrpack)".into())], &mut e.fmt, false);
-        text_wrap(ui, if e.fmt == "glass" { "The launcher’s full format – keeps the mod list, settings and (optionally) worlds. Best for moving between your own computers." } else { "A standard read by the Modrinth app and other launchers." }, 13.0, MUTED);
         ui.horizontal(|ui| {
-            checkbox(ui, &mut e.light);
-            text(ui, "Light file – without mods that can be downloaded from the internet", 13.5, TEXT);
+            ui.add_space(0.0);
+            text_wrap(ui, if e.fmt == "glass" { "The launcher’s full format – keeps the mod list, settings and (optionally) worlds. Best for moving between your own computers." } else { "A standard read by the Modrinth App, Prism, ATLauncher and others. CurseForge mods are included in the pack as files." }, 13.0, MUTED);
         });
+        check_row(ui, &mut e.light, "Light file – without mods that can be downloaded from the internet");
         if e.fmt == "glass" {
-            ui.horizontal(|ui| {
-                checkbox(ui, &mut e.saves);
-                text(ui, "Include worlds (saves)", 13.5, TEXT);
-            });
+            check_row(ui, &mut e.saves, "Include worlds (saves)");
         }
-        ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.y = 18.0;
+        modal_foot(ui, |ui| {
             if btn("Export").icon("arrow-up").primary().show(ui).clicked() {
                 act = 1;
             }
@@ -159,46 +159,76 @@ fn import(app: &mut GlassApp, ctx: &egui::Context) {
     let mut act: Option<(&str, String)> = None;
     let closed = modal(ctx, "m_import", 760.0, |ui| {
         h2(ui, "Import instance", 24.0);
-        text_wrap(ui, "Choose a file (a Glass export .zip, .mrpack, a CurseForge pack .zip) or a Prism/MultiMC instance folder – or simply drag it onto the launcher window.", 13.5, MUTED);
+        // `.imp-body`: column, gap 14
+        ui.spacing_mut().item_spacing.y = 14.0;
         match &i.list {
             None => {
-                text(ui, "Looking for files to import…", 13.5, MUTED);
-            }
-            Some(l) if l.is_empty() => {
-                text(ui, "Nothing here yet. Use “Choose file…” or drag a pack onto the launcher window.", 13.5, FAINT);
+                ui.horizontal(|ui| {
+                    text(ui, "Looking for files to import…", 13.0, MUTED);
+                });
             }
             Some(l) => {
-                for c in l {
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            text_bold(ui, s(c, "name").to_string(), 14.0, TEXT);
-                            text(ui, s(c, "label").to_string(), 12.0, FAINT);
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if btn("Import").primary().small().show(ui).clicked() {
+                {
+                    let mut job = egui::text::LayoutJob::single_section("Choose a file (a Glass export .zip, .mrpack, a CurseForge pack .zip) or a Prism/MultiMC instance folder – or simply drag it onto the launcher window. Prism/MultiMC instances found automatically appear below.".to_string(), egui::TextFormat { font_id: body(14.0), color: MUTED, line_height: Some(21.0), ..Default::default() });
+                    job.wrap.max_width = ui.available_width() + 4.0;
+                    let g = ui.painter().layout_job(job);
+                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y), Sense::hover());
+                    ui.painter().galley(r.min, g, MUTED);
+                }
+                if l.is_empty() {
+                    empty_small(ui, false, "download", "Nothing here yet", "Use “Choose file…” or drag a pack onto the launcher window.", None);
+                } else {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 10.0;
+                        for c in l {
+                            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 68.0), Sense::hover());
+                            let hov = ui.rect_contains_pointer(row);
+                            glass(ui.painter(), row, 9.0);
+                            if hov {
+                                ui.painter().rect_stroke(row, 9u8, egui::Stroke::new(1.0, rgba(154, 123, 255, 0.35)), egui::StrokeKind::Inside);
+                            }
+                            let lg = Rect::from_min_size(pos2(row.left() + 11.0, row.top() + 11.0), vec2(46.0, 46.0));
+                            gradient_rrect(ui.painter(), lg, 7.0, 145.0, &[(0.0, Color32::from_rgb(0x12, 0x15, 0x2b)), (1.0, Color32::from_rgb(0x1a, 0x1e, 0x3b))]);
+                            paint_icon(ui, Rect::from_center_size(lg.center(), vec2(22.0, 22.0)), "cube", DIAMOND);
+                            let mx = row.left() + 71.0;
+                            let mw = row.width() - 71.0 - 14.0 - 81.4 - 14.0;
+                            let mut job = egui::text::LayoutJob::single_section(s(c, "name").to_string(), egui::TextFormat { font_id: heading(15.0), color: TEXT, ..Default::default() });
+                            job.wrap = egui::text::TextWrapping { max_width: mw, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+                            let g = ui.painter().layout_job(job);
+                            ui.painter().galley(pos2(mx, row.top() + 15.1 + (18.0 - g.size().y) / 2.0 + 0.5), g, TEXT);
+                            let mut job = egui::text::LayoutJob::single_section(s(c, "label").to_string(), egui::TextFormat { font_id: body(12.5), color: FAINT, ..Default::default() });
+                            job.wrap = egui::text::TextWrapping { max_width: mw, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+                            let g = ui.painter().layout_job(job);
+                            ui.painter().galley(pos2(mx, row.top() + 34.0 + (18.0 - g.size().y) / 2.0), g, FAINT);
+                            let mut bc = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(row.left(), row.top() + 1.0), pos2(row.right() - 15.0, row.bottom() - 1.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                            if btn("Import").primary().show(&mut bc).clicked() {
                                 act = Some(("import", s(c, "path").to_string()));
                             }
-                        });
+                        }
                     });
                 }
             }
         }
-        ui.horizontal_wrapped(|ui| {
-            if btn("Choose file…").icon("download").primary().show(ui).clicked() {
-                act = Some(("pick", "file".into()));
-            }
-            if btn("Choose folder…").icon("folder").show(ui).clicked() {
-                act = Some(("pick", "folder".into()));
-            }
-            if btn("Open drop folder").icon("folder").show(ui).clicked() {
-                act = Some(("drop", String::new()));
-            }
-            if btn("").icon("refresh").ghost().show(ui).clicked() {
-                act = Some(("scan", String::new()));
-            }
+        // `.imp-foot`: tools on the left, Close on the right
+        modal_foot(ui, |ui| {
             if btn("Close").show(ui).clicked() {
                 act = Some(("close", String::new()));
             }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                if btn("Choose file…").icon("download").primary().show(ui).clicked() {
+                    act = Some(("pick", "file".into()));
+                }
+                if btn("Choose folder…").icon("folder").show(ui).clicked() {
+                    act = Some(("pick", "folder".into()));
+                }
+                if btn("Open drop folder").icon("folder").show(ui).clicked() {
+                    act = Some(("drop", String::new()));
+                }
+                if btn("").icon("refresh").ghost().show(ui).clicked() {
+                    act = Some(("scan", String::new()));
+                }
+            });
         });
     });
     let mut keep = !closed;
@@ -226,43 +256,98 @@ fn crash(app: &mut GlassApp, ctx: &egui::Context) {
     let mut close = false;
     let mut go_snap = false;
     let closed = modal(ctx, "m_crash", 760.0, |ui| {
-        h2(ui, "The game crashed", 24.0);
+        // `.crash-head`: 52px icon + title/subtitle, gap 16
+        let w = ui.available_width();
+        let (hr, _) = ui.allocate_exact_size(vec2(w, 57.0), Sense::hover());
+        let ir = Rect::from_min_size(pos2(hr.left(), hr.top() + 2.5), vec2(52.0, 52.0));
+        ui.painter().rect_filled(ir, 12u8, rgba(255, 107, 134, 0.14));
+        ui.painter().rect_stroke(ir, 12u8, egui::Stroke::new(1.0, rgba(255, 107, 134, 0.35)), egui::StrokeKind::Inside);
+        paint_icon(ui, Rect::from_center_size(ir.center(), vec2(28.0, 28.0)), "alert", Color32::from_rgb(0xff, 0x6b, 0x86));
+        let g = ui.painter().layout_no_wrap(super::super::i18n::tr("The game crashed").into_owned(), heading(24.0), TEXT);
+        ui.painter().galley(pos2(hr.left() + 68.0, hr.top() + (36.0 - g.size().y) / 2.0), g, TEXT);
         let code = rep.get("code").and_then(|x| x.as_i64()).map(|c| format!(" · exit code {c}")).unwrap_or_default();
-        text(ui, format!("{}{code}", s(&c, "name")), 13.0, MUTED);
+        let g = ui.painter().layout_no_wrap(format!("{}{code}", s(&c, "name")), body(14.0), MUTED);
+        ui.painter().galley(pos2(hr.left() + 68.0, hr.top() + 36.0 + (21.0 - g.size().y) / 2.0), g, MUTED);
         let finds: Vec<Value> = rep["findings"].as_array().cloned().unwrap_or_default().into_iter().filter(|f| s(f, "id") != "report").collect();
         if finds.is_empty() {
-            text_wrap(ui, "I could not find a specific cause. The end of the game log is below.", 13.5, MUTED);
+            text_wrap(ui, "I could not find a specific cause. The end of the game log is below.", 14.0, MUTED);
         }
-        for f in &finds {
-            panel(ui, 14.0, |ui| {
-                text_bold(ui, s(f, "title").to_string(), 14.5, if s(f, "severity") == "error" { Color32Danger::c() } else { TEXT });
-                text_wrap(ui, s(f, "detail").to_string(), 13.0, MUTED);
-                ui.horizontal_wrapped(|ui| {
-                    for (i, a) in f["actions"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+        // `.findings`: column, gap 12
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 12.0;
+            for f in &finds {
+                let fw = ui.available_width();
+                let acts: Vec<Value> = f["actions"].as_array().cloned().unwrap_or_default();
+                let det_h = {
+                    let mut job = egui::text::LayoutJob::single_section(s(f, "detail").to_string(), egui::TextFormat { font_id: body(14.0), color: MUTED, line_height: Some(21.0), ..Default::default() });
+                    job.wrap.max_width = fw - 38.0 + 4.0;
+                    ui.painter().layout_job(job)
+                };
+                let body_h = 19.0 + 4.0 + det_h.size().y;
+                let total = 16.0 + body_h + if acts.is_empty() { 0.0 } else { 12.0 + 43.0 } + 15.0;
+                let (rect, _) = ui.allocate_exact_size(vec2(fw, total), Sense::hover());
+                glass(ui.painter(), rect, 10.0);
+                let bc = match s(f, "severity") { "error" => Color32::from_rgb(0xff, 0x6b, 0x86), "warn" => Color32::from_rgb(0xff, 0xa1, 0x61), _ => FAINT };
+                {
+                    let clip = ui.painter().with_clip_rect(Rect::from_min_size(rect.min, vec2(3.0, rect.height())));
+                    clip.rect_stroke(rect, 10u8, egui::Stroke::new(3.0, bc), egui::StrokeKind::Inside);
+                }
+                let x = rect.left() + 19.0;
+                let g = ui.painter().layout_no_wrap(super::super::i18n::tr(s(f, "title")).into_owned(), bold(14.0), TEXT);
+                ui.painter().galley(pos2(x, rect.top() + 16.0 + (19.0 - g.size().y) / 2.0), g, TEXT);
+                ui.painter().galley(pos2(x, rect.top() + 16.0 + 23.0), det_h, MUTED);
+                if !acts.is_empty() {
+                    let by = rect.top() + 16.0 + body_h + 12.0;
+                    let mut ch = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(x, by), vec2(fw - 38.0, 43.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                    ch.spacing_mut().item_spacing.x = 10.0;
+                    for (i, a) in acts.iter().enumerate() {
                         let b_ = btn(s(a, "label"));
-                        if (if i == 0 { b_.primary() } else { b_ }).show(ui).clicked() {
+                        if (if i == 0 { b_.primary() } else { b_ }).show(&mut ch).clicked() {
                             doit = Some(a.clone());
                         }
                     }
-                });
-            });
-        }
+                }
+            }
+        });
         if let Some(t) = rep["tail"].as_array().filter(|t| !t.is_empty()) {
-            text_bold(ui, "End of the game log", 13.0, TEXT);
+            // `<details class="diff">`
+            let open_id = ui.id().with("crash_log_open");
+            let mut open: bool = ui.data(|d| d.get_temp(open_id)).unwrap_or(false);
             let txt: Vec<&str> = t.iter().filter_map(|x| x.as_str()).collect();
-            egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
-                ui.label(egui::RichText::new(txt.join("\n")).font(egui::FontId::new(11.0, egui::FontFamily::Monospace)).color(MUTED));
-            });
+            let w = ui.available_width();
+            let log_h = if open { 10.0 + (txt.len() as f32) * 17.0 + 24.0 } else { 0.0 };
+            let (rect, _) = ui.allocate_exact_size(vec2(w, 47.0 + log_h), Sense::hover());
+            ui.painter().rect_filled(rect, 10u8, white(0.04));
+            ui.painter().rect_stroke(rect, 10u8, egui::Stroke::new(1.0, white(0.10)), egui::StrokeKind::Inside);
+            let sr = Rect::from_min_size(pos2(rect.left() + 13.0, rect.top() + 5.0), vec2(w - 26.0, 37.0));
+            let resp = ui.interact(sr, ui.id().with("crash_sum"), Sense::click());
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                open = !open;
+                ui.data_mut(|d| d.insert_temp(open_id, open));
+            }
+            let g = ui.painter().layout_no_wrap(super::super::i18n::tr("End of the game log").into_owned(), bold(14.0), TEXT);
+            ui.painter().galley(pos2(sr.left(), sr.center().y - g.size().y / 2.0), g, TEXT);
+            if open {
+                let lr = Rect::from_min_size(pos2(rect.left() + 13.0, rect.top() + 47.0), vec2(w - 26.0, log_h - 10.0));
+                ui.painter().rect_filled(lr, 8u8, Color32::from_rgb(0x0b, 0x0d, 0x1c));
+                for (k, l) in txt.iter().enumerate() {
+                    let g = ui.painter().layout_no_wrap(l.to_string(), egui::FontId::new(11.5, egui::FontFamily::Monospace), MUTED);
+                    ui.painter().galley(pos2(lr.left() + 10.0, lr.top() + 12.0 + k as f32 * 17.0), g, MUTED);
+                }
+            }
         }
-        ui.horizontal_wrapped(|ui| {
-            if rep["findings"].as_array().map(|a| a.iter().any(|f| s(f, "id") == "report")).unwrap_or(false) && btn("Crash report").icon("folder").show(ui).clicked() {
-                doit = Some(json!({"kind": "openCrash"}));
+        modal_foot(ui, |ui| {
+            if btn("Close").ghost().show(ui).clicked() {
+                close = true;
             }
             if btn("Roll back changes (snapshots)").icon("history").show(ui).clicked() {
                 go_snap = true;
             }
-            if btn("Close").ghost().show(ui).clicked() {
-                close = true;
+            if rep["findings"].as_array().map(|a| a.iter().any(|f| s(f, "id") == "report")).unwrap_or(false) && btn("Crash report").icon("folder").show(ui).clicked() {
+                doit = Some(json!({"kind": "openCrash"}));
             }
         });
     });

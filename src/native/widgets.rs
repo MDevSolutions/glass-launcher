@@ -300,7 +300,15 @@ pub fn checkbox(ui: &mut Ui, on: &mut bool) -> Response {
         *on = !*on;
         resp.mark_changed();
     }
-    if *on {
+    paint_checkbox(ui, rect, *on, resp.hovered());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+pub fn paint_checkbox(ui: &Ui, rect: Rect, on: bool, hovered: bool) {
+    if on {
         gradient_rrect(ui.painter(), rect, 6.0, 145.0, &[(0.0, Color32::from_rgb(0x7f, 0xf0, 0xe0)), (1.0, Color32::from_rgb(0x2b, 0xbf, 0xae))]);
         let c = rect.center() + vec2(0.0, -0.5);
         let st = Stroke::new(2.0, Color32::from_rgb(0x06, 0x23, 0x1e));
@@ -309,12 +317,29 @@ pub fn checkbox(ui: &mut Ui, on: &mut bool) -> Response {
     } else {
         let p = ui.painter();
         sink(p, rect, 6.0, Color32::from_rgb(0x0f, 0x12, 0x26));
-        let bd = if resp.hovered() { rgba(77, 227, 208, 0.55) } else { white(0.18) };
+        let bd = if hovered { rgba(77, 227, 208, 0.55) } else { white(0.18) };
         p.rect_stroke(rect, 6u8, Stroke::new(1.0, bd), StrokeKind::Inside);
+    }
+}
+
+/// `label.chk`: checkbox + wrapped label (13.5px/600, 10px gap); the whole row toggles.
+pub fn check_row(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+    let w = ui.available_width();
+    let mut job = egui::text::LayoutJob::single_section(super::i18n::tr(label).into_owned(), egui::TextFormat { font_id: bold(13.5), color: TEXT, line_height: Some(20.25), ..Default::default() });
+    job.wrap.max_width = w - 28.0 - 3.0;
+    let g = ui.painter().layout_job(job);
+    let h = g.size().y.max(24.0);
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
     }
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
+    paint_checkbox(ui, Rect::from_min_size(pos2(rect.left() + 4.0, rect.center().y - 9.0), vec2(18.0, 18.0)), *on, resp.hovered());
+    let gy = rect.top() + (h - g.size().y) / 2.0;
+    ui.painter().galley(pos2(rect.left() + 32.0, gy), g, TEXT);
     resp
 }
 
@@ -616,9 +641,9 @@ pub fn modal(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut Ui
     let x = screen.center().x - w / 2.0;
     let hid = egui::Id::new((id, "h"));
     let prev: Option<f32> = ctx.data(|d| d.get_temp(hid));
-    let maxh = screen.height() - 80.0;
+    let maxh = screen.height() - if wide { 80.0 } else { 20.0 };
     let h = prev.unwrap_or(300.0).min(maxh);
-    let y = (screen.center().y - h / 2.0).max(screen.top() + 40.0);
+    let y = (screen.center().y - h / 2.0).max(screen.top() + if wide { 40.0 } else { 10.0 });
     egui::Area::new(egui::Id::new((id, "dlg"))).order(egui::Order::Middle).fixed_pos(pos2(x, y)).show(ctx, |ui| {
         ui.set_width(w);
         if prev.is_none() {
@@ -864,6 +889,11 @@ pub fn modal_foot_h<R>(ui: &mut Ui, h: f32, add: impl FnOnce(&mut Ui) -> R) -> R
 
 /// `askModal`: title, paragraphs, optional "I understand" checkbox, Cancel + confirm. Returns Some(true) = confirmed, Some(false) = dismissed.
 pub fn ask_modal(ctx: &egui::Context, id: &str, title: &str, body_paras: &[String], confirm_label: &str, danger: bool, confirm_icon: Option<&str>, extra: Option<&str>, ghost_cancel: bool) -> Option<bool> {
+    ask_modal_n(ctx, id, title, body_paras, None, confirm_label, danger, confirm_icon, extra, ghost_cancel)
+}
+
+/// `ask_modal` with an optional red notice box after the paragraphs.
+pub fn ask_modal_n(ctx: &egui::Context, id: &str, title: &str, body_paras: &[String], notice: Option<&str>, confirm_label: &str, danger: bool, confirm_icon: Option<&str>, extra: Option<&str>, ghost_cancel: bool) -> Option<bool> {
     let mut result: Option<bool> = None;
     let ack_id = egui::Id::new((id, "ack"));
     let mut ack: bool = ctx.data(|d| d.get_temp(ack_id)).unwrap_or(false);
@@ -872,12 +902,11 @@ pub fn ask_modal(ctx: &egui::Context, id: &str, title: &str, body_paras: &[Strin
         for p in body_paras {
             text_wrap(ui, p.clone(), 14.0, MUTED);
         }
+        if let Some(nt) = notice {
+            notice_box(ui, "alert", nt, true);
+        }
         if let Some(e) = extra {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                checkbox(ui, &mut ack);
-                text(ui, e, 14.0, TEXT);
-            });
+            check_row(ui, &mut ack, e);
         }
         modal_foot(ui, |ui| {
             let mut b = btn(confirm_label);
@@ -921,3 +950,4 @@ pub fn clbl(ui: &mut Ui, s: &str) {
     ui.painter().galley(pos2(r.left() + 4.0, r.top() + (19.5 - g.size().y) / 2.0), g, MUTED);
     ui.add_space(8.0);
 }
+

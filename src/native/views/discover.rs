@@ -519,7 +519,7 @@ fn detail(app: &mut GlassApp, ctx: &egui::Context) {
                 }
                 let nd = v["deps"].as_array().map(|a| a.len()).unwrap_or(0);
                 if deps && nd > 0 {
-                    chip_h(ui, &format!("+ {} {}", nd, plural(nd as i64, "required dependency", "required dependencies")), ChipKind::Warn, 28.0);
+                    chip_h(ui, &format!("+ {}", plural(nd as i64, "required dependency", "required dependencies")), ChipKind::Warn, 28.0);
                 }
             });
         };
@@ -537,7 +537,7 @@ fn detail(app: &mut GlassApp, ctx: &egui::Context) {
             mcs.dedup();
             let n_for = |m: &str| list.iter().filter(|v| { let x = mc_of(v); if m == "other" { x.is_empty() } else { x.iter().any(|y| y == m) } }).count();
             let for_mc: Vec<&Value> = list.iter().filter(|v| { let m = mc_of(v); if st.mc == "other" { m.is_empty() } else { m.contains(&st.mc) } }).collect();
-            let items: Vec<(&str, String)> = mcs.iter().map(|m| (m.as_str(), format!("{}\t{} {}", if m == "other" { "Other version".to_string() } else { format!("Minecraft {m}") }, n_for(m), plural(n_for(m) as i64, "modpack version", "modpack versions")))).collect();
+            let items: Vec<(&str, String)> = mcs.iter().map(|m| (m.as_str(), format!("{}\t{}", if m == "other" { "Other version".to_string() } else { format!("Minecraft {m}") }, plural(n_for(m) as i64, "modpack version", "modpack versions")))).collect();
             // pickers: grid 1fr 2fr, gap 16
             let cw = (w - 16.0) / 3.0;
             let (pr, _) = ui.allocate_exact_size(vec2(w, 72.5), Sense::hover());
