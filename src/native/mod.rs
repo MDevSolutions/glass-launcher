@@ -2,6 +2,8 @@
 //! network adapter. Everything here talks to the same `App::handle` channels the web interface used.
 pub mod icons_data;
 pub mod i18n;
+pub mod netbridge;
+pub mod setup;
 pub mod theme;
 pub mod views;
 pub mod widgets;
@@ -164,6 +166,7 @@ pub struct GlassApp {
     pub view: View,
     views: views::ViewState,
     maximized: bool,
+    net: Option<netbridge::Net>,
 }
 
 pub fn hsl(h: f32, s: f32, l: f32, a: f32) -> Color32 {
@@ -184,7 +187,8 @@ pub fn hsl(h: f32, s: f32, l: f32, a: f32) -> Color32 {
 }
 
 impl GlassApp {
-    fn new(cc: &eframe::CreationContext<'_>, core: Core, rx: Receiver<Msg>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, core: Core, rx: Receiver<Msg>, net_init: Option<(Arc<crate::browser::Bridge>, Receiver<String>)>) -> Self {
+        let net = net_init.and_then(|(b, jrx)| netbridge::create(cc, &core.app.paths, &core.app, b, jrx));
         install_fonts(&cc.egui_ctx);
         install_style(&cc.egui_ctx);
         egui_extras::install_image_loaders(&cc.egui_ctx);
@@ -219,7 +223,7 @@ impl GlassApp {
             Ok("game") => View::Game,
             _ => View::Library,
         };
-        GlassApp { sh, rx, view: start, views: views::ViewState::default(), maximized: false }
+        GlassApp { sh, rx, view: start, views: views::ViewState::default(), maximized: false, net }
     }
 
     fn pump(&mut self, ctx: &egui::Context) {
@@ -477,6 +481,9 @@ impl eframe::App for GlassApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.pump(&ctx);
+        if let Some(n) = &self.net {
+            n.pump();
+        }
         let full = ui.max_rect();
         let t = self.sh.t0.elapsed().as_secs_f32();
         background(ui.painter(), full, t);
@@ -538,6 +545,21 @@ pub fn run(paths: Arc<Paths>, rt: tokio::runtime::Runtime) -> Result<(), String>
             a.sync_reminder(false).await;
         });
     }
+    // the hidden Chromium network adapter (Windows): requests are performed by the browser network stack
+    let net_mode = app.store.load_config().extra.get("networkMode").and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+    let use_browser = (cfg!(windows) || std::env::var("GLASS_NET").as_deref() == Ok("browser")) && net_mode != "native";
+    let net_init = if use_browser {
+        let (jtx, jrx) = channel::<String>();
+        let w = wake.clone();
+        let bridge = crate::browser::Bridge::new(Arc::new(move |js: String| {
+            let _ = jtx.send(js);
+            w();
+        }));
+        Some((bridge, jrx))
+    } else {
+        crate::linfo!("Network: regular connections (native mode).");
+        None
+    };
     let core = Core { app, rt: rt.handle().clone(), tx, ctx: ctx_slot };
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title("Glass Launcher").with_inner_size([1200.0, 780.0]).with_min_inner_size([940.0, 620.0]).with_decorations(false),
@@ -546,5 +568,5 @@ pub fn run(paths: Arc<Paths>, rt: tokio::runtime::Runtime) -> Result<(), String>
         ..Default::default()
     };
     let _guard = rt.enter();
-    eframe::run_native("Glass Launcher", opts, Box::new(move |cc| Ok(Box::new(GlassApp::new(cc, core, rx))))).map_err(|e| e.to_string())
+    eframe::run_native("Glass Launcher", opts, Box::new(move |cc| Ok(Box::new(GlassApp::new(cc, core, rx, net_init))))).map_err(|e| e.to_string())
 }

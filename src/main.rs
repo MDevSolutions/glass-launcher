@@ -262,12 +262,22 @@ fn run_setup() {
     });
 }
 
+/// The legacy web interface (WebView) is only used on request (`--web` or GLASS_UI=web).
+fn use_web_ui() -> bool {
+    std::env::args().any(|a| a == "--web") || std::env::var("GLASS_UI").as_deref() == Ok("web")
+}
+
 fn main() {
     // a downloaded exe that is not an installed copy → installer / updater / repair window
     if let Ok(exe) = glass_launcher::selfupdate::installed_exe() {
         // the installer / updater window is a Windows feature; on Linux and macOS the binary simply runs where it is
-        if cfg!(windows) && glass_launcher::installer::is_setup_mode(&exe) {
-            run_setup();
+        let preview = std::env::var("GLASS_SETUP_PREVIEW").is_ok();
+        if (cfg!(windows) && glass_launcher::installer::is_setup_mode(&exe)) || preview {
+            if use_web_ui() {
+                run_setup();
+            } else if let Err(e) = glass_launcher::native::setup::run_setup(exe) {
+                error_box("Glass Launcher Setup", &format!("Cannot open the window: {e}"));
+            }
             return;
         }
     }
@@ -338,8 +348,8 @@ fn main() {
     }
 
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio");
-    // native (egui) interface: `--native` or GLASS_UI=native
-    if std::env::args().any(|a| a == "--native") || std::env::var("GLASS_UI").as_deref() == Ok("native") {
+    // the native (egui) interface is the default; `--web` / GLASS_UI=web starts the legacy web interface
+    if !use_web_ui() {
         if let Err(e) = glass_launcher::native::run(paths.clone(), rt) {
             crash_log(&format!("native interface: {e}"));
             error_box("Glass Launcher", &e);

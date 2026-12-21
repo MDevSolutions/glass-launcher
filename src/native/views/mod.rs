@@ -19,7 +19,7 @@ mod modals;
 mod placeholder;
 mod saves;
 mod servers;
-mod settings;
+pub mod settings;
 
 pub use common::*;
 
@@ -154,3 +154,4 @@ fn dispatch_replies(app: &mut GlassApp) {
 pub fn extra_on_event(app: &mut GlassApp, name: &str, p: Value) {
     extra_modals::on_event(app, name, p);
 }
+pub use settings::path_box;
