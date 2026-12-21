@@ -13,6 +13,7 @@ mod console;
 mod library;
 mod placeholder;
 mod saves;
+mod servers;
 mod settings;
 
 pub use common::*;
@@ -41,6 +42,7 @@ pub struct ViewState {
     pub storage: Option<Value>,
     pub upd_msg: String,
     pub sv: saves::SavesState,
+    pub srv: servers::ServersState,
 }
 
 impl ViewState {
@@ -60,6 +62,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui, main: Rect) {
             View::Console => console::show(app, ui),
             View::Settings => settings::show(app, ui),
             View::Saves => saves::show(app, ui),
+            View::Servers => servers::show(app, ui),
             other => placeholder::show(app, ui, &other),
         }
         ui.add_space(130.0);
@@ -111,6 +114,7 @@ fn dispatch_replies(app: &mut GlassApp) {
                     format!("You have the latest version ({}).", v["data"]["current"].as_str().unwrap_or("?"))
                 };
             }
+            k if k.starts_with("srv_") => servers::on_reply(app, k, &v),
             k if k.starts_with("sv_") || k.starts_with("gh_") => saves::on_reply(app, k, &v),
             _ => {
                 if !ok && key != "noop" && !err.is_empty() {
