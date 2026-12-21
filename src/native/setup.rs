@@ -108,7 +108,7 @@ impl eframe::App for SetupApp {
         // title bar (drag + close)
         let tb = Rect::from_min_size(full.min, vec2(full.width(), 44.0));
         let drag = ui.interact(tb, ui.id().with("drag"), Sense::click_and_drag());
-        if drag.drag_started() {
+        if drag.is_pointer_button_down_on() && ctx.input(|i| i.pointer.primary_pressed()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
         let g = ui.painter().layout_no_wrap("Glass Launcher Setup".into(), bold(13.5), MUTED);

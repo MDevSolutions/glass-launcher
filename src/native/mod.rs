@@ -318,12 +318,17 @@ impl GlassApp {
     // ---------------------------------------------------------------- window chrome
     fn titlebar(&mut self, ui: &mut Ui, rect: Rect) {
         let drag = ui.interact(Rect::from_min_max(rect.min, pos2(rect.right() - 144.0, rect.bottom())), ui.id().with("tb-drag"), Sense::click_and_drag());
-        if drag.drag_started() {
-            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
-        }
-        if drag.double_clicked() {
-            self.maximized = !self.maximized;
-            ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(self.maximized));
+        // Start the OS window drag right on press (waiting for drag_started loses the button on some systems).
+        if drag.is_pointer_button_down_on() && ui.ctx().input(|i| i.pointer.primary_pressed()) {
+            let now = ui.ctx().input(|i| i.time);
+            let last: f64 = ui.ctx().data(|d| d.get_temp(egui::Id::new("tb_last_press"))).unwrap_or(-10.0);
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("tb_last_press"), now));
+            if now - last < 0.4 {
+                self.maximized = !self.maximized;
+                ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(self.maximized));
+            } else {
+                ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+            }
         }
         // brand
         let logo = Rect::from_min_size(pos2(rect.left() + 20.0, rect.center().y - 11.0), vec2(22.0, 22.0));
