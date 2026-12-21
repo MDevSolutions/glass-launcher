@@ -283,6 +283,7 @@ impl GlassApp {
                         let kind = p["kind"].as_str().unwrap_or("info").to_string();
                         self.sh.toast(text, &kind);
                     }
+                    "crash" | "app:update" => views::extra_on_event(self, &name, p),
                     other => self.views.on_event(other, p),
                 },
                 Msg::Image(url, bytes) => match bytes {

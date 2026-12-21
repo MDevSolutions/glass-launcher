@@ -11,6 +11,7 @@ use super::{GlassApp, View};
 mod common;
 mod console;
 mod discover;
+mod extra_modals;
 mod instance;
 mod game;
 mod library;
@@ -50,6 +51,7 @@ pub struct ViewState {
     pub disc: discover::DiscState,
     pub modals: modals::ModalState,
     pub inst: instance::InstState,
+    pub extra: extra_modals::Extra,
     pub game_since: Option<std::time::Instant>,
 }
 
@@ -79,6 +81,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui, main: Rect) {
         ui.add_space(130.0);
     });
     modals::show(app, ui.ctx());
+    extra_modals::show(app, ui.ctx());
     game::dock(app, ui.ctx());
 }
 
@@ -119,6 +122,9 @@ fn dispatch_replies(app: &mut GlassApp) {
             }
             "storage" => app.views.storage = ok.then(|| v["data"].clone()),
             "upd" => {
+                if ok && v["data"]["available"].as_bool() == Some(true) {
+                    extra_modals::open_update(app, v["data"].clone());
+                }
                 app.views.upd_msg = if !ok {
                     err
                 } else if v["data"]["available"].as_bool() == Some(true) {
@@ -127,6 +133,7 @@ fn dispatch_replies(app: &mut GlassApp) {
                     format!("You have the latest version ({}).", v["data"]["current"].as_str().unwrap_or("?"))
                 };
             }
+            k if k.starts_with("xm_") => extra_modals::on_reply(app, k, &v),
             k if k.starts_with("ins_") => instance::on_reply(app, k, &v),
             k if k.starts_with("mod_") => modals::on_reply(app, k, &v),
             k if k.starts_with("disc_") => discover::on_reply(app, k, &v),
@@ -139,4 +146,8 @@ fn dispatch_replies(app: &mut GlassApp) {
             }
         }
     }
+}
+
+pub fn extra_on_event(app: &mut GlassApp, name: &str, p: Value) {
+    extra_modals::on_event(app, name, p);
 }

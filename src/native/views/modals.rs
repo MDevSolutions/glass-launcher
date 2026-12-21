@@ -123,10 +123,6 @@ pub fn show(app: &mut GlassApp, ctx: &egui::Context) {
             app.sh.call("mod_mc", "meta:mcVersions", json!({}));
         }
     }
-    if app.views.open_import {
-        app.views.open_import = false;
-        app.sh.toast("Import is not available in the native interface yet.", "warn");
-    }
     if let Some((i, id)) = app.views.pending_menu.take() {
         let inst = app.sh.instances.iter().find(|x| s(x, "id") == id).cloned();
         if let Some(inst) = inst {
@@ -142,7 +138,16 @@ pub fn show(app: &mut GlassApp, ctx: &egui::Context) {
                     })
                 }
                 2 => app.views.modals.dup = Some(Dup { id, name: format!("{} (copy)", s(&inst, "name")), saves: false }),
-                _ => app.sh.toast("This action is not available in the native interface yet.", "warn"),
+                6 => super::extra_modals::open_export(app, &s(&inst, "id").to_string()),
+                5 => {
+                    app.views.inst = Default::default();
+                    app.views.inst.id = s(&inst, "id").to_string();
+                    app.views.inst.tab = "snapshots".into();
+                    app.sh.call(&format!("ins_snaps:{}", s(&inst, "id")), "snapshot:list", json!({"id": s(&inst, "id")}));
+                    app.sh.call(&format!("ins_mods:{}", s(&inst, "id")), "mods:list", json!({"id": s(&inst, "id")}));
+                    app.sh.goto = Some(View::Instance(s(&inst, "id").to_string()));
+                }
+                _ => {}
             }
         }
     }
