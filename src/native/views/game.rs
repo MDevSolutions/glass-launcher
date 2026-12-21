@@ -190,6 +190,7 @@ pub fn dock(app: &mut GlassApp, ctx: &egui::Context) {
     let mode_task = task.is_some() && !(in_game && app.sh.launching.is_some());
     let mode_game = !mode_task && app.sh.running.is_some() && !in_game;
     if !mode_task && !mode_game {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("dock_h"), 0.0f32));
         return;
     }
     let screen = ctx.content_rect();
@@ -231,6 +232,7 @@ pub fn dock(app: &mut GlassApp, ctx: &egui::Context) {
     };
     let _ = pady;
     h = h.round();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("dock_h"), h + 12.0));
     let pos = pos2(screen.left() + 104.0, screen.bottom() - 18.0 - h);
     let mut cancel = false;
     let mut toggle = false;

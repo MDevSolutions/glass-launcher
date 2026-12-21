@@ -105,6 +105,7 @@ pub struct Toast {
     pub text: String,
     pub kind: String,
     pub born: Instant,
+    pub id: u64,
 }
 
 pub struct Shared {
@@ -129,7 +130,8 @@ pub struct Shared {
 
 impl Shared {
     pub fn toast(&mut self, text: impl Into<String>, kind: &str) {
-        self.toasts.push(Toast { text: i18n::tr(&text.into()).into_owned(), kind: kind.into(), born: Instant::now() });
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.toasts.push(Toast { text: i18n::tr(&text.into()).into_owned(), kind: kind.into(), born: Instant::now(), id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) });
         while self.toasts.len() > 4 {
             self.toasts.remove(0);
         }
@@ -453,28 +455,93 @@ impl GlassApp {
         }
     }
 
+    /// `.toasts`: 380px column bottom-right (22px margins, above the task dock), gap 12.
     fn toasts(&mut self, ui: &mut Ui, full: Rect) {
+        if let Ok(v) = std::env::var("GLASS_TOAST") {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                for part in v.split(';') {
+                    if let Some((k, m)) = part.split_once('|') {
+                        self.sh.toast(m.to_string(), k);
+                    }
+                }
+            });
+        }
         let now = Instant::now();
-        self.sh.toasts.retain(|t| now.duration_since(t.born) < Duration::from_secs(if t.kind == "error" { 12 } else { 6 }));
-        let mut y = full.bottom() - 18.0;
+        // the web UI pauses the timer while the pointer is over a toast
+        let ptr = ui.input(|i| i.pointer.hover_pos());
+        let hovered: Option<u64> = ui.ctx().data(|d| d.get_temp(egui::Id::new("toast_hover")));
+        self.sh.toasts.retain(|t| Some(t.id) == hovered || now.duration_since(t.born) < Duration::from_secs(if t.kind == "error" { 12 } else { 6 }));
+        let dock_h: f32 = ui.ctx().data(|d| d.get_temp(egui::Id::new("dock_h"))).unwrap_or(0.0);
+        let width = 380.0f32.min(full.width() - 130.0);
+        let mut y = full.bottom() - 22.0 - dock_h;
+        let mut dismiss: Option<u64> = None;
+        let mut goto_console = false;
+        let mut new_hover: Option<u64> = None;
         for t in self.sh.toasts.iter().rev() {
-            let (ico, col) = match t.kind.as_str() {
-                "error" => ("alert", DANGER),
-                "ok" => ("check", OK),
-                "warn" => ("alert", EMBER),
-                _ => ("info", DIAMOND),
+            let (ico, col, bg, bd) = match t.kind.as_str() {
+                "error" => ("alert", Color32::from_rgb(0xff, 0x8d, 0xa1), rgba(255, 107, 134, 0.18), rgba(255, 107, 134, 0.55)),
+                "ok" => ("check", Color32::from_rgb(0x82, 0xf0, 0xb8), rgba(94, 234, 160, 0.16), rgba(94, 234, 160, 0.5)),
+                "warn" => ("alert", Color32::from_rgb(0xff, 0xc0, 0x8f), rgba(255, 161, 97, 0.18), rgba(255, 161, 97, 0.55)),
+                _ => ("info", DIAMOND, rgba(77, 227, 208, 0.16), white(0.10)),
             };
-            let g = ui.painter().layout(t.text.clone(), body(14.0), TEXT, 340.0);
-            let h = g.size().y.max(20.0) + 26.0;
-            let r = Rect::from_min_size(pos2(full.right() - 26.0 - 420.0, y - h), vec2(420.0, h));
+            let act = t.kind == "error";
+            let act_w = if act { 8.0 + ui.painter().layout_no_wrap("Details".into(), bold(14.0), DIAMOND).size().x + 8.0 + 12.0 } else { 0.0 };
+            let text_w = width - 2.0 - 14.0 - 24.0 - 12.0 - act_w - 12.0 - 26.0 - 10.0;
+            let mut job = egui::text::LayoutJob::single_section(t.text.clone(), egui::TextFormat { font_id: body(14.0), color: TEXT, line_height: Some(21.0), ..Default::default() });
+            job.wrap.max_width = text_w;
+            let g = ui.painter().layout_job(job);
+            let h = (g.size().y + 32.0).max(53.0);
+            let r = Rect::from_min_size(pos2(full.right() - 22.0 - width, y - h), vec2(width, h));
             let p = ui.painter();
-            glass(p, r, 12.0);
-            p.rect_filled(r, 12u8, rgba(22, 25, 49, 0.75));
-            let ir = Rect::from_center_size(pos2(r.left() + 30.0, r.center().y), vec2(30.0, 30.0));
-            p.rect_filled(ir, 8u8, col.gamma_multiply(0.18));
-            paint_icon(ui, Rect::from_center_size(ir.center(), vec2(18.0, 18.0)), ico, col);
-            ui.painter().galley(pos2(r.left() + 56.0, r.center().y - g.size().y / 2.0), g, TEXT);
-            y -= h + 10.0;
+            p.add(egui::epaint::Shadow { offset: [0, 24], blur: 50, spread: 0, color: rgba(0, 0, 0, 0.55) }.as_shape(r, 9u8));
+            p.rect_filled(r, 9u8, rgba(24, 27, 52, 0.96));
+            p.rect_stroke(r, 9u8, egui::Stroke::new(1.0, bd), egui::StrokeKind::Inside);
+            let cy = r.center().y;
+            p.circle_filled(pos2(r.left() + 15.0 + 12.0, cy), 12.0, bg);
+            paint_icon(ui, Rect::from_center_size(pos2(r.left() + 27.0, cy), vec2(14.0, 14.0)), ico, col);
+            ui.painter().galley(pos2(r.left() + 51.0, cy - g.size().y / 2.0), g, TEXT);
+            // dismiss
+            let xr = Rect::from_min_size(pos2(r.right() - 1.0 - 10.0 - 26.0, cy - 13.0), vec2(26.0, 26.0));
+            let xrsp = ui.interact(xr, ui.id().with(("toast_x", t.id)), Sense::click());
+            if xrsp.hovered() {
+                ui.painter().rect_filled(xr, 7u8, white(0.08));
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            paint_icon(ui, Rect::from_center_size(xr.center(), vec2(14.0, 14.0)), "x", if xrsp.hovered() { Color32::WHITE } else { FAINT });
+            if xrsp.clicked() {
+                dismiss = Some(t.id);
+            }
+            if act {
+                let g = ui.painter().layout_no_wrap("Details".into(), bold(14.0), DIAMOND);
+                let ar = Rect::from_min_size(pos2(xr.left() - 12.0 - g.size().x - 16.0, cy - 14.0), vec2(g.size().x + 16.0, 28.0));
+                let arsp = ui.interact(ar, ui.id().with(("toast_a", t.id)), Sense::click());
+                if arsp.hovered() {
+                    ui.painter().rect_filled(ar, 7u8, white(0.07));
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                ui.painter().galley(pos2(ar.left() + 8.0, cy - g.size().y / 2.0), g, DIAMOND);
+                if arsp.clicked() {
+                    dismiss = Some(t.id);
+                    goto_console = true;
+                }
+            }
+            if ptr.map(|q| r.contains(q)).unwrap_or(false) {
+                new_hover = Some(t.id);
+            }
+            y -= h + 12.0;
+        }
+        ui.ctx().data_mut(|d| match new_hover {
+            Some(i) => {
+                d.insert_temp(egui::Id::new("toast_hover"), i);
+            }
+            None => d.remove::<u64>(egui::Id::new("toast_hover")),
+        });
+        if let Some(id) = dismiss {
+            self.sh.toasts.retain(|t| t.id != id);
+        }
+        if goto_console {
+            self.sh.goto = Some(View::Console);
         }
         if !self.sh.toasts.is_empty() {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
