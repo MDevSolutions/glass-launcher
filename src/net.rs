@@ -33,6 +33,8 @@ pub struct Endpoints {
     pub neoforge_maven: String,
     pub curseforge_api: String,
     pub github_api: String,
+    /// github.com (OAuth device flow endpoints).
+    pub github_web: String,
     /// Allowed prefix of launcher release file URLs (protects against a swapped URL in the API response).
     pub update_download_prefix: String,
     pub modrinth_api: String,
@@ -63,6 +65,7 @@ impl Default for Endpoints {
             neoforge_maven: "https://maven.neoforged.net/releases/".into(),
             curseforge_api: "https://api.curseforge.com/v1".into(),
             github_api: "https://api.github.com".into(),
+            github_web: "https://github.com".into(),
             update_download_prefix: "https://github.com/MDevSolutions/glass-launcher/releases/download/".into(),
             modrinth_api: "https://api.modrinth.com/v2".into(),
             fabric_loaders: "https://meta.fabricmc.net/v2/versions/loader/{mc}".into(),

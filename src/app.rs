@@ -206,6 +206,7 @@ impl App {
             o.insert("msProfile".into(), if signed { serde_json::to_value(ms).unwrap_or(Value::Null) } else { Value::Null });
             o.insert("githubConnected".into(), json!(!c.github_token.is_empty() && !c.github_user.is_empty()));
             o.insert("microsoftSignedIn".into(), json!(signed));
+            o.insert("githubSignInAvailable".into(), json!(crate::ghauth::available()));
         }
         v
     }
@@ -878,9 +879,18 @@ impl App {
                 let res = sync::connect(&self.quick_ctx(), &self.store, &user, &repo, &token, &s_of(arg, "deviceName"), arg["makePrivate"].as_bool().unwrap_or(false)).await?;
                 Ok(json!({"result": res, "config": self.public_config()}))
             }
+            "sync:authStart" => ghauth_start(&self.quick_ctx()).await,
+            "sync:authPoll" => {
+                let r = crate::ghauth::poll(&self.quick_ctx(), &self.store, &s_of(arg, "deviceCode")).await?;
+                if r["status"] == "ok" {
+                    return Ok(json!({"status": "ok", "user": r["user"], "config": self.public_config()}));
+                }
+                Ok(r)
+            }
             "sync:disconnect" => {
                 self.store.update_config(|c| {
                     c.github_token.clear();
+                    c.github_oauth = false;
                 })?;
                 Ok(self.public_config())
             }
@@ -1387,4 +1397,8 @@ fn read_tail(p: &std::path::Path, max: u64) -> Option<String> {
     let mut b = Vec::new();
     f.read_to_end(&mut b).ok()?;
     Some(String::from_utf8_lossy(&b).into_owned())
+}
+
+async fn ghauth_start(ctx: &Ctx) -> Result<Value> {
+    crate::ghauth::start(ctx).await
 }

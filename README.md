@@ -41,7 +41,7 @@
 | 📦 **Modpacks** | CurseForge and Modrinth (`.mrpack`), version picker, file verification before every launch, pack updates with an automatic safety snapshot. |
 | 🧩 **Mods** | Add single mods, shaders and resource packs with automatic dependencies, bulk actions, changelogs, updates. |
 | 🛠 **Custom instances** | An empty instance with the Minecraft version and loader you choose (Vanilla / Fabric / Quilt / Forge / NeoForge). |
-| ☁️ **Cloud saves** | Two-way world sync through a **private** GitHub repository with conflict detection and local backups. |
+| ☁️ **Cloud saves** | Two-way world sync through a **private** GitHub repository with conflict detection and local backups. Sign in with one click (GitHub device flow) – no token to copy. |
 | ⬇ **Downloads** | Progress bar with **download speed (MB/s)**, downloaded size, retries and cancel. |
 | 🔄 **Self-update** | Checks GitHub Releases, verifies SHA-256 and replaces only the program file. Your data stays untouched. |
 | 🧰 **For players** | Launch options (resolution, own Java, env), JVM profile, crash diagnosis, RAM recommendation, favourite servers, playtime, screenshot gallery, task queue. |
@@ -66,7 +66,7 @@
 
 - **The saves repository must be private.** The launcher refuses to work with a public repo on every operation and offers to make it private.
 - **You never lose saves:** a backup is made before any local world is overwritten, there is no force-push, and a failure rolls changes back.
-- **Your GitHub token** is encrypted with Windows DPAPI (bound to your Windows account) and never reaches logs or the UI.
+- **Your GitHub sign-in** uses the OAuth device flow (no client secret, nothing to paste). The resulting token – or a personal access token, if you prefer one – is encrypted with Windows DPAPI (bound to your Windows account) and never reaches logs or the UI.
 - **All network traffic** (CurseForge, Modrinth, GitHub, Mojang) goes through the Chromium engine (WebView2), so it works wherever your browser works: proxies, corporate certificates, filters.
 - **External content is untrusted:** paths from packs are validated (path traversal), and exported or imported instances never carry a custom Java path, environment variables or pre/post-launch commands.
 - **The updater** downloads only from this repository's releases, requires a matching SHA-256, checks the executable header and rolls back on failure.

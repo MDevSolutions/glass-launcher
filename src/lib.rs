@@ -4,6 +4,7 @@ pub mod diagnose;
 pub mod error;
 pub mod files;
 pub mod github;
+pub mod ghauth;
 pub mod sync;
 pub mod snapshot;
 pub mod updates;

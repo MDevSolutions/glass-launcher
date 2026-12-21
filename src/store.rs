@@ -42,6 +42,8 @@ pub struct Config {
     pub github_repo: String,
     /// Encrypted token (DPAPI on Windows).
     pub github_token: String,
+    /// The token came from "Sign in with GitHub" (not a manually pasted PAT).
+    pub github_oauth: bool,
     pub device_name: String,
     /// Saved offline nicknames (quick switching).
     pub nicks: Vec<String>,
@@ -66,6 +68,7 @@ impl Default for Config {
             github_user: String::new(),
             github_repo: String::new(),
             github_token: String::new(),
+            github_oauth: false,
             device_name: String::new(),
             nicks: Vec::new(),
             ms_profile: Account { kind: "microsoft".into(), name: String::new(), uuid: None },

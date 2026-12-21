@@ -1412,7 +1412,112 @@ function viewSaves() {
   return root;
 }
 
+// ---- "Sign in with GitHub" (OAuth device flow)
+function openGithubSignIn({ repo, device, onDone }) {
+  call('sync:authStart', {}, { quiet: true }).then((st) => {
+    openModal((m, close) => {
+      let stopped = false, timer = 0, interval = st.interval;
+      const deadline = Date.now() + st.expiresIn * 1000;
+      const code = h('div', { class: 'gh-code', 'aria-label': 'Sign-in code' }, st.userCode);
+      const status = h('p', { class: 'gh-status' }, h('i', { class: 'spin' }), h('span', {}, 'Waiting for you to approve the launcher on GitHub…'));
+      const msg = h('div', { class: 'sv-msg' });
+      const left = h('span', { class: 'hint' });
+      const setStatus = (t, ok) => status.replaceChildren(ok ? svg('check') : h('i', { class: 'spin' }), h('span', {}, t));
+      const copy = async () => { try { await navigator.clipboard.writeText(st.userCode); toast('Code copied.', 'ok'); } catch { /* clipboard not available */ } };
+      const openGh = () => { copy(); api.invoke('shell:external', { url: st.verificationUri }); };
+      const end = () => { stopped = true; clearTimeout(timer); };
+      const cancel = h('button', { class: 'btn ghost', onclick: () => { end(); close(); } }, 'Cancel');
+      const fail = (t) => {
+        end(); status.replaceChildren(svg('alert'), h('span', {}, t));
+        cancel.textContent = 'Close';
+        msg.replaceChildren(h('button', { class: 'btn', onclick: () => { close(); openGithubSignIn({ repo, device, onDone }); } }, svg('refresh'), 'Try again'));
+      };
+      const connect = async (makePrivate) => {
+        msg.replaceChildren();
+        setStatus('Signed in. Checking the repository…');
+        try {
+          const r = await call('sync:connect', { user: S.config.githubUser, repo, token: '', deviceName: device, makePrivate }, { quiet: true });
+          S.config = r.config; SV.status = null; SV.started = false;
+          toast(r.result.created ? 'Connected – I created a private repository.' : 'Connected to the repository (private ✓).', 'ok');
+          close(); onDone && onDone();
+        } catch (e) {
+          setStatus('Signed in, but the repository could not be set up.', false);
+          status.replaceChildren(svg('alert'), h('span', {}, 'Signed in, but the repository could not be set up.'));
+          const pub = /^PUBLIC_REPO:/.test(e.message);
+          msg.replaceChildren(h('div', { class: 'notice glass err' }, svg('alert'), h('p', {}, e.message.replace(/^PUBLIC_REPO: /, ''))),
+            pub ? h('button', { class: 'btn', onclick: () => connect(true) }, 'Make private') : null);
+          cancel.textContent = 'Close';
+        }
+      };
+      const tick = async () => {
+        if (stopped) return;
+        if (!m.isConnected) { end(); return; } // the dialog was closed (Esc, click outside)
+        const sec = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+        left.textContent = `The code is valid for ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+        if (sec <= 0) { fail('The code expired. Start again.'); return; }
+        try {
+          const r = await call('sync:authPoll', { deviceCode: st.deviceCode }, { quiet: true });
+          if (stopped || !m.isConnected) return;
+          if (r.status === 'ok') { end(); S.config = r.config; renderRail(); await connect(false); return; }
+          if (r.status === 'slow_down') interval = r.interval || interval + 5;
+          else if (r.status === 'expired') { fail('The code expired. Start again.'); return; }
+          else if (r.status === 'denied') { fail('Sign-in was cancelled on GitHub.'); return; }
+        } catch (e) { fail(e.message); return; }
+        timer = setTimeout(tick, interval * 1000);
+      };
+      m.append(h('h2', {}, 'Sign in with GitHub'),
+        h('ol', { class: 'steps' },
+          h('li', {}, 'Click “Open GitHub” – the code below is copied for you.'),
+          h('li', {}, 'Paste the code on the GitHub page and approve “Glass Launcher”.'),
+          h('li', {}, 'Come back here – the launcher continues by itself.')),
+        code, status, msg,
+        h('div', { class: 'foot' }, left, h('span', { class: 'grow' }),
+          h('button', { class: 'btn', onclick: copy }, svg('copy'), 'Copy code'),
+          h('button', { class: 'btn primary', onclick: openGh }, svg('external'), 'Open GitHub'), cancel));
+      timer = setTimeout(tick, interval * 1000);
+    });
+  }).catch((e) => toast(e.message, 'error'));
+}
+
 function githubPanel() {
+  const cfg = S.config;
+  // without a configured sign-in app (or when a manually pasted token is in use) the token form is shown
+  if (!cfg.githubSignInAvailable || (cfg.githubConnected && !cfg.githubOauth)) return githubPanelPat();
+  const connected = cfg.githubConnected && cfg.githubRepo;
+  const repo = h('input', { class: 'field', value: cfg.githubRepo || 'glass-launcher-saves', placeholder: 'Repository name', spellcheck: 'false', 'aria-label': 'Repository' });
+  const device = h('input', { class: 'field', value: cfg.deviceName || '', placeholder: 'Name of this computer, e.g. Home-PC', maxlength: 40, 'aria-label': 'Computer name' });
+  const msg = h('div', { class: 'sv-msg' });
+  const save = h('button', { class: 'btn primary', onclick: async (makePrivate) => {
+    msg.replaceChildren(); save.disabled = true;
+    try {
+      const r = await call('sync:connect', { user: cfg.githubUser, repo: repo.value, token: '', deviceName: device.value, makePrivate: makePrivate === true }, { quiet: true });
+      S.config = r.config; SV.status = null; SV.started = false; toast('Saved. The repository is private ✓.', 'ok'); renderRail(); renderView();
+    } catch (e) {
+      save.disabled = false;
+      const pub = /^PUBLIC_REPO:/.test(e.message);
+      msg.replaceChildren(h('div', { class: 'notice glass err' }, svg('alert'), h('p', {}, e.message.replace(/^PUBLIC_REPO: /, '')), pub ? h('button', { class: 'btn', onclick: () => save.onclick(true) }, 'Make private') : null));
+    }
+  } }, 'Save and check');
+  const signIn = h('button', { class: 'btn primary big', onclick: () => openGithubSignIn({ repo: repo.value.trim() || 'glass-launcher-saves', device: device.value, onDone: () => { renderRail(); renderView(); } }) }, svg('cloud-up'), 'Sign in with GitHub');
+  return h('section', { class: 'panel glass' },
+    h('h2', {}, 'Save sync (GitHub)'),
+    h('p', { class: 'desc' }, 'Worlds go to a PRIVATE repository on your account – the launcher creates it for you. Nothing to copy or paste: you just approve the launcher on GitHub. The launcher refuses to work with a public repository.'),
+    connected ? h('div', { class: 'chips' }, chip('Signed in with GitHub', 'diamond'), chip(`${cfg.githubUser}/${cfg.githubRepo}`, 'accent')) : null,
+    h('div', {}, h('label', { class: 'lbl' }, connected ? 'Repository' : 'Repository (created as private if it does not exist)'), repo),
+    h('div', {}, h('label', { class: 'lbl' }, 'Name of this computer (shown next to cloud versions)'), device),
+    msg,
+    connected
+      ? h('div', { class: 'line wrap' }, save,
+        h('button', { class: 'btn', onclick: async () => { try { S.config = await call('sync:disconnect'); SV.status = null; toast('Signed out. The launcher no longer has access; worlds and the repository are unchanged.', 'ok'); renderRail(); renderView(); } catch { /* error already shown */ } } }, 'Sign out'),
+        h('button', { class: 'btn', onclick: () => call('sync:openBackups').catch(() => {}) }, svg('folder'), 'Backups folder'),
+        h('button', { class: 'btn ghost', title: 'To revoke the launcher completely, remove it from “Authorized OAuth Apps” on GitHub', onclick: () => api.invoke('shell:external', { url: 'https://github.com/settings/applications' }) }, svg('external'), 'Manage access on GitHub'))
+      : h('div', { class: 'line wrap' }, signIn, h('button', { class: 'btn', onclick: () => call('sync:openBackups').catch(() => {}) }, svg('folder'), 'Backups folder')),
+    connected ? null : h('details', { class: 'help' }, h('summary', {}, 'Use a personal access token instead'),
+      h('p', { class: 'hint' }, 'For advanced users who prefer a token limited to a single repository.'),
+      h('div', { style: 'margin-top:10px' }, h('button', { class: 'btn small', onclick: () => { S.config = { ...S.config, githubSignInAvailable: false }; renderView(); } }, 'Show the token form'))));
+}
+
+function githubPanelPat() {
   const cfg = S.config;
   const user = h('input', { class: 'field', value: cfg.githubUser || '', placeholder: 'GitHub username', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'GitHub user' });
   const repo = h('input', { class: 'field', value: cfg.githubRepo || 'glass-launcher-saves', placeholder: 'Repository name', spellcheck: 'false', 'aria-label': 'Repository' });
