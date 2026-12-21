@@ -77,3 +77,46 @@ pub fn read_entry(zip_path: &Path, name: &str) -> Result<Option<Vec<u8>>> {
     }
     Ok(None)
 }
+
+/// Extracts a `.tar.gz` (blocking) with the same path-safety rules as the zip extractor. Symlinks and special files
+/// are skipped; Unix permissions (the executable bit) are kept.
+pub fn extract_targz(path: &Path, dest: &Path, strip: usize, cancel: &CancellationToken) -> Result<()> {
+    let file = fs::File::open(path).map_err(|e| Error::msg(format!("Cannot open the archive {}: {e}", path.display())))?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    fs::create_dir_all(dest)?;
+    for entry in archive.entries()? {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let mut entry = entry?;
+        let kind = entry.header().entry_type();
+        if !(kind.is_file() || kind.is_dir()) {
+            continue;
+        }
+        let raw = entry.path()?.to_string_lossy().replace('\\', "/");
+        let name: String = raw.split('/').skip(strip).collect::<Vec<_>>().join("/");
+        if name.is_empty() {
+            continue;
+        }
+        let Some(target) = safe_join(dest, &name)? else { continue };
+        if kind.is_dir() {
+            fs::create_dir_all(&target)?;
+            continue;
+        }
+        if let Some(p) = target.parent() {
+            fs::create_dir_all(p)?;
+        }
+        let mode = entry.header().mode().unwrap_or(0o644);
+        let mut out = fs::File::create(&target).map_err(|e| Error::msg(format!("Cannot create {}: {e}", target.display())))?;
+        std::io::copy(&mut entry, &mut out)?;
+        drop(out);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&target, fs::Permissions::from_mode(mode & 0o755 | 0o600));
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+    }
+    Ok(())
+}

@@ -1,6 +1,6 @@
 [package]
 name = "glass-launcher"
-version = "2.10.1"
+version = "2.11.0"
 edition = "2021"
 description = "Portable Minecraft launcher with CurseForge and Modrinth modpacks"
 
@@ -24,6 +24,7 @@ anyhow = "1.0.105"
 base64 = "0.23.1"
 bytes = "1.12.2"
 chrono = "0.4.46"
+flate2 = "1"
 futures-util = "0.3.34"
 md-5 = "0.11.0"
 open = "5.4.5"
@@ -38,6 +39,7 @@ serde_json = "1.0.157"
 sha1 = "0.11.0"
 sha2 = "0.11"
 tao = "0.38.0"
+tar = "0.4"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "fs", "process", "sync", "time", "io-util", "net"] }
 tokio-util = "0.7.20"
@@ -53,6 +55,9 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(not(windows))'.dependencies]
+rfd = "0.15"
 
 [build-dependencies]
 embed-resource = "3.0.12"

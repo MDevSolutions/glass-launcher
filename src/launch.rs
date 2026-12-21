@@ -402,7 +402,7 @@ pub fn has_visible_window(pid: u32) -> bool {
 }
 
 /// Asks the game to quit like a normal window close (WM_CLOSE to its visible windows), so Minecraft saves the world and
-/// exits cleanly. Returns true if at least one window was asked. Windows only.
+/// exits cleanly. Returns true if the game was asked to close (WM_CLOSE on Windows, SIGTERM elsewhere).
 pub fn request_close(pid: u32) -> bool {
     #[cfg(windows)]
     {
@@ -427,9 +427,9 @@ pub fn request_close(pid: u32) -> bool {
         }
         st.sent
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     {
-        let _ = pid;
-        false
+        // SIGTERM runs the JVM shutdown hooks; Minecraft's client hook saves the world and exits normally.
+        unsafe { libc::kill(pid as i32, libc::SIGTERM) == 0 }
     }
 }

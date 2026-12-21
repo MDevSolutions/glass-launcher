@@ -167,13 +167,25 @@ pub fn write_json_atomic<T: Serialize>(p: &Path, v: &T) -> Result<()> {
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
     std::fs::write(&tmp, serde_json::to_vec_pretty(v)?)?;
+    // outside Windows there is no DPAPI: the config (which holds the sealed tokens) is readable by the owner only
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
     if p.is_file() {
         // previous valid version as a backup copy (only if it can be read as JSON)
         if let Ok(old) = std::fs::read(p) {
             if serde_json::from_slice::<Value>(&old).is_ok() {
                 let mut b = p.as_os_str().to_owned();
                 b.push(".bak");
-                let _ = std::fs::write(PathBuf::from(b), old);
+                let b = PathBuf::from(b);
+                let _ = std::fs::write(&b, old);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o600));
+                }
             }
         }
     }

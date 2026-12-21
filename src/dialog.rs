@@ -1,4 +1,4 @@
-//! Native file and folder pickers (Windows). On other systems they return `None`.
+//! Native file and folder pickers: the Win32 dialogs on Windows, `rfd` (GTK / portal / Cocoa) elsewhere.
 
 #[cfg(windows)]
 mod win {
@@ -67,5 +67,24 @@ pub fn pick(kind: &str, title: &str) -> Option<String> {
     {
         let _ = (kind, title);
         None
+    }
+}
+
+/// The same as [`pick`] without blocking the caller: Win32 dialogs run on a blocking thread, the other platforms use
+/// rfd's async API (on macOS the panel has to be shown from the main thread, which rfd takes care of).
+pub async fn pick_async(kind: &'static str, title: String) -> Option<String> {
+    #[cfg(windows)]
+    {
+        tokio::task::spawn_blocking(move || pick(kind, &title)).await.ok().flatten()
+    }
+    #[cfg(not(windows))]
+    {
+        let d = rfd::AsyncFileDialog::new().set_title(&title);
+        let d = match kind {
+            "folder" => return d.pick_folder().await.map(|h| h.path().to_string_lossy().to_string()),
+            "exe" => d,
+            _ => d.add_filter("Instances and packs", &["zip", "mrpack"]),
+        };
+        d.pick_file().await.map(|h| h.path().to_string_lossy().to_string())
     }
 }

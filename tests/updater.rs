@@ -24,6 +24,20 @@ enum Mode {
     NotPe,
 }
 
+/// First bytes of a native executable of the platform the tests run on.
+fn magic() -> &'static [u8] {
+    if cfg!(windows) {
+        b"MZ"
+    } else if cfg!(target_os = "macos") {
+        &[0xCF, 0xFA, 0xED, 0xFE]
+    } else {
+        b"\x7fELF"
+    }
+}
+fn new_pkg() -> Vec<u8> {
+    [magic(), b"-NEW-VERSION"].concat()
+}
+
 fn server(mode: Mode) -> String {
     let srv = tiny_http::Server::http("127.0.0.1:0").unwrap();
     let base = format!("http://127.0.0.1:{}", srv.server_addr().to_ip().unwrap().port());
@@ -31,7 +45,7 @@ fn server(mode: Mode) -> String {
     let pkg: Vec<u8> = match mode {
         Mode::NoExe => Vec::new(),
         Mode::NotPe => b"ELF-not-windows".to_vec(),
-        _ => b"MZ-NEW-VERSION".to_vec(),
+        _ => new_pkg(),
     };
     let good = sha(&pkg);
     std::thread::spawn(move || {
@@ -43,14 +57,14 @@ fn server(mode: Mode) -> String {
                 Mode::NoDigest | Mode::Sidecar => None,
                 _ => Some(format!("sha256:{good}")),
             };
-            let mut assets = vec![json!({"name": "GlassLauncher.exe", "browser_download_url": format!("{b}/dl/GlassLauncher.exe"), "size": pkg.len(), "digest": digest})];
+            let mut assets = vec![json!({"name": selfupdate::asset_name(), "browser_download_url": format!("{b}/dl/{}", selfupdate::asset_name()), "size": pkg.len(), "digest": digest})];
             if matches!(mode, Mode::Sidecar) {
-                assets.push(json!({"name": "GlassLauncher.exe.sha256", "browser_download_url": format!("{b}/dl/sum.sha256"), "size": 80}));
+                assets.push(json!({"name": format!("{}.sha256", selfupdate::asset_name()), "browser_download_url": format!("{b}/dl/sum.sha256"), "size": 80}));
             }
             let body: Option<Vec<u8>> = match path.as_str() {
                 "/repos/MDevSolutions/glass-launcher/releases/latest" => Some(serde_json::to_vec(&json!({"tag_name": tag, "body": "## What is new\n- faster", "html_url": "https://github.com/MDevSolutions/glass-launcher/releases/tag/x", "assets": assets})).unwrap()),
-                "/dl/GlassLauncher.exe" => Some(pkg.clone()),
-                "/dl/sum.sha256" => Some(format!("{good}  GlassLauncher.exe\n").into_bytes()),
+                p if p == format!("/dl/{}", selfupdate::asset_name()) => Some(pkg.clone()),
+                "/dl/sum.sha256" => Some(format!("{good}  {}\n", selfupdate::asset_name()).into_bytes()),
                 _ => None,
             };
             let _ = match body {
@@ -115,7 +129,7 @@ async fn installs_verified_package_and_keeps_user_data() {
         let (d, exe) = install_dir();
         let v = selfupdate::install(&c, &exe).await.expect("installation");
         assert_eq!(v, "99.1.0");
-        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ-NEW-VERSION");
+        assert_eq!(std::fs::read(&exe).unwrap(), new_pkg());
         assert_eq!(std::fs::read(d.path().join("WebView2Loader.dll")).unwrap(), b"DLL-OLD", "only the exe is replaced");
         assert_eq!(std::fs::read(d.path().join("GlassLauncher.exe.old")).unwrap(), b"MZ-OLD-VERSION", "the old version waits as .old");
         assert_eq!(std::fs::read(d.path().join("data/config.json")).unwrap(), b"{\"moje\":1}", "player data untouched");
@@ -127,7 +141,7 @@ async fn installs_verified_package_and_keeps_user_data() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn refuses_bad_packages_and_leaves_install_untouched() {
-    for (mode, why) in [(Mode::BadDigest, "checksum"), (Mode::NoDigest, "checksum"), (Mode::NoExe, "GlassLauncher.exe"), (Mode::NotPe, "Windows"), (Mode::Old, "latest")] {
+    for (mode, why) in [(Mode::BadDigest, "checksum"), (Mode::NoDigest, "checksum"), (Mode::NoExe, selfupdate::asset_name()), (Mode::NotPe, "not a launcher program"), (Mode::Old, "latest")] {
         let b = server(mode);
         let (c, _r) = ctx(&b);
         let (d, exe) = install_dir();

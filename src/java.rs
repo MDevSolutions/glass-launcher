@@ -9,7 +9,10 @@ use crate::net::DlOpts;
 use crate::{linfo, lwarn};
 
 pub fn java_exe(ctx: &Ctx, major: u32) -> PathBuf {
-    ctx.paths.runtime.join(format!("java-{major}")).join("bin").join(if cfg!(windows) { "java.exe" } else { "java" })
+    let base = ctx.paths.runtime.join(format!("java-{major}"));
+    // the macOS JRE archive keeps the bundle layout: Contents/Home/bin/java
+    let base = if cfg!(target_os = "macos") { base.join("Contents").join("Home") } else { base };
+    base.join("bin").join(if cfg!(windows) { "java.exe" } else { "java" })
 }
 
 /// Mojang reports e.g. 16 for 1.17 – Temurin has 17 (LTS), which is compatible.
@@ -48,23 +51,20 @@ pub async fn java_works(exe: &PathBuf) -> bool {
 pub async fn ensure_java(ctx: &Ctx, major_raw: u32, force: bool) -> Result<PathBuf> {
     let major = normalize_major(major_raw);
     let exe = java_exe(ctx, major);
-    let dir = exe.parent().and_then(|p| p.parent()).unwrap().to_path_buf();
+    let dir = ctx.paths.runtime.join(format!("java-{major}"));
     if !force && exe.exists() {
         return Ok(exe);
     }
-    if !cfg!(windows) && !force {
-        // outside Windows (tests/dev only): use Java from PATH if present
-        if let Ok(p) = which_java() {
-            return Ok(p);
-        }
-    }
-    if !cfg!(windows) {
-        return Err(Error::msg(format!("Automatic Java download only works on Windows. Install Java {major} manually (data/runtime/java-{major}).")));
-    }
-    let os = "windows";
+    let os = if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "mac"
+    } else {
+        "linux"
+    };
     let arch = if cfg!(target_arch = "aarch64") { "aarch64" } else { "x64" };
     let url = ctx.ep.adoptium.replace("{major}", &major.to_string()).replace("{os}", os).replace("{arch}", arch);
-    let zip = ctx.paths.cache.join(format!("java-{major}.zip"));
+    let zip = ctx.paths.cache.join(if cfg!(windows) { format!("java-{major}.zip") } else { format!("java-{major}.tar.gz") });
     let tmp = PathBuf::from(format!("{}.tmp", dir.display()));
 
     linfo!("Java {major} {} – downloading from {url}", if force { "is corrupted" } else { "is not downloaded yet" });
@@ -80,21 +80,16 @@ pub async fn ensure_java(ctx: &Ctx, major_raw: u32, force: bool) -> Result<PathB
     ctx.report(0.8, &format!("Extracting Java {major}…"));
     let _ = tokio::fs::remove_dir_all(&tmp).await;
     let (z, t, cancel) = (zip.clone(), tmp.clone(), ctx.cancel.clone());
-    tokio::task::spawn_blocking(move || crate::zipx::extract_zip(&z, &t, 1, None, &cancel, None)).await??;
+    tokio::task::spawn_blocking(move || if cfg!(windows) { crate::zipx::extract_zip(&z, &t, 1, None, &cancel, None) } else { crate::zipx::extract_targz(&z, &t, 1, &cancel) }).await??;
     let _ = tokio::fs::remove_dir_all(&dir).await;
     tokio::fs::rename(&tmp, &dir).await?;
     let _ = tokio::fs::remove_file(&zip).await;
     linfo!("Java {major} extracted to {}", dir.display());
     if !exe.exists() {
-        return Err(Error::msg(format!("java.exe was not found after extraction (Java {major}).")));
+        return Err(Error::msg(format!("The Java executable was not found after extraction (Java {major}).")));
     }
     ctx.report(1.0, &format!("Java {major} ready"));
     Ok(exe)
-}
-
-fn which_java() -> std::result::Result<PathBuf, ()> {
-    let path = std::env::var_os("PATH").ok_or(())?;
-    std::env::split_paths(&path).map(|d| d.join("java")).find(|p| p.is_file()).ok_or(())
 }
 
 /// Checks Java; if it does not work, downloads it again. Returns (path, whether it was repaired).

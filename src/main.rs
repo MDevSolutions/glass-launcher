@@ -76,7 +76,10 @@ fn error_box(title: &str, msg: &str) {
         MessageBoxW(std::ptr::null_mut(), w(msg).as_ptr(), w(title).as_ptr(), MB_OK | MB_ICONERROR);
     }
     #[cfg(not(windows))]
-    eprintln!("{title}: {msg}");
+    {
+        eprintln!("{title}: {msg}");
+        let _ = rfd::MessageDialog::new().set_title(title).set_description(msg).set_level(rfd::MessageLevel::Error).show();
+    }
 }
 
 fn crash_log(msg: &str) {
@@ -262,7 +265,8 @@ fn run_setup() {
 fn main() {
     // a downloaded exe that is not an installed copy → installer / updater / repair window
     if let Ok(exe) = glass_launcher::selfupdate::installed_exe() {
-        if glass_launcher::installer::is_setup_mode(&exe) {
+        // the installer / updater window is a Windows feature; on Linux and macOS the binary simply runs where it is
+        if cfg!(windows) && glass_launcher::installer::is_setup_mode(&exe) {
             run_setup();
             return;
         }
@@ -485,6 +489,9 @@ fn main() {
         Ok(w) => w,
         Err(e) => {
             crash_log(&format!("Failed to create the WebView2 view: {e}"));
+            #[cfg(not(windows))]
+            error_box("Glass Launcher", &format!("Could not start the interface.\n\nOn Linux install WebKitGTK 4.1 (Debian/Ubuntu: sudo apt install libwebkit2gtk-4.1-0; Fedora: sudo dnf install webkit2gtk4.1) and start the launcher again.\n\n{e}"));
+            #[cfg(windows)]
             error_box("Glass Launcher", &format!("Could not start the interface (WebView2).\n\nInstall the \"Microsoft Edge WebView2 Runtime\" (it ships with Windows 11 and recent Windows 10; download: https://developer.microsoft.com/microsoft-edge/webview2/ ) and start the launcher again.\n\n{e}"));
             return;
         }

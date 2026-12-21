@@ -685,10 +685,10 @@ impl App {
             "servers:ping" => Ok(json!(servers::ping(&s_of(arg, "address")).await)),
             "dialog:pick" => {
                 let kind: &'static str = match s_of(arg, "kind").as_str() { "folder" => "folder", "exe" => "exe", _ => "file" };
-                let default_title = match kind { "folder" => "Choose a folder to import", "exe" => "Choose the java.exe file", _ => "Choose a file to import" };
+                let default_title = match kind { "folder" => "Choose a folder to import", "exe" => if cfg!(windows) { "Choose the java.exe file" } else { "Choose the java executable" }, _ => "Choose a file to import" };
                 let custom = s_of(arg, "title");
                 let title: String = if custom.is_empty() { default_title.to_string() } else { custom };
-                let p = tokio::task::spawn_blocking(move || crate::dialog::pick(kind, &title)).await?;
+                let p = crate::dialog::pick_async(kind, title).await;
                 Ok(json!(p))
             }
             "screens:list" => {

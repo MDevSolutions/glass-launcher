@@ -1,5 +1,5 @@
 //! Launcher self-update from GitHub Releases (`MDevSolutions/glass-launcher`).
-//! The release carries a single self-contained `GlassLauncher.exe`. The download goes through the same network
+//! The release carries one self-contained executable per platform (see [`asset_name`]). The download goes through the same network
 //! channel as the rest of the app, the file is verified with SHA-256 (from GitHub's `digest` field or a `.sha256`
 //! asset in the release), and the swap is reversible: the old exe stays as `*.old` and is restored if anything fails.
 use std::io::Read;
@@ -13,9 +13,45 @@ use crate::error::{Error, Result};
 use crate::net::DlOpts;
 
 pub const REPO: &str = "MDevSolutions/glass-launcher";
-pub const ASSET: &str = "GlassLauncher.exe";
-/// Files we replace (the rest of the folder – the player's data – is never touched).
-const FILES: [&str; 1] = ["GlassLauncher.exe"];
+/// Name of the release asset for the platform this build runs on (the matching `.sha256` sits next to it).
+pub fn asset_name() -> &'static str {
+    if cfg!(windows) {
+        "GlassLauncher.exe"
+    } else if cfg!(target_os = "macos") {
+        if cfg!(target_arch = "aarch64") {
+            "GlassLauncher-macos-arm64"
+        } else {
+            "GlassLauncher-macos-x86_64"
+        }
+    } else if cfg!(target_arch = "aarch64") {
+        "GlassLauncher-linux-aarch64"
+    } else {
+        "GlassLauncher-linux-x86_64"
+    }
+}
+
+/// Does the file start like a native executable of this platform (PE / ELF / Mach-O)?
+pub fn is_native_executable(head: &[u8]) -> bool {
+    if cfg!(windows) {
+        head.starts_with(b"MZ")
+    } else if cfg!(target_os = "macos") {
+        // Mach-O 64-bit (either byte order) or a universal binary
+        head.starts_with(&[0xCF, 0xFA, 0xED, 0xFE]) || head.starts_with(&[0xFE, 0xED, 0xFA, 0xCF]) || head.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE])
+    } else {
+        head.starts_with(b"\x7fELF")
+    }
+}
+
+/// Names of files we may have left behind as `*.old` / `*.new` (the rest of the folder – the player's data – is never touched).
+fn known_names() -> Vec<String> {
+    let mut v: Vec<String> = vec!["GlassLauncher.exe".into(), "GlassLauncher".into(), asset_name().into(), "WebView2Loader.dll".into()];
+    if let Ok(e) = std::env::current_exe() {
+        if let Some(n) = strip_update_suffix(&e).file_name() {
+            v.push(n.to_string_lossy().to_string());
+        }
+    }
+    v
+}
 
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -79,8 +115,8 @@ pub async fn fetch_release(ctx: &Ctx) -> Result<Release> {
     let latest = parse_version(&tag).ok_or_else(|| Error::msg(format!("Invalid release version number: \"{tag}\".")))?;
     let cur = parse_version(env!("CARGO_PKG_VERSION")).unwrap_or((0, 0, 0));
     let assets = v["assets"].as_array().cloned().unwrap_or_default();
-    let asset = assets.iter().find(|a| a["name"].as_str() == Some(ASSET));
-    let sidecar = assets.iter().find(|a| a["name"].as_str() == Some(&format!("{ASSET}.sha256")));
+    let asset = assets.iter().find(|a| a["name"].as_str() == Some(asset_name()));
+    let sidecar = assets.iter().find(|a| a["name"].as_str() == Some(&format!("{}.sha256", asset_name())));
     let asset_url = asset.and_then(|a| a["browser_download_url"].as_str()).map(String::from).filter(|u| allowed_download(ctx, u));
     let digest = asset.and_then(|a| a["digest"].as_str()).and_then(|d| d.strip_prefix("sha256:")).map(|d| d.to_lowercase());
     let digest_url = sidecar.and_then(|a| a["browser_download_url"].as_str()).map(String::from).filter(|u| allowed_download(ctx, u));
@@ -144,15 +180,12 @@ fn new_name(p: &Path) -> PathBuf {
 
 /// Replaces the launcher files in `dir` with those from `src_dir`. Reversible: on failure the previous files are restored.
 /// A running .exe can only be renamed, which is why the old files end up as `*.old`.
-pub fn swap_files(dir: &Path, src_dir: &Path) -> Result<Vec<String>> {
+pub fn swap_files(dir: &Path, src_dir: &Path, name: &str) -> Result<Vec<String>> {
     // 1. stage copies next to the targets (nothing is changed yet)
     let mut staged: Vec<(PathBuf, PathBuf)> = vec![];
-    for name in FILES {
+    for name in [name] {
         let Some(src) = find_file(src_dir, name, 2) else {
-            if name == FILES[0] {
-                return Err(Error::msg("The update does not contain GlassLauncher.exe."));
-            }
-            continue;
+            return Err(Error::msg(format!("The update does not contain {name}.")));
         };
         let dest = dir.join(name);
         let tmp = new_name(&dest);
@@ -199,7 +232,7 @@ pub fn swap_files(dir: &Path, src_dir: &Path) -> Result<Vec<String>> {
 /// Cleans up leftovers of a previous update (`*.old`, `*.new`). Called at startup.
 pub fn cleanup_old(dir: &Path) {
     // also the loader DLL that older (zip-based) releases shipped next to the exe
-    for name in FILES.iter().copied().chain(["WebView2Loader.dll"]) {
+    for name in known_names() {
         let p = dir.join(name);
         let _ = std::fs::remove_file(old_name(&p));
         let _ = std::fs::remove_file(new_name(&p));
@@ -215,7 +248,7 @@ pub async fn install(ctx: &Ctx, exe: &Path) -> Result<String> {
     if !rel.info.available {
         return Err(Error::msg("You already have the latest launcher version."));
     }
-    let url = rel.asset_url.clone().ok_or_else(|| Error::msg("This release has no GlassLauncher.exe for Windows."))?;
+    let url = rel.asset_url.clone().ok_or_else(|| Error::msg(format!("This release has no {} for this system.", asset_name())))?;
     let dir = exe.parent().ok_or_else(|| Error::msg("Cannot determine the launcher folder."))?.to_path_buf();
     // check write permission before downloading anything
     let probe = dir.join(".glass-write-test");
@@ -242,7 +275,9 @@ pub async fn install(ctx: &Ctx, exe: &Path) -> Result<String> {
         }
         let ex = tmp.join("x");
         tokio::fs::create_dir_all(&ex).await?;
-        let newexe = ex.join(FILES[0]);
+        // the new file takes the name of the running one (on Linux/macOS the user may have renamed the binary)
+        let target_name = exe.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| asset_name().to_string());
+        let newexe = ex.join(&target_name);
         ctx.report(0.02, "Downloading the new version…");
         let sub = ctx.sub(0.02, 0.85);
         let size = rel.info.size;
@@ -257,15 +292,20 @@ pub async fn install(ctx: &Ctx, exe: &Path) -> Result<String> {
         if got != expected {
             return Err(Error::msg("The checksum of the downloaded file does not match – the file is corrupted or has been tampered with. Nothing was installed."));
         }
-        let mut head = [0u8; 2];
-        std::fs::File::open(&newexe).and_then(|mut f| f.read_exact(&mut head)).map_err(|_| Error::msg("The downloaded GlassLauncher.exe is empty."))?;
-        if &head != b"MZ" {
-            return Err(Error::msg("The downloaded GlassLauncher.exe is not a Windows program – aborting."));
+        let mut head = [0u8; 4];
+        std::fs::File::open(&newexe).and_then(|mut f| f.read_exact(&mut head)).map_err(|_| Error::msg(format!("The downloaded {} is empty.", asset_name())))?;
+        if !is_native_executable(&head) {
+            return Err(Error::msg("The downloaded file is not a launcher program for this system – aborting."));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&newexe, std::fs::Permissions::from_mode(0o755))?;
         }
         ctx.check()?;
         ctx.report(0.95, "Replacing files…");
-        let (d2, e2) = (dir.clone(), ex.clone());
-        let files = tokio::task::spawn_blocking(move || swap_files(&d2, &e2)).await??;
+        let (d2, e2, n2) = (dir.clone(), ex.clone(), target_name.clone());
+        let files = tokio::task::spawn_blocking(move || swap_files(&d2, &e2, &n2)).await??;
         crate::linfo!("✓ Launcher updated to {} (files: {}).", rel.info.latest, files.join(", "));
         ctx.report(1.0, "Done");
         if let Ok(mut p) = PENDING_RESTART.lock() {
