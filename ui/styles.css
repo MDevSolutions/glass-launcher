@@ -787,3 +787,14 @@ input[type=range].hue { background: linear-gradient(90deg, hsl(0 70% 55%), hsl(6
 .t-meta .dl { color: var(--diamond); font-variant-numeric: tabular-nums; }
 
 .relnotes { max-height: 220px; overflow: auto; margin: 0; padding: 12px 14px; border-radius: 10px; background: rgba(0,0,0,.22); font: 12.5px/1.55 var(--font, inherit); white-space: pre-wrap; color: var(--muted); }
+
+/* launcher update: progress inside the modal, restart overlay */
+.upd-progress { padding: 14px 16px; border-radius: 16px; background: rgba(13,16,34,.55); box-shadow: var(--sink); }
+.restart-ov { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; background: rgba(8,9,22,.72); backdrop-filter: blur(14px); opacity: 0; transition: opacity .25s ease; }
+.restart-ov.show { opacity: 1; }
+.restart-card { padding: 36px 48px; display: grid; justify-items: center; gap: 12px; text-align: center; transform: scale(.96); transition: transform .3s cubic-bezier(.2,.9,.3,1); }
+.restart-ov.show .restart-card { transform: none; }
+.restart-card h2 { margin: 0; font-size: 22px; }
+.restart-card p { margin: 0; color: var(--muted); }
+.restart-card .spinner { width: 42px; height: 42px; border-radius: 50%; border: 3px solid rgba(255,255,255,.14); border-top-color: var(--diamond); animation: rspin .9s linear infinite; }
+@keyframes rspin { to { transform: rotate(360deg); } }

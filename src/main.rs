@@ -268,8 +268,10 @@ fn main() {
         }
     }
     // after an update the previous process is still shutting down for a moment (shared WebView2 profile)
-    if std::env::args().any(|a| a == "--updated" || a == "--moved-from") {
-        std::thread::sleep(std::time::Duration::from_millis(1800));
+    // (the single-instance lock below is waited for, so only a short grace period for WebView2 to let go of the profile)
+    let handoff = std::env::args().any(|a| a == "--updated" || a == "--moved-from");
+    if handoff {
+        std::thread::sleep(std::time::Duration::from_millis(500));
     }
     if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
         glass_launcher::selfupdate::cleanup_old(&d);
@@ -293,7 +295,17 @@ fn main() {
     // only one launcher instance at a time
     let lock_file = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(paths.data.join(".lock")).ok();
     if let Some(f) = &lock_file {
-        if f.try_lock().is_err() {
+        let mut locked = f.try_lock().is_ok();
+        if !locked && handoff {
+            for _ in 0..200 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                if f.try_lock().is_ok() {
+                    locked = true;
+                    break;
+                }
+            }
+        }
+        if !locked {
             error_box("Glass Launcher", "The launcher is already running.");
             return;
         }

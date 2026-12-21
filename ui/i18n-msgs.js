@@ -47,6 +47,7 @@ const dict = {
   "Close the game before updating the launcher.": "Zamknij grę przed aktualizacją launchera.",
   "Close the game first – changing files while it runs can break something.": "Najpierw zamknij grę – zmiana plików w trakcie gry może coś zepsuć.",
   "Close the game first.": "Najpierw zamknij grę.",
+  "Close the game first – restarting the launcher would stop it.": "Najpierw zamknij grę – restart launchera by ją zatrzymał.",
   "Closing the launcher.": "Zamykanie launchera.",
   "Connecting to GitHub…": "Łączę z GitHub…",
   "Copying config files…": "Kopiowanie plików konfiguracyjnych…",

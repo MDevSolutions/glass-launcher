@@ -2087,7 +2087,23 @@ function updBanner() {
     u.pendingRestart ? restartBtn() : h('button', { class: 'btn primary', onclick: () => openUpdate(u) }, 'View and update'));
 }
 
-const restartBtn = () => h('button', { class: 'btn primary', onclick: async () => { try { await call('selfupdate:restart', {}, { quiet: true }); } catch (e) { toast(e.message, 'error'); } } }, svg('refresh'), 'Restart now');
+function restartOverlay(version) {
+  const ov = h('div', { class: 'restart-ov', role: 'alert', 'aria-live': 'assertive' },
+    h('div', { class: 'restart-card glass' }, h('div', { class: 'spinner' }), h('h2', {}, 'Restarting Glass Launcher…'),
+      h('p', {}, version ? `Starting version ${version}. This takes a few seconds.` : 'This takes a few seconds.')));
+  document.body.append(ov);
+  requestAnimationFrame(() => ov.classList.add('show'));
+  return ov;
+}
+
+async function doRestart() {
+  const ov = restartOverlay(S.appUpd && S.appUpd.latest);
+  await new Promise((r) => setTimeout(r, 120)); // let the overlay paint before the (possibly slow) process start
+  try { await call('selfupdate:restart', {}, { quiet: true }); }
+  catch (e) { ov.remove(); toast(e.message, 'error'); }
+}
+
+const restartBtn = () => h('button', { class: 'btn primary', onclick: doRestart }, svg('refresh'), 'Restart now');
 
 function openUpdate(u) {
   openModal((modal, close) => {
@@ -2097,14 +2113,21 @@ function openUpdate(u) {
     const later = h('button', { class: 'btn ghost', onclick: close }, 'Later');
     go.onclick = async () => {
       go.disabled = true; later.disabled = true;
-      status.textContent = 'Downloading and verifying the package… progress is shown in the bottom bar.';
+      status.textContent = 'Downloading and verifying the package…';
+      const tc = taskCard(false);
+      tc.el.classList.add('upd-progress');
+      status.before(tc.el);
+      S.onTask = (t) => { if (t) tc.update(t); };
+      const done = () => { S.onTask = null; tc.stop(); };
       try {
         const r = await call('selfupdate:install', {}, { quiet: true });
+        done(); tc.el.remove();
         S.appUpd = { ...u, pendingRestart: true }; renderView();
         status.textContent = `Version ${r.version} installed. Restart the launcher to use it.`;
         go.replaceWith(restartBtn());
         later.textContent = 'Close'; later.disabled = false;
       } catch (e) {
+        done(); tc.el.remove();
         status.textContent = e.cancelled ? 'Cancelled. Nothing was changed.' : e.message;
         go.disabled = false; later.disabled = false;
       }
@@ -2164,6 +2187,7 @@ async function init() {
   $('#wc-close').onclick = () => api.win.close();
 
   api.on('task', (t) => {
+    if (S.onTask) S.onTask(t);
     const wasBusy = Boolean(S.task);
     S.task = t;
     renderTask();

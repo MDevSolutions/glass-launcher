@@ -753,19 +753,29 @@ impl App {
                 Ok(json!({"version": v}))
             }
             "selfupdate:restart" => {
+                if self.inner.lock().unwrap().game.is_some() {
+                    return Err(Error::msg("Close the game first – restarting the launcher would stop it."));
+                }
                 let exe = crate::selfupdate::installed_exe().map_err(|e| Error::msg(format!("Cannot determine the launcher path: {e}")))?;
                 if !exe.is_file() {
                     return Err(Error::msg(format!("The launcher file {} was not found – start it manually.", exe.display())));
                 }
-                let mut cmd = std::process::Command::new(&exe);
-                cmd.arg("--updated");
-                if let Some(d) = exe.parent() {
-                    cmd.current_dir(d);
-                }
-                cmd.spawn().map_err(|e| Error::msg(format!("Could not start the new version: {e}")))?;
+                // starting a freshly written exe can stall for seconds (antivirus scan) – never on the UI/async thread
+                let e2 = exe.clone();
+                tokio::task::spawn_blocking(move || {
+                    let mut cmd = std::process::Command::new(&e2);
+                    cmd.arg("--updated");
+                    if let Some(d) = e2.parent() {
+                        cmd.current_dir(d);
+                    }
+                    cmd.spawn().map(|_| ())
+                })
+                .await
+                .map_err(|e| Error::msg(e.to_string()))?
+                .map_err(|e| Error::msg(format!("Could not start the new version: {e}")))?;
                 self.shutdown();
                 tokio::spawn(async {
-                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    tokio::time::sleep(Duration::from_millis(400)).await;
                     std::process::exit(0);
                 });
                 Ok(json!(true))

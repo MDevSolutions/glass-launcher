@@ -200,6 +200,9 @@ const DICT = {
 "Download and replace?": "Pobrać i zastąpić?",
 "Download the world?": "Pobrać świat?",
 "Downloading and verifying the package… progress is shown in the bottom bar.": "Pobieram i sprawdzam paczkę… postęp widać na dolnym pasku.",
+"Downloading and verifying the package…": "Pobieram i sprawdzam paczkę…",
+"Restarting Glass Launcher…": "Restartuję Glass Launcher…",
+"This takes a few seconds.": "To potrwa kilka sekund.",
 "Downloading files": "Pobieranie plików",
 "Downloading the new modpack version and comparing mods…": "Pobieram nową wersję paczki i porównuję mody…",
 "Downloading the pack": "Pobranie paczki",
@@ -573,6 +576,7 @@ const DICT = {
 // patterns for dynamic UI strings: [regex on the English text, (match...) => Polish text]
 const PATTERNS = [
 [/^Installed: (.+) · This file: (.+)$/, (m) => `Zainstalowano: ${m[1]} · Ten plik: ${m[2]}`],
+[/^Starting version (.+)\. This takes a few seconds\.$/, (m) => `Uruchamiam wersję ${m[1]}. To potrwa kilka sekund.`],
 [/^Version (.+) is installed – restart to start using it$/, (m) => `Wersja ${m[1]} jest zainstalowana – uruchom ponownie, aby jej używać`],
 [/^Version (\d[\d.]*)$/, (m) => `Wersja ${m[1]}`],
 [/^Downloaded world “(.*?)” \((\d+) (file|files), (.*?)\)\.( The previous version is in the backup\.)?$/s, (m) => `Pobrano świat „${m[1]}” (${m[2]} ${P(+m[2], 'plik', 'pliki', 'plików')}, ${m[4]}).${m[5] ? ' Poprzednia wersja jest w kopii zapasowej.' : ''}`],
