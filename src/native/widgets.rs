@@ -49,7 +49,13 @@ pub fn text_bold(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color32) -
     ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(bold(size)).color(color).line_height(Some(size * 1.5))).selectable(false))
 }
 pub fn text_wrap(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color32) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(body(size)).color(color).line_height(Some(size * 1.5))).selectable(false).wrap())
+    // the browser measures text ~0.4% narrower than egui: allow a few px of slack so lines break at the same words
+    let mut job = egui::text::LayoutJob::single_section(tr_s(s), egui::TextFormat { font_id: body(size), color, line_height: Some(size * 1.5), ..Default::default() });
+    job.wrap.max_width = ui.available_width() + 4.0;
+    let g = ui.painter().layout_job(job);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().min(g.size().x.max(0.0)), g.size().y), Sense::hover());
+    ui.painter().galley(rect.min, g, color);
+    resp
 }
 pub fn h1(ui: &mut Ui, s: impl Into<String>) -> Response {
     ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(heading(34.0)).color(TEXT).line_height(Some(34.0 * 1.1))).selectable(false))
@@ -321,6 +327,10 @@ pub enum ChipKind {
     Ok,
 }
 pub fn chip(ui: &mut Ui, label: &str, kind: ChipKind) -> Response {
+    chip_h(ui, label, kind, 26.0)
+}
+
+pub fn chip_h(ui: &mut Ui, label: &str, kind: ChipKind, h: f32) -> Response {
     let (fg, bg, bd) = match kind {
         ChipKind::Plain => (MUTED, white(0.06), white(0.09)),
         ChipKind::Accent => (Color32::from_rgb(0xd6, 0xca, 0xff), rgba(154, 123, 255, 0.16), rgba(154, 123, 255, 0.30)),
@@ -329,10 +339,10 @@ pub fn chip(ui: &mut Ui, label: &str, kind: ChipKind) -> Response {
         ChipKind::Ok => (Color32::from_rgb(0xae, 0xf5, 0xcd), rgba(94, 234, 160, 0.13), rgba(94, 234, 160, 0.30)),
     };
     let g = ui.painter().layout_no_wrap(super::i18n::tr(label).into_owned(), bold(12.0), fg);
-    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 22.0, 26.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 22.0, h), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 13u8, bg);
-    p.rect_stroke(rect, 13u8, Stroke::new(1.0, bd), StrokeKind::Inside);
+    p.rect_filled(rect, (h / 2.0) as u8, bg);
+    p.rect_stroke(rect, (h / 2.0) as u8, Stroke::new(1.0, bd), StrokeKind::Inside);
     p.galley(pos2(rect.left() + 11.0, rect.center().y - g.size().y / 2.0), g, fg);
     resp
 }
@@ -415,7 +425,7 @@ pub fn align_center() -> Align2 {
 pub fn dropdown(ui: &mut Ui, id: &str, items: &[(&str, String)], value: &mut String, width: f32) -> bool {
     let width = if width <= 0.0 { ui.available_width() } else { width };
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 45.0), Sense::click());
-    let cur = items.iter().find(|(v, _)| *v == value.as_str()).map(|(_, l)| l.clone()).unwrap_or_default();
+    let cur = items.iter().find(|(v, _)| *v == value.as_str()).map(|(_, l)| l.split('\t').next().unwrap_or("").to_string()).unwrap_or_default();
     let p = ui.painter();
     sink(p, rect, 8.0, FIELD_BG);
     let g = p.layout_no_wrap(super::i18n::tr(&cur).into_owned(), bold(14.5), TEXT);
@@ -442,15 +452,22 @@ pub fn dropdown(ui: &mut Ui, id: &str, items: &[(&str, String)], value: &mut Str
                 ui.set_width(width - 16.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for (v, label) in items {
-                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+                    let (main, sub) = match label.split_once('\t') { Some((a, b)) if !b.is_empty() => (a, Some(b)), Some((a, _)) => (a, None), None => (label.as_str(), None) };
+                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if sub.is_some() { 53.0 } else { 38.0 }), Sense::click());
                     let sel = *v == value.as_str();
                     if sel {
                         ui.painter().rect_filled(r, 7u8, rgba(154, 123, 255, 0.2));
                     } else if resp.hovered() {
                         ui.painter().rect_filled(r, 7u8, white(0.08));
                     }
-                    let g = ui.painter().layout_no_wrap(super::i18n::tr(label).into_owned(), body(14.0), TEXT);
-                    ui.painter().galley(pos2(r.left() + 12.0, r.center().y - g.size().y / 2.0), g, TEXT);
+                    let g = ui.painter().layout_no_wrap(super::i18n::tr(main).into_owned(), bold(14.0), TEXT);
+                    if let Some(sub) = sub {
+                        ui.painter().galley(pos2(r.left() + 12.0, r.top() + 9.0 + (21.0 - g.size().y) / 2.0), g, TEXT);
+                        let g2 = ui.painter().layout_no_wrap(super::i18n::tr(sub).into_owned(), bold(12.0), FAINT);
+                        ui.painter().galley(pos2(r.left() + 12.0, r.top() + 31.0 + (18.0 - g2.size().y) / 2.0), g2, FAINT);
+                    } else {
+                        ui.painter().galley(pos2(r.left() + 12.0, r.center().y - g.size().y / 2.0), g, TEXT);
+                    }
                     if resp.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
@@ -834,8 +851,12 @@ pub fn field_mono(ui: &mut Ui, value: &mut String, hint: &str, width: f32, h: f3
 
 /// `.modal .foot`: right-aligned, gap 12, margin-top 6. Buttons are added right-to-left (confirm first, Cancel last).
 pub fn modal_foot<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    ui.add_space(6.0 - ui.spacing().item_spacing.y + ui.spacing().item_spacing.y - 0.0);
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 43.0), Sense::hover());
+    modal_foot_h(ui, 43.0, add)
+}
+
+pub fn modal_foot_h<R>(ui: &mut Ui, h: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.add_space(6.0);
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
     let mut r = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
     r.spacing_mut().item_spacing.x = 12.0;
     add(&mut r)
@@ -891,4 +912,12 @@ fn sink_overlay(p: &egui::Painter, rect: Rect, r: f32) {
     let inner = p.with_clip_rect(rect);
     let _ = r;
     inner.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)), 0u8, rgba(0, 0, 0, 0.25));
+}
+
+/// `.lbl` in dialogs: 13px/700 muted, 19.5px line (4px inset), 8px gap below
+pub fn clbl(ui: &mut Ui, s: &str) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 19.5), Sense::hover());
+    let g = ui.painter().layout_no_wrap(super::i18n::tr(s).into_owned(), bold(13.0), MUTED);
+    ui.painter().galley(pos2(r.left() + 4.0, r.top() + (19.5 - g.size().y) / 2.0), g, MUTED);
+    ui.add_space(8.0);
 }

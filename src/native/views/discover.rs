@@ -208,14 +208,18 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
 }
 
 fn logo(app: &mut GlassApp, ui: &mut Ui, rect: Rect, url: &str, name: &str) {
+    logo_ex(app, ui, rect, url, name, 10.0, 4.0, 8.0, 24.0)
+}
+
+fn logo_ex(app: &mut GlassApp, ui: &mut Ui, rect: Rect, url: &str, name: &str, outer_r: f32, pad: f32, inner_r: f32, letter: f32) {
     // `.pcard .logo`: 64px box, padding 4, radius 10, sunken gradient; inner 8px radius placeholder gradient
-    gradient_rrect(ui.painter(), rect, 10.0, 145.0, &[(0.0, Color32::from_rgb(0x12, 0x15, 0x2b)), (1.0, Color32::from_rgb(0x1a, 0x1e, 0x3b))]);
-    let inner = rect.shrink(4.0);
-    gradient_rrect(ui.painter(), inner, 8.0, 135.0, &[(0.0, Color32::from_rgb(0x5a, 0x43, 0xd6)), (1.0, Color32::from_rgb(0x1f, 0xa8, 0x9a))]);
-    let g = ui.painter().layout_no_wrap(name.trim().chars().next().unwrap_or('?').to_uppercase().to_string(), heading(24.0), Color32::WHITE);
+    gradient_rrect(ui.painter(), rect, outer_r, 145.0, &[(0.0, Color32::from_rgb(0x12, 0x15, 0x2b)), (1.0, Color32::from_rgb(0x1a, 0x1e, 0x3b))]);
+    let inner = rect.shrink(pad);
+    gradient_rrect(ui.painter(), inner, inner_r, 135.0, &[(0.0, Color32::from_rgb(0x5a, 0x43, 0xd6)), (1.0, Color32::from_rgb(0x1f, 0xa8, 0x9a))]);
+    let g = ui.painter().layout_no_wrap(name.trim().chars().next().unwrap_or('?').to_uppercase().to_string(), heading(letter), Color32::WHITE);
     ui.painter().galley(inner.center() - g.size() / 2.0, g, Color32::WHITE);
     if !url.is_empty() {
-        app.sh.image(ui, url, inner, 8.0, false);
+        app.sh.image(ui, url, inner, inner_r, false);
     }
 }
 
@@ -416,96 +420,203 @@ fn detail(app: &mut GlassApp, ctx: &egui::Context) {
     let mut reload = false;
     let mut install: Option<(&str, Value)> = None;
     let mut open_url: Option<String> = None;
+    let pl = app.sh.lang_pl();
+    let fmt_date = |iso: &str| -> String {
+        use chrono::Datelike;
+        let Ok(d) = chrono::DateTime::parse_from_rfc3339(iso) else { return String::new() };
+        let mon_en = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        let mon_pl = ["sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"];
+        format!("{} {} {}", d.day(), if pl { mon_pl } else { mon_en }[d.month0() as usize], d.year())
+    };
     let closed = modal(ctx, "disc_detail", 760.0, |ui| {
-        ui.horizontal(|ui| {
-            let (lr, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
-            logo(app, ui, lr, s(&card, "logo"), s(&card, "name"));
-            ui.vertical(|ui| {
-                h2(ui, s(&card, "name"), 21.0);
-                ui.horizontal_wrapped(|ui| {
-                    if !s(&card, "author").is_empty() {
-                        text(ui, format!("by {}", s(&card, "author")), 13.0, MUTED);
-                    }
-                    chip(ui, &format!("{} downloads", compact(n(&card, "downloads"), app.sh.lang_pl())), ChipKind::Plain);
-                    chip(ui, if s(&card, "source") == "modrinth" { "Modrinth" } else { "CurseForge" }, ChipKind::Accent);
-                    if !s(&card, "url").is_empty() && btn("Open page").ghost().small().show(ui).clicked() {
-                        open_url = Some(s(&card, "url").to_string());
-                    }
-                });
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                if btn("").icon("x").ghost().small().show(ui).clicked() {
-                    do_close = true;
+        // ---- `.detail-head`: 84px logo, h2 26px, by-line with chips, close button
+        let head_w = ui.available_width();
+        let (hr, _) = ui.allocate_exact_size(vec2(head_w, 84.0), Sense::hover());
+        logo_ex(app, ui, Rect::from_min_size(hr.min, vec2(84.0, 84.0)), s(&card, "logo"), s(&card, "name"), 13.0, 5.0, 10.0, 32.0);
+        let tx = hr.left() + 102.0;
+        {
+            let mut job = egui::text::LayoutJob::single_section(s(&card, "name").to_string(), egui::TextFormat { font_id: heading(26.0), color: TEXT, ..Default::default() });
+            job.wrap = egui::text::TextWrapping { max_width: head_w - 102.0 - 58.0, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+            let g = ui.painter().layout_job(job);
+            ui.painter().galley(pos2(tx, hr.top() + (29.9 - g.size().y) / 2.0), g, TEXT);
+        }
+        {
+            let by = Rect::from_min_size(pos2(tx, hr.top() + 37.9), vec2(head_w - 102.0 - 58.0, 26.0));
+            let mut c = ui.new_child(egui::UiBuilder::new().max_rect(by).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            c.spacing_mut().item_spacing.x = 8.0;
+            if !s(&card, "author").is_empty() {
+                text(&mut c, format!("by {}", s(&card, "author")), 14.0, MUTED);
+            }
+            chip(&mut c, &format!("{} downloads", compact(n(&card, "downloads"), pl)), ChipKind::Plain);
+            chip(&mut c, if s(&card, "source") == "modrinth" { "Modrinth" } else { "CurseForge" }, ChipKind::Accent);
+            if !s(&card, "url").is_empty() {
+                let g = c.painter().layout_no_wrap(super::super::i18n::tr("Open page").into_owned(), bold(14.0), DIAMOND);
+                let (lr, resp) = c.allocate_exact_size(g.size(), Sense::click());
+                c.painter().galley(lr.min, g, DIAMOND);
+                c.painter().line_segment([pos2(lr.left(), lr.bottom() - 2.0), pos2(lr.right(), lr.bottom() - 2.0)], egui::Stroke::new(1.0, DIAMOND));
+                if resp.hovered() {
+                    c.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
-            });
-        });
-        text_wrap(ui, s(&card, "summary").to_string(), 13.5, MUTED);
+                if resp.clicked() {
+                    open_url = Some(s(&card, "url").to_string());
+                }
+            }
+        }
+        {
+            let xr = Rect::from_min_size(pos2(hr.right() - 40.0, hr.top()), vec2(40.0, 40.0));
+            let r = ui.interact(xr, ui.id().with("dd_x"), Sense::click());
+            if r.hovered() {
+                ui.painter().rect_filled(xr, 8u8, white(0.07));
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            paint_icon(ui, Rect::from_center_size(xr.center(), vec2(18.0, 18.0)), "x", if r.hovered() { Color32::WHITE } else { MUTED });
+            if r.clicked() {
+                do_close = true;
+            }
+        }
+        // ---- summary (`.modal .summary`: #c4c9e8, line-height 1.55)
+        {
+            let mut job = egui::text::LayoutJob::single_section(s(&card, "summary").to_string(), egui::TextFormat { font_id: body(14.0), color: Color32::from_rgb(0xc4, 0xc9, 0xe8), line_height: Some(21.7), ..Default::default() });
+            job.wrap.max_width = head_w + 4.0;
+            let g = ui.painter().layout_job(job);
+            let (sr, _) = ui.allocate_exact_size(vec2(head_w, g.size().y), Sense::hover());
+            ui.painter().galley(sr.min, g, Color32::from_rgb(0xc4, 0xc9, 0xe8));
+        }
+        ui.add_space(-2.0);
+        ui.spacing_mut().item_spacing.y = 16.0;
+        ui.add_space(2.0);
         if st.loading {
-            text(ui, "Loading the version list…", 13.5, MUTED);
+            ui.horizontal(|ui| {
+                ui.add_space(4.0);
+                text(ui, "Loading the version list…", 13.0, MUTED);
+            });
             return;
         }
         if !st.error.is_empty() {
-            text_wrap(ui, st.error.clone(), 13.5, Color32Ext::danger());
+            notice_box(ui, "alert", &st.error.clone(), true);
             if btn("Try again").show(ui).clicked() {
                 reload = true;
             }
             return;
         }
         let list = st.versions.clone().unwrap_or_default();
-        let ver_label = |v: &Value| {
+        let w = ui.available_width();
+        let ver_sub = |v: &Value| -> String {
             let ld: Vec<String> = v["loaders"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(loader_name)).collect()).unwrap_or_default();
-            format!("{}  ·  {} · {} · {}", s(v, "name"), if ld.is_empty() { "no loader".into() } else { ld.join(", ") }, s(v, "release"), s(v, "date").chars().take(10).collect::<String>())
+            format!("{} · {} · {}", if ld.is_empty() { "no loader".to_string() } else { ld.join(", ") }, s(v, "release"), fmt_date(s(v, "date")))
+        };
+        let meta_chips = |ui: &mut Ui, v: &Value, deps: bool| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.add_space(4.0);
+                for l in v["loaders"].as_array().cloned().unwrap_or_default() {
+                    chip_h(ui, &loader_name(l.as_str().unwrap_or("")), ChipKind::Diamond, 28.0);
+                }
+                chip_h(ui, s(v, "release"), if s(v, "release") == "Release" { ChipKind::Accent } else { ChipKind::Warn }, 28.0);
+                chip_h(ui, &fmt_date(s(v, "date")), ChipKind::Plain, 28.0);
+                if n(v, "size") > 0 {
+                    chip_h(ui, &super::settings::fmt_bytes(n(v, "size") as f64), ChipKind::Plain, 28.0);
+                }
+                let nd = v["deps"].as_array().map(|a| a.len()).unwrap_or(0);
+                if deps && nd > 0 {
+                    chip_h(ui, &format!("+ {} {}", nd, plural(nd as i64, "required dependency", "required dependencies")), ChipKind::Warn, 28.0);
+                }
+            });
         };
         if is_pack {
             if list.is_empty() {
-                text(ui, "This modpack has no files to download.", 13.5, MUTED);
+                ui.horizontal(|ui| {
+                    ui.add_space(4.0);
+                    text(ui, "This modpack has no files to download.", 14.0, Color32::from_rgb(0xff, 0xa1, 0x61));
+                });
                 return;
             }
             let mc_of = |v: &Value| -> Vec<String> { v["mcVersions"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
             let mut mcs: Vec<String> = list.iter().flat_map(|v| { let m = mc_of(v); if m.is_empty() { vec!["other".to_string()] } else { m } }).collect();
             mcs.sort_by(|a, b| if a == "other" { std::cmp::Ordering::Greater } else if b == "other" { std::cmp::Ordering::Less } else { cmp_versions(a, b) });
             mcs.dedup();
+            let n_for = |m: &str| list.iter().filter(|v| { let x = mc_of(v); if m == "other" { x.is_empty() } else { x.iter().any(|y| y == m) } }).count();
             let for_mc: Vec<&Value> = list.iter().filter(|v| { let m = mc_of(v); if st.mc == "other" { m.is_empty() } else { m.contains(&st.mc) } }).collect();
-            lbl(ui, "Minecraft version");
-            let items: Vec<(&str, String)> = mcs.iter().map(|m| (m.as_str(), if m == "other" { "Other version".to_string() } else { format!("Minecraft {m}") })).collect();
-            if dropdown(ui, "disc_mc", &items, &mut st.mc, 0.0) {
+            let items: Vec<(&str, String)> = mcs.iter().map(|m| (m.as_str(), format!("{}\t{} {}", if m == "other" { "Other version".to_string() } else { format!("Minecraft {m}") }, n_for(m), plural(n_for(m) as i64, "modpack version", "modpack versions")))).collect();
+            // pickers: grid 1fr 2fr, gap 16
+            let cw = (w - 16.0) / 3.0;
+            let (pr, _) = ui.allocate_exact_size(vec2(w, 72.5), Sense::hover());
+            let mut c1 = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pr.min, vec2(cw, 72.5))));
+            c1.spacing_mut().item_spacing.y = 0.0;
+            clbl(&mut c1, "Minecraft version");
+            if dropdown(&mut c1, "disc_mc", &items, &mut st.mc, cw) {
                 st.ver.clear();
             }
-            let for_mc: Vec<&Value> = if st.ver.is_empty() { for_mc } else { for_mc };
+            let for_mc: Vec<&Value> = if st.ver.is_empty() || for_mc.iter().any(|v| s(v, "id") == st.ver) { for_mc } else { for_mc };
             if !for_mc.iter().any(|v| s(v, "id") == st.ver) {
                 st.ver = for_mc.first().map(|v| s(v, "id").to_string()).unwrap_or_default();
             }
-            lbl(ui, "Modpack version");
-            let vitems: Vec<(&str, String)> = for_mc.iter().map(|v| (s(v, "id"), ver_label(v))).collect();
-            dropdown(ui, "disc_ver", &vitems, &mut st.ver, 0.0);
-            lbl(ui, "Instance name");
-            field(ui, &mut st.name, "Instance name", 0.0);
+            let mut c2 = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(pr.left() + cw + 16.0, pr.top()), vec2(w - cw - 16.0, 72.5))));
+            c2.spacing_mut().item_spacing.y = 0.0;
+            clbl(&mut c2, "Modpack version");
+            let vitems: Vec<(&str, String)> = for_mc.iter().map(|v| (s(v, "id"), format!("{}\t{}", s(v, "name"), ver_sub(v)))).collect();
+            dropdown(&mut c2, "disc_ver", &vitems, &mut st.ver, w - cw - 16.0);
+            // meta chips (margin-top 14, min-height 28)
+            ui.add_space(14.0 - 16.0 + 16.0 - 0.0);
+            if let Some(v) = for_mc.iter().find(|v| s(v, "id") == st.ver) {
+                meta_chips(ui, v, false);
+            } else {
+                ui.add_space(28.0);
+            }
+            // install row (margin-top 22)
+            ui.add_space(22.0);
+            let btn_w = 124.8;
+            let (ir, _) = ui.allocate_exact_size(vec2(w, 72.5), Sense::hover());
+            let mut fc = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(ir.min, vec2(w - 16.0 - btn_w, 72.5))));
+            fc.spacing_mut().item_spacing.y = 0.0;
+            clbl(&mut fc, "Instance name");
+            field(&mut fc, &mut st.name, "Instance name", w - 16.0 - btn_w);
+            let mut bc = ui.new_child(egui::UiBuilder::new().max_rect(ir).layout(egui::Layout::right_to_left(egui::Align::Max)));
+            if btn("Install").icon("add").primary().big().enabled(!st.ver.is_empty()).show(&mut bc).clicked() {
+                install = Some(("pack:install", json!({"source": s(&card, "source"), "projectId": s(&card, "id"), "versionId": st.ver, "name": st.name.trim(), "title": s(&card, "name")})));
+            }
             ui.horizontal(|ui| {
-                if btn("Install").icon("plus").primary().big().enabled(!st.ver.is_empty()).show(ui).clicked() {
-                    install = Some(("pack:install", json!({"source": s(&card, "source"), "projectId": s(&card, "id"), "versionId": st.ver, "name": st.name.trim(), "title": s(&card, "name")})));
-                }
+                ui.add_space(4.0);
+                text(ui, "A new instance is created with Minecraft, Java, the loader and all of this modpack’s mods.", 13.0, MUTED);
             });
-            text_wrap(ui, "A new instance is created with Minecraft, Java, the loader and all of this modpack’s mods.", 12.5, FAINT);
         } else {
             if insts.is_empty() {
-                text_wrap(ui, if kind == "mod" { "Mods need an instance with a loader (Fabric, Quilt, Forge or NeoForge)." } else { "You first need an instance to add this to." }, 13.5, MUTED);
+                notice_box(ui, "alert", if kind == "mod" { "Mods need an instance with a loader (Fabric, Quilt, Forge or NeoForge). All your instances are vanilla." } else { "You first need an instance to add this to." }, false);
                 return;
             }
-            lbl(ui, "Add to instance");
-            let iitems: Vec<(&str, String)> = insts.iter().map(|i| (s(i, "id"), format!("{} · {} · {}", s(i, "name"), s(i, "mcVersion"), loader_label(i)))).collect();
-            if dropdown(ui, "disc_inst", &iitems, &mut st.inst, 0.0) {
-                reload = true;
-            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                clbl(ui, "Add to instance");
+                let iitems: Vec<(&str, String)> = insts.iter().map(|i| (s(i, "id"), format!("{}\t{} · {}", s(i, "name"), s(i, "mcVersion"), loader_label(i)))).collect();
+                if dropdown(ui, "disc_inst", &iitems, &mut st.inst, 0.0) {
+                    reload = true;
+                }
+            });
             if list.is_empty() {
-                text_wrap(ui, "This project has no version for this instance. Choose another instance or look for an alternative.", 13.5, MUTED);
+                let im = insts.iter().find(|i| s(i, "id") == st.inst).cloned().unwrap_or(Value::Null);
+                let extra = if kind == "mod" && im.get("loader").map(|l| l.is_object()).unwrap_or(false) { format!(" and {}", loader_name(s(&im["loader"], "type"))) } else { String::new() };
+                notice_box(ui, "alert", &format!("This project has no version for Minecraft {}{}. Choose another instance or look for an alternative.", s(&im, "mcVersion"), extra), false);
                 return;
             }
-            lbl(ui, "Version");
-            let vitems: Vec<(&str, String)> = list.iter().map(|v| (s(v, "id"), ver_label(v))).collect();
-            dropdown(ui, "disc_ver", &vitems, &mut st.ver, 0.0);
+            if !list.iter().any(|v| s(v, "id") == st.ver) {
+                st.ver = s(&list[0], "id").to_string();
+            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                clbl(ui, "Version");
+                let vitems: Vec<(&str, String)> = list.iter().map(|v| (s(v, "id"), format!("{}\t{}", s(v, "name"), ver_sub(v)))).collect();
+                dropdown(ui, "disc_ver", &vitems, &mut st.ver, 0.0);
+            });
+            ui.add_space(14.0 - 16.0 + 16.0);
+            if let Some(v) = list.iter().find(|v| s(v, "id") == st.ver) {
+                meta_chips(ui, v, kind == "mod");
+            }
+            ui.add_space(22.0);
             let iname = insts.iter().find(|i| s(i, "id") == st.inst).map(|i| s(i, "name").to_string()).unwrap_or_default();
             let short: String = if iname.chars().count() > 22 { iname.chars().take(21).collect::<String>() + "…" } else { iname };
-            if btn(&format!("Add to “{short}”")).icon("plus").primary().big().enabled(!st.ver.is_empty() && !st.inst.is_empty()).show(ui).clicked() {
+            let (ir, _) = ui.allocate_exact_size(vec2(w, 53.3), Sense::hover());
+            let mut bc = ui.new_child(egui::UiBuilder::new().max_rect(ir).layout(egui::Layout::right_to_left(egui::Align::Max)));
+            if btn(&format!("Add to “{short}”")).icon("add").primary().big().enabled(!st.ver.is_empty() && !st.inst.is_empty()).show(&mut bc).clicked() {
                 install = Some(("mods:add", json!({"id": st.inst, "source": s(&card, "source"), "kind": kind, "projectId": s(&card, "id"), "versionId": st.ver, "title": s(&card, "name")})));
             }
         }

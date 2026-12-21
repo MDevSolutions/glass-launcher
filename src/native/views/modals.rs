@@ -183,81 +183,139 @@ fn create(app: &mut GlassApp, ctx: &egui::Context) {
     let error = app.views.modals.mc_error;
     let lmap = app.views.modals.loaders.clone();
     let closed = modal(ctx, "m_create", 760.0, |ui| {
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                h2(ui, "New instance", 24.0);
-                text_wrap(ui, "An empty instance with the Minecraft version you choose and an optional loader. You can add mods and packs afterwards.", 13.5, MUTED);
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                if btn("").icon("x").ghost().small().show(ui).clicked() {
-                    close = true;
-                }
-            });
-        });
+        // `.detail-head`: h2 26px / lh 1.15, hint 13px with 4px margin, 40px close button on the right
+        let head = ui.available_width();
+        let top = ui.cursor().top();
+        let left = ui.cursor().left();
+        {
+            let g = ui.painter().layout_no_wrap(super::super::i18n::tr("New instance").into_owned(), heading(26.0), TEXT);
+            ui.painter().galley(pos2(left, top + (29.9 - g.size().y) / 2.0), g, TEXT);
+            let hint = "An empty instance with the Minecraft version you choose and an optional loader. You can add mods later with one click.";
+            let mut job = egui::text::LayoutJob::single_section(super::super::i18n::tr(hint).into_owned(), egui::TextFormat { font_id: body(13.0), color: MUTED, line_height: Some(19.5), ..Default::default() });
+            job.wrap.max_width = head - 58.0 + 4.0;
+            let g = ui.painter().layout_job(job);
+            let hh = g.size().y;
+            ui.painter().galley(pos2(left, top + 29.9 + 4.0), g, MUTED);
+            let xr = Rect::from_min_size(pos2(left + head - 40.0, top), vec2(40.0, 40.0));
+            let r = ui.interact(xr, ui.id().with("cr_x"), Sense::click());
+            if r.hovered() {
+                ui.painter().rect_filled(xr, 8u8, white(0.07));
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            paint_icon(ui, Rect::from_center_size(xr.center(), vec2(18.0, 18.0)), "x", if r.hovered() { Color32::WHITE } else { MUTED });
+            if r.clicked() {
+                close = true;
+            }
+            let total = (29.9 + 4.0 + hh).max(40.0);
+            ui.allocate_exact_size(vec2(head, total), Sense::hover());
+        }
+        ui.spacing_mut().item_spacing.y = 22.0;
+        ui.add_space(0.5);
         if loading || (list.is_none() && !error) {
-            text(ui, "Loading the Minecraft version list…", 13.5, MUTED);
+            ui.horizontal(|ui| {
+                ui.add_space(6.0);
+                text(ui, "Loading the Minecraft version list…", 13.0, FAINT);
+            });
             return;
         }
         let Some(list) = list else {
-            text_wrap(ui, "Could not load the Minecraft version list. Check your connection (Settings → Data and diagnostics → Connection test).", 13.5, Color32Danger::c());
+            notice_box(ui, "alert", "Could not load the Minecraft version list. Check your connection (Settings → Connection test).", true);
             return;
         };
         let avail_for = |t: &str, mc: &str| -> Option<bool> { lmap.get(&format!("{t}|{mc}")).map(|l| !l.is_empty()) };
         if !c.loader.is_empty() && avail_for(&c.loader, &c.mc) == Some(false) {
             c.loader.clear();
         }
-        lbl(ui, "1. Minecraft version");
         let vers: Vec<&Value> = list.iter().filter(|v| s(v, "type") == "release" || (c.snap && s(v, "type") == "snapshot")).collect();
-        let items: Vec<(&str, String)> = vers.iter().enumerate().map(|(i, v)| (s(v, "id"), if i == 0 && s(v, "type") == "release" { format!("{}   · latest version", s(v, "id")) } else if s(v, "type") == "snapshot" { format!("{}   · snapshot", s(v, "id")) } else { s(v, "id").to_string() })).collect();
-        ui.horizontal(|ui| {
-            if dropdown(ui, "cr_mc", &items, &mut c.mc, ui.available_width() - 180.0) {
-                c.lver.clear();
-            }
-            checkbox(ui, &mut c.snap);
-            text(ui, "Show snapshots", 13.5, MUTED);
+        let items: Vec<(&str, String)> = vers.iter().enumerate().map(|(i, v)| (s(v, "id"), format!("{}\t{}", s(v, "id"), if i == 0 && s(v, "type") == "release" { "latest version" } else if s(v, "type") == "snapshot" { "snapshot" } else { "" }))).collect();
+        // 1. version + snapshots toggle
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            clbl(ui, "1. Minecraft version");
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                let w = ui.available_width() - 16.0 - 175.9;
+                if dropdown(ui, "cr_mc", &items, &mut c.mc, w) {
+                    c.lver.clear();
+                }
+                let (row, _) = ui.allocate_exact_size(vec2(175.9, 45.0), Sense::hover());
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                child.spacing_mut().item_spacing.x = 12.0;
+                switch(&mut child, &mut c.snap);
+                text_bold(&mut child, "Show snapshots", 13.5, MUTED);
+            });
         });
         ask = Some(c.mc.clone());
         let mc_now = c.mc.clone();
         let avail = |t: &str| avail_for(t, &mc_now);
-        lbl(ui, "2. Mod loader");
-        ui.horizontal_wrapped(|ui| {
-            for (id, label, hint) in LOADERS {
+        // 2. loader grid
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            clbl(ui, "2. Mod loader");
+            let w = ui.available_width();
+            let bw = (w - 40.0) / 5.0;
+            let (grid, _) = ui.allocate_exact_size(vec2(w, 66.5), Sense::hover());
+            for (k, (id, label, hint)) in LOADERS.iter().enumerate() {
                 let off = !id.is_empty() && avail(id) == Some(false);
-                let mut v = c.loader.clone();
-                let items = [(id, label.to_string())];
-                let _ = (&items, &mut v);
-                let on = c.loader == id;
-                let r = ui.add_enabled_ui(!off, |ui| btn(label).min_width(110.0).show(ui)).inner;
+                let r = Rect::from_min_size(pos2(grid.left() + k as f32 * (bw + 10.0), grid.top()), vec2(bw, 66.5));
+                let resp = ui.interact(r, ui.id().with(("lb", *id)), if off { Sense::hover() } else { Sense::click() });
+                let on = c.loader == *id;
+                let a = if off { 0.4 } else { 1.0 };
+                let p = ui.painter();
                 if on {
-                    let rr = r.rect;
-                    ui.painter().rect_stroke(rr, 10u8, egui::Stroke::new(1.5, DIAMOND), egui::StrokeKind::Outside);
+                    p.rect_filled(r, 8u8, Color32::from_rgb(0x12, 0x15, 0x2b));
+                    p.rect_stroke(r, 8u8, egui::Stroke::new(1.0, rgba(77, 227, 208, 0.7)), egui::StrokeKind::Inside);
+                } else {
+                    gradient_rrect(p, r, 8.0, 145.0, &[(0.0, Color32::from_rgb(0x1d, 0x21, 0x40).gamma_multiply(a)), (1.0, Color32::from_rgb(0x14, 0x17, 0x2d).gamma_multiply(a))]);
+                    p.rect_stroke(r, 8u8, egui::Stroke::new(1.0, if resp.hovered() && !off { rgba(154, 123, 255, 0.6) } else { white(0.10 * a) }), egui::StrokeKind::Inside);
                 }
-                if r.on_hover_text(if off { format!("{label} does not support Minecraft {}", c.mc) } else { hint.to_string() }).clicked() {
+                let tc = if on { DIAMOND } else { TEXT.gamma_multiply(a) };
+                let g = p.layout_no_wrap(super::super::i18n::tr(label).into_owned(), heading(15.0), tc);
+                p.galley(pos2(r.center().x - g.size().x / 2.0, r.top() + 15.0 + (18.0 - g.size().y) / 2.0), g, tc);
+                let sub = if off { "unavailable for this version" } else if id.is_empty() { "no mods" } else { "" };
+                if !sub.is_empty() {
+                    let g = p.layout_no_wrap(super::super::i18n::tr(sub).into_owned(), bold(11.0), FAINT.gamma_multiply(a));
+                    p.galley(pos2(r.center().x - g.size().x / 2.0, r.top() + 35.0 + (16.5 - g.size().y) / 2.0), g, FAINT);
+                }
+                if !off && resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let resp = if off { resp.on_hover_text(format!("{label} does not support Minecraft {}", c.mc)) } else { resp.on_hover_text(*hint) };
+                if !off && resp.clicked() {
                     c.loader = id.to_string();
                     c.lver.clear();
                 }
             }
+            ui.add_space(10.0);
+            let hint = LOADERS.iter().find(|l| l.0 == c.loader).map(|l| l.2).unwrap_or("");
+            let (hr, _) = ui.allocate_exact_size(vec2(w, 19.5), Sense::hover());
+            let g = ui.painter().layout_no_wrap(super::super::i18n::tr(hint).into_owned(), body(13.0), MUTED);
+            ui.painter().galley(pos2(hr.left() + 4.0, hr.top() + (19.5 - g.size().y) / 2.0), g, MUTED);
         });
-        let hint = LOADERS.iter().find(|l| l.0 == c.loader).map(|l| l.2).unwrap_or("");
-        text(ui, hint, 12.5, FAINT);
         if !c.loader.is_empty() {
             let lv = lmap.get(&format!("{}|{}", c.loader, c.mc)).cloned().unwrap_or_default();
             if c.lver.is_empty() || !lv.iter().any(|l| s(l, "version") == c.lver) {
                 c.lver = default_lver(&lv);
             }
-            lbl(ui, &format!("{} version", LOADERS.iter().find(|l| l.0 == c.loader).map(|l| l.1).unwrap_or("")));
-            let it: Vec<(&str, String)> = lv.iter().map(|l| (s(l, "version"), format!("{}{}", s(l, "version"), if b(l, "recommended") { "   · recommended" } else if !b(l, "stable") { "   · beta version" } else { "" }))).collect();
-            dropdown(ui, "cr_lv", &it, &mut c.lver, 0.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                clbl(ui, &format!("{} version", LOADERS.iter().find(|l| l.0 == c.loader).map(|l| l.1).unwrap_or("")));
+                let it: Vec<(&str, String)> = lv.iter().map(|l| (s(l, "version"), format!("{}\t{}", s(l, "version"), if b(l, "recommended") { "recommended" } else if !b(l, "stable") { "beta version" } else { "" }))).collect();
+                dropdown(ui, "cr_lv", &it, &mut c.lver, 0.0);
+            });
         }
         if !c.touched {
             let ln = LOADERS.iter().find(|l| l.0 == c.loader).map(|l| l.1).unwrap_or("");
             c.name = format!("Minecraft {} {}", c.mc, if c.loader.is_empty() { "" } else { ln }).trim().to_string();
         }
-        lbl(ui, "3. Instance name");
-        if field(ui, &mut c.name, "Instance name", 0.0).changed() {
-            c.touched = true;
-        }
-        ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            clbl(ui, "3. Instance name");
+            if field(ui, &mut c.name, "Instance name", 0.0).changed() {
+                c.touched = true;
+            }
+        });
+        modal_foot_h(ui, 53.3, |ui| {
             if btn("Create instance").icon("plus").primary().big().enabled(!c.name.trim().is_empty() && !c.mc.is_empty()).show(ui).clicked() {
                 submit = Some(json!({"name": c.name.trim(), "mc": c.mc, "loader": if c.loader.is_empty() { Value::Null } else { json!({"type": c.loader, "version": c.lver}) }}));
             }
@@ -425,3 +483,4 @@ fn look(app: &mut GlassApp, ctx: &egui::Context) {
         app.views.modals.look = Some(l);
     }
 }
+

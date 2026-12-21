@@ -38,6 +38,8 @@ pub fn icon_markup(name: &str) -> Option<&'static str> {
         "history" => r#"<path d="M4 12a8 8 0 1 0 2.6-5.9M4 4.5v4h4"/><path d="M12 8v4.2l2.8 1.8"/>"#,
         "download" => r#"<path d="M12 4v11m0 0 4-4m-4 4-4-4M5 19.5h14"/>"#,
         "chevron" => r#"<path d="m9 6 6 6-6 6"/>"#,
+        "chevron-down" => r#"<path d="m6 9 6 6 6-6"/>"#,
+        "chevron-up" => r#"<path d="m6 15 6-6 6 6"/>"#,
         "image" => r#"<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.7"/><path d="m4 17 5-4.5 3.5 3 3-2.5L20 17"/>"#,
         "clock" => r#"<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>"#,
         _ => return None,

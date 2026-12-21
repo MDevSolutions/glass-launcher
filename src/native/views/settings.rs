@@ -241,11 +241,11 @@ fn game(app: &mut GlassApp, ui: &mut Ui) {
         ui.painter().galley(pos2(row.left(), row.top() + 4.0 + (21.0 - g.size().y) / 2.0), g, TEXT);
         let g = ui.painter().layout_no_wrap(fmt_gb(ram), heading(22.0), DIAMOND);
         ui.painter().galley(pos2(row.right() - g.size().x, row.center().y - g.size().y / 2.0), g, DIAMOND);
-        ui.add_space(12.0 - ui.spacing().item_spacing.y + 2.0);
+        ui.add_space(12.0 - ui.spacing().item_spacing.y);
         if slider(ui, &mut ram, 1024.0, max, 512.0, 0.0) {
             set_cfg(app, "ram", json!(ram as u64));
         }
-        ui.add_space(2.0 + 12.0 - ui.spacing().item_spacing.y);
+        ui.add_space(12.0 - ui.spacing().item_spacing.y);
         text_wrap(ui, format!("You have {} of memory. Larger modpacks usually need 6–8 GB. Each instance can be set separately.", fmt_gb(total)), 13.5, MUTED);
         lbl(ui, "Additional Java arguments");
         let mut args = s(&app.sh.config, "javaArgs").to_string();
