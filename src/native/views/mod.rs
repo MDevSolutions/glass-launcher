@@ -11,6 +11,7 @@ use super::{GlassApp, View};
 mod common;
 mod console;
 mod discover;
+mod instance;
 mod library;
 mod modals;
 mod placeholder;
@@ -47,6 +48,7 @@ pub struct ViewState {
     pub srv: servers::ServersState,
     pub disc: discover::DiscState,
     pub modals: modals::ModalState,
+    pub inst: instance::InstState,
 }
 
 impl ViewState {
@@ -68,6 +70,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui, main: Rect) {
             View::Saves => saves::show(app, ui),
             View::Servers => servers::show(app, ui),
             View::Discover => discover::show(app, ui),
+            View::Instance(id) => instance::show(app, ui, &id),
             other => placeholder::show(app, ui, &other),
         }
         ui.add_space(130.0);
@@ -120,6 +123,7 @@ fn dispatch_replies(app: &mut GlassApp) {
                     format!("You have the latest version ({}).", v["data"]["current"].as_str().unwrap_or("?"))
                 };
             }
+            k if k.starts_with("ins_") => instance::on_reply(app, k, &v),
             k if k.starts_with("mod_") => modals::on_reply(app, k, &v),
             k if k.starts_with("disc_") => discover::on_reply(app, k, &v),
             k if k.starts_with("srv_") => servers::on_reply(app, k, &v),

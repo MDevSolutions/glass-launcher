@@ -213,6 +213,7 @@ impl GlassApp {
             Ok("settings") => View::Settings,
             Ok("servers") => View::Servers,
             Ok("saves") => View::Saves,
+            Ok(v) if v.starts_with("instance:") => View::Instance(v[9..].to_string()),
             Ok("discover") => View::Discover,
             Ok("game") => View::Game,
             _ => View::Library,
