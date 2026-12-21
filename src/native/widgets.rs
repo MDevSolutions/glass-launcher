@@ -511,6 +511,11 @@ pub fn segmented(ui: &mut Ui, items: &[(&str, String)], value: &mut String, diam
 // ------------------------------------------------------------------ panel (.panel.glass)
 /// A glass panel whose size follows its content. `pad` is the inner padding.
 pub fn panel<R>(ui: &mut Ui, pad: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    panel_ex(ui, pad, false, add)
+}
+
+pub fn panel_ex<R>(ui: &mut Ui, pad: f32, solid: bool, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let solid_bg = ui.painter().add(egui::Shape::Noop);
     let bg = ui.painter().add(egui::Shape::Noop);
     let width = ui.available_width();
     let inner = Rect::from_min_size(ui.cursor().min + vec2(pad, pad), vec2(width - 2.0 * pad, 0.0));
@@ -520,9 +525,43 @@ pub fn panel<R>(ui: &mut Ui, pad: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     let out = add(&mut child);
     let used = child.min_rect();
     let rect = Rect::from_min_size(pos2(ui.cursor().left(), ui.cursor().top()), vec2(width, used.height() + 2.0 * pad));
+    if solid {
+        ui.painter().set(solid_bg, egui::Shape::rect_filled(rect, 12u8, Color32::from_rgb(0x12, 0x15, 0x2b)));
+    }
     ui.painter().set(bg, glass_shape(rect, 12.0));
     ui.allocate_rect(rect, Sense::hover());
     out
+}
+
+/// Modal dialog with a dimmed backdrop. Returns true when the user asked to close it (Esc / click outside).
+pub fn modal(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut Ui)) -> bool {
+    let screen = ctx.content_rect();
+    let mut close = false;
+    ctx.request_repaint_after(std::time::Duration::from_millis(40));
+    egui::Area::new(egui::Id::new((id, "bd"))).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+        let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+        ui.painter().rect_filled(rect, 0u8, rgba(3, 4, 12, 0.62));
+        if resp.clicked() {
+            close = true;
+        }
+    });
+    let w = width.min(screen.width() - 40.0);
+    let x = screen.center().x - w / 2.0;
+    egui::Area::new(egui::Id::new((id, "dlg"))).order(egui::Order::Middle).fixed_pos(pos2(x, screen.top() + 46.0)).show(ctx, |ui| {
+        ui.set_width(w);
+        let hid = egui::Id::new((id, "h"));
+        let prev: f32 = ctx.data(|d| d.get_temp(hid)).unwrap_or(300.0);
+        let maxh = screen.height() - 100.0;
+        egui::ScrollArea::vertical().id_salt((id, "sa")).min_scrolled_height(prev.min(maxh)).max_height(maxh).auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_width(w);
+            panel_ex(ui, 26.0, true, add);
+            ctx.data_mut(|d| d.insert_temp(hid, ui.min_rect().height() + 30.0));
+        });
+    });
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        close = true;
+    }
+    close
 }
 
 /// Panel title + optional description (`.panel h2`, `.desc`).
