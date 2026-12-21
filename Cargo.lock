@@ -1767,7 +1767,7 @@ dependencies = [
 
 [[package]]
 name = "glass-launcher"
-version = "3.3.2"
+version = "3.3.3"
 dependencies = [
  "anyhow",
  "base64",

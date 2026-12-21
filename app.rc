@@ -1,7 +1,7 @@
 1 ICON "icon.ico"
 1 VERSIONINFO
-FILEVERSION 3,3,2,0
-PRODUCTVERSION 3,3,2,0
+FILEVERSION 3,3,3,0
+PRODUCTVERSION 3,3,3,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -9,8 +9,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "Glass Launcher"
       VALUE "ProductName", "Glass Launcher"
-      VALUE "FileVersion", "3.3.2"
-      VALUE "ProductVersion", "3.3.2"
+      VALUE "FileVersion", "3.3.3"
+      VALUE "ProductVersion", "3.3.3"
       VALUE "OriginalFilename", "GlassLauncher.exe"
     END
   END
