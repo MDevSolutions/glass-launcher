@@ -32,7 +32,7 @@
 
 <p align="center"><img src="docs/screenshots/installer.png" alt="Setup window" width="360"></p>
 
-**Linux and macOS (experimental):** download `GlassLauncher-linux-x86_64.tar.gz` or `GlassLauncher-macos-arm64.tar.gz` / `GlassLauncher-macos-x86_64.tar.gz` from the release, extract it and run `./GlassLauncher`. There is no installer: the launcher keeps its `data/` folder next to the binary, so put it in its own folder. Linux needs WebKitGTK 4.1 (Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-0`; Fedora: `sudo dnf install webkit2gtk4.1`). On macOS the file is not notarized: run `xattr -cr GlassLauncher` once. These builds are tested in CI and under a virtual display only; the Windows build is the one that gets real-world use. The launcher self-updates on all three systems.
+**Linux and macOS (experimental):** download `GlassLauncher-linux-x86_64.tar.gz` or `GlassLauncher-macos-arm64.tar.gz` / `GlassLauncher-macos-x86_64.tar.gz` from the release, extract it and run `./GlassLauncher`. There is no installer: the launcher keeps its `data/` folder next to the binary, so put it in its own folder. Linux still needs WebKitGTK 4.1 (linked by the legacy web interface) (Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-0`; Fedora: `sudo dnf install webkit2gtk4.1`). On macOS the file is not notarized: run `xattr -cr GlassLauncher` once. These builds are tested in CI and under a virtual display only; the Windows build is the one that gets real-world use. The launcher self-updates on all three systems.
 
 **Requirements (Windows):** Windows 10/11 64-bit and the Microsoft Edge WebView2 Runtime (shipped with Windows 11 and recent Windows 10). Modrinth works immediately; browsing CurseForge needs a free API key (Settings → Pack sources).
 
@@ -71,6 +71,7 @@
 - **The saves repository must be private.** The launcher refuses to work with a public repo on every operation and offers to make it private.
 - **You never lose saves:** a backup is made before any local world is overwritten, there is no force-push, and a failure rolls changes back.
 - **Your GitHub sign-in** uses the OAuth device flow (no client secret, nothing to paste). The resulting token – or a personal access token, if you prefer one – is encrypted with Windows DPAPI (bound to your Windows account) and never reaches logs or the UI. On Linux and macOS there is no DPAPI, so the token is only obfuscated and protected by file permissions (owner-only) – keep the launcher folder private.
+- **Native interface (3.0):** the whole interface is written in Rust (egui), with no embedded web page. The only web component left is a hidden Chromium (WebView2) view that acts as the network adapter on Windows. The legacy web interface is still available with `--web` as a fallback.
 - **All network traffic** (CurseForge, Modrinth, GitHub, Mojang) goes through the Chromium engine (WebView2) on Windows, so it works wherever your browser works: proxies, corporate certificates, filters. Linux and macOS use the regular system network stack.
 - **External content is untrusted:** paths from packs are validated (path traversal), and exported or imported instances never carry a custom Java path, environment variables or pre/post-launch commands.
 - **The updater** downloads only from this repository's releases, requires a matching SHA-256, checks the executable header and rolls back on failure.
