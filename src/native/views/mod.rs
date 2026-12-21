@@ -12,6 +12,7 @@ mod common;
 mod console;
 mod discover;
 mod library;
+mod modals;
 mod placeholder;
 mod saves;
 mod servers;
@@ -45,6 +46,7 @@ pub struct ViewState {
     pub sv: saves::SavesState,
     pub srv: servers::ServersState,
     pub disc: discover::DiscState,
+    pub modals: modals::ModalState,
 }
 
 impl ViewState {
@@ -70,6 +72,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui, main: Rect) {
         }
         ui.add_space(130.0);
     });
+    modals::show(app, ui.ctx());
 }
 
 pub fn page_head(ui: &mut Ui, title: &str, sub: &str, right: impl FnOnce(&mut Ui)) {
@@ -117,6 +120,7 @@ fn dispatch_replies(app: &mut GlassApp) {
                     format!("You have the latest version ({}).", v["data"]["current"].as_str().unwrap_or("?"))
                 };
             }
+            k if k.starts_with("mod_") => modals::on_reply(app, k, &v),
             k if k.starts_with("disc_") => discover::on_reply(app, k, &v),
             k if k.starts_with("srv_") => servers::on_reply(app, k, &v),
             k if k.starts_with("sv_") || k.starts_with("gh_") => saves::on_reply(app, k, &v),
