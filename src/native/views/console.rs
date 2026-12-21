@@ -87,15 +87,20 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
         v.log_wrap = true;
     }
     ui.add_space(-6.0);
-    ui.horizontal(|ui| {
-        segmented(ui, &[("all", "All".into()), ("warn", "Warnings and errors".into()), ("err", "Errors".into())], &mut v.log_level, false);
-        field(ui, &mut v.log_q, "Filter lines…", 240.0);
-        ui.horizontal(|ui| {
-            checkbox(ui, &mut v.log_wrap);
-            text_bold(ui, "Wrap lines", 14.0, MUTED);
-        });
-    });
-    ui.add_space(12.0);
+    let tools_rect = {
+        let w = ui.available_width();
+        let (row, _) = ui.allocate_exact_size(vec2(w, 49.0), Sense::hover());
+        let mut r = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        r.spacing_mut().item_spacing.x = 12.0;
+        segmented(&mut r, &[("all", "All".into()), ("warn", "Warnings and errors".into()), ("err", "Errors".into())], &mut v.log_level, false);
+        field_full(&mut r, &mut v.log_q, "Filter lines…", 240.0, false, None, 37.0, 14.0, 14.5);
+        r.add_space(4.0);
+        checkbox(&mut r, &mut v.log_wrap);
+        r.add_space(-2.0);
+        text(&mut r, "Wrap lines", 13.0, TEXT);
+        row
+    };
+    ui.add_space(12.0 - ui.spacing().item_spacing.y);
     let q = v.log_q.trim().to_lowercase();
     let level = v.log_level.clone();
     let wrap = v.log_wrap;
@@ -114,10 +119,10 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
     let total_lines = app.sh.logs.len();
     let count_txt = if level != "all" || !q.is_empty() { format!("{} of {} lines", rows.len(), total_lines) } else { format!("{} {}", total_lines, if total_lines == 1 { "line" } else { "lines" }) };
     let cg = ui.painter().layout_no_wrap(count_txt, bold(12.5), FAINT);
-    let cp = pos2(ui.max_rect().right() - cg.size().x, ui.cursor().top() - 44.0);
+    let cp = pos2(tools_rect.right() - cg.size().x, tools_rect.center().y - cg.size().y / 2.0);
     ui.painter().galley(cp, cg, FAINT);
 
-    let h = (ui.ctx().content_rect().height() - ui.cursor().top() - 70.0).max(280.0);
+    let h = (ui.ctx().content_rect().height() - 290.0).max(280.0);
     let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
     glass(ui.painter(), outer, 12.0);
     let inner = outer.shrink(6.0);

@@ -16,6 +16,7 @@ pub struct ServersState {
     pub name: String,
     pub addr: String,
     pub inst: String,
+    pub confirm_rm: Option<(String, String)>,
 }
 
 pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
@@ -30,6 +31,20 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
             app.sh.toast(v["error"].as_str().unwrap_or("Error").to_string(), "error");
         }
         ping_all(app);
+    } else if key == "srv_imp" {
+        if ok {
+            let d = &v["data"];
+            app.views.srv.list = d["list"].as_array().cloned().unwrap_or_default();
+            let added = d["added"].as_i64().unwrap_or(0);
+            if added > 0 {
+                app.sh.toast(format!("Added {added} {}.", if added == 1 { "server" } else { "servers" }), "ok");
+            } else {
+                app.sh.toast("All servers from this instance are already on the list.".to_string(), "info");
+            }
+            ping_all(app);
+        } else {
+            app.sh.toast(v["error"].as_str().unwrap_or("Error").to_string(), "error");
+        }
     } else if let Some(id) = key.strip_prefix("srv_ping:") {
         let val = if ok { v["data"].clone() } else { json!({"online": false, "error": v["error"]}) };
         app.views.srv.status.insert(id.to_string(), val);
@@ -48,20 +63,61 @@ fn ping_all(app: &mut GlassApp) {
     }
 }
 
+fn group(n: f64, pl: bool) -> String {
+    let s = format!("{}", n.round() as i64);
+    let sep = if pl { "\u{a0}" } else { "," };
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 && c != '-' {
+            out.push_str(sep);
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub fn show(app: &mut GlassApp, ui: &mut Ui) {
     if !app.views.srv.started {
         app.views.srv.started = true;
         app.sh.call("srv_list", "servers:list", Value::Null);
     }
-    page_head(ui, "Servers", "Favourite servers with a status preview and one-click join.", |_| {});
     let insts: Vec<(String, String)> = app.sh.instances.iter().map(|i| (s(i, "id").to_string(), format!("{} · {}", s(i, "name"), s(i, "mcVersion")))).collect();
+    let mut imp: Option<String> = None;
+    let imp_items: Vec<(&str, String, bool)> = app.sh.instances.iter().map(|i| ("cube", s(i, "name").to_string(), false)).collect();
+    let imp_id = ui.id().with("srv_import_menu");
+    let mut imp_anchor = Rect::NOTHING;
+    page_head(ui, "Servers", "Favourite servers with a status preview and one-click join.", |ui| {
+        let r = btn("Import from game").icon("download").show(ui);
+        imp_anchor = r.rect;
+        if r.clicked() {
+            if imp_items.is_empty() {
+                imp = Some(String::new());
+            } else {
+                menu_open(ui.ctx(), imp_id, true);
+            }
+        }
+    });
+    if let Some(i) = popup_menu(ui.ctx(), imp_id, imp_anchor, &imp_items) {
+        imp = Some(s(&app.sh.instances[i], "id").to_string());
+    }
+    match imp {
+        Some(id) if id.is_empty() => app.sh.toast("First create an instance.", "warn"),
+        Some(id) => app.sh.call("srv_imp", "servers:importDat", json!({"id": id})),
+        None => {}
+    }
     let mut add = false;
-    panel(ui, 22.0, |ui| {
+    // `.srv-add`: panel (padding 22) with a grid 1fr 1.6fr 1fr auto, gap 12
+    panel(ui, 24.0, |ui| {
+        ui.spacing_mut().item_spacing = vec2(12.0, 0.0);
+        let add_w = {
+            let g = ui.painter().layout_no_wrap(crate::native::i18n::tr("Add").into_owned(), bold(14.0), TEXT);
+            g.size().x + 36.0 + 26.0
+        };
         ui.horizontal(|ui| {
-            let w = ui.available_width();
+            let fr = (ui.available_width() - 36.0 - add_w) / 3.6;
             let st = &mut app.views.srv;
-            field(ui, &mut st.name, "Name (optional)", w * 0.2);
-            let r = field(ui, &mut st.addr, "Address, e.g. mc.example.com", w * 0.34);
+            field(ui, &mut st.name, "Name (optional)", fr);
+            let r = field(ui, &mut st.addr, "Address, e.g. mc.example.com", fr * 1.6);
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 add = true;
             }
@@ -69,7 +125,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
             for (id, l) in &insts {
                 items.push((id.as_str(), l.clone()));
             }
-            dropdown(ui, "srv_inst", &items, &mut st.inst, w * 0.27);
+            dropdown(ui, "srv_inst", &items, &mut st.inst, fr);
             if btn("Add").icon("plus").primary().show(ui).clicked() {
                 add = true;
             }
@@ -82,47 +138,56 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
         st.addr.clear();
         app.sh.call("srv_list", "servers:save", arg);
     }
+    ui.add_space(18.0 - ui.spacing().item_spacing.y);
     let list = app.views.srv.list.clone();
     if list.is_empty() {
-        panel(ui, 30.0, |ui| {
-            ui.vertical_centered(|ui| {
-                h2(ui, "No favourite servers", 18.0);
-                text(ui, "Add a server address above – you will see whether it is online and how many players are on it.", 13.5, MUTED);
-            });
-        });
+        // `.empty.small`: margin 36 auto 0, padding 32 28, max-width 520, gap 10
+        let w = 444.0_f32.min(ui.available_width());
+        ui.add_space(36.0 - ui.spacing().item_spacing.y);
+        let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), 267.0), Sense::hover());
+        let rect = Rect::from_center_size(pos2(full.center().x, full.center().y), vec2(w, 267.0));
+        glass(ui.painter(), rect, 12.0);
+        let gem = Rect::from_center_size(pos2(rect.center().x, rect.top() + 33.0 + 36.0), vec2(72.0, 72.0));
+        sink(ui.painter(), gem, 12.0, FIELD_BG);
+        paint_icon(ui, Rect::from_center_size(gem.center(), vec2(34.0, 34.0)), "server", DIAMOND);
+        let g = ui.painter().layout_no_wrap(crate::native::i18n::tr("No favourite servers").into_owned(), heading(20.0), TEXT);
+        ui.painter().galley(pos2(rect.center().x - g.size().x / 2.0, rect.top() + 33.0 + 72.0 + 16.0), g, TEXT);
+        let msg = crate::native::i18n::tr("Add a server address above – you will see whether it is online and how many players there are, and “Join” launches the game and connects straight to the server.").into_owned();
+        let mut job = egui::text::LayoutJob::single_section(msg, egui::text::TextFormat { font_id: body(14.0), color: MUTED, line_height: Some(21.0), ..Default::default() });
+        job.wrap.max_width = 388.0;
+        job.halign = egui::Align::Center;
+        let g = ui.painter().layout_job(job);
+        ui.painter().galley(pos2(rect.center().x, rect.top() + 161.0), g, MUTED);
         return;
     }
+    let pl = app.sh.lang_pl();
     let blocked = app.sh.running.is_some() || app.sh.launching.is_some();
+    ui.spacing_mut().item_spacing.y = 12.0;
     for srv in &list {
         let id = s(srv, "id").to_string();
         let st = app.views.srv.status.get(&id).cloned().unwrap_or(Value::Null);
         let online = b(&st, "online");
         let loading = b(&st, "loading");
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 78.0), Sense::hover());
-        glass(ui.painter(), rect, 14.0);
-        let ib = Rect::from_min_size(pos2(rect.left() + 16.0, rect.center().y - 22.0), vec2(44.0, 44.0));
-        ui.painter().rect_filled(ib, 12u8, if online { rgba(0x4d, 0xe3, 0xd0, 0.14) } else { white(0.05) });
-        paint_icon(ui, Rect::from_center_size(ib.center(), vec2(22.0, 22.0)), "server", if online { DIAMOND } else { FAINT });
-        let inst_name = app.sh.instances.iter().find(|i| s(i, "id") == s(srv, "instance")).map(|i| s(i, "name").to_string());
-        let g = ui.painter().layout_no_wrap(s(srv, "name").to_string(), bold(15.0), TEXT);
-        ui.painter().galley(pos2(ib.right() + 14.0, rect.top() + 13.0), g, TEXT);
-        let addr = format!("{}{}", s(srv, "address"), inst_name.map(|n| format!(" · {n}")).unwrap_or_default());
-        let g = ui.painter().layout_no_wrap(addr, egui::FontId::new(12.5, egui::FontFamily::Monospace), MUTED);
-        ui.painter().galley(pos2(ib.right() + 14.0, rect.top() + 36.0), g, MUTED);
-        if online && !s(&st, "motd").is_empty() {
-            let m: String = s(&st, "motd").chars().take(70).collect();
-            let g = ui.painter().layout_no_wrap(m, bold(12.0), FAINT);
-            ui.painter().galley(pos2(ib.right() + 14.0, rect.top() + 55.0), g, FAINT);
+        let has_motd = online && !s(&st, "motd").is_empty();
+        let text_h: f32 = 25.5 + 2.0 + 18.75 + if has_motd { 2.0 + 18.75 } else { 0.0 };
+        let h = 30.0 + 2.0 * 0.0 + text_h.max(46.0);
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+        glass(ui.painter(), rect, 12.0);
+        let ib = Rect::from_min_size(pos2(rect.left() + 19.0, rect.center().y - 23.0), vec2(46.0, 46.0));
+        ui.painter().rect_filled(ib, 10u8, white(0.05));
+        ui.painter().rect_stroke(ib, 10u8, egui::Stroke::new(1.0, if online { rgba(94, 234, 160, 0.4) } else { white(0.1) }), egui::StrokeKind::Inside);
+        paint_icon(ui, Rect::from_center_size(ib.center(), vec2(24.0, 24.0)), "server", if online { OK } else { FAINT });
+        let inst_name = app.sh.instances.iter().find(|i| s(i, "id") == s(srv, "instance") && !s(srv, "instance").is_empty()).map(|i| s(i, "name").to_string());
+        // right cluster
+        let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(rect.left() + 300.0, rect.top()), pos2(rect.right() - 19.0, rect.bottom()))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        bui.spacing_mut().item_spacing.x = 12.0;
+        if btn("").icon("trash").ghost().show(&mut bui).clicked() {
+            app.views.srv.confirm_rm = Some((id.clone(), s(srv, "name").to_string()));
         }
-        let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(rect.left() + 300.0, rect.top()), pos2(rect.right() - 14.0, rect.bottom()))).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        bui.spacing_mut().item_spacing.x = 8.0;
-        if btn("").icon("trash").ghost().small().show(&mut bui).clicked() {
-            app.sh.call("srv_list", "servers:remove", json!({"id": id}));
-        }
-        if btn("").icon("refresh").ghost().small().show(&mut bui).clicked() {
+        if btn("").icon("refresh").ghost().show(&mut bui).clicked() {
             ping(app, &id, s(srv, "address"));
         }
-        let mut b_ = btn("Join").icon("play").small().enabled(!blocked);
+        let mut b_ = btn("Join").icon("play").enabled(!blocked);
         if !(st.get("online").is_some() && !online && !loading) {
             b_ = b_.primary();
         }
@@ -142,16 +207,53 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
                 None => app.sh.toast("First create an instance for me to launch.", "warn"),
             }
         }
+        bui.add_space(4.0);
+        bui.spacing_mut().item_spacing.x = 6.0;
+        let right_edge;
         if loading {
-            chip(&mut bui, "checking…", ChipKind::Plain);
+            right_edge = chip(&mut bui, "checking…", ChipKind::Plain).rect.left();
         } else if online {
             if !s(&st, "version").is_empty() {
                 chip(&mut bui, s(&st, "version"), ChipKind::Plain);
             }
-            chip(&mut bui, &format!("{}/{} players · {} ms", n(&st, "players"), n(&st, "max"), n(&st, "pingMs")), ChipKind::Diamond);
+            right_edge = chip(&mut bui, &format!("{}/{} players · {} ms", group(n(&st, "players") as f64, pl), group(n(&st, "max") as f64, pl), n(&st, "pingMs")), ChipKind::Ok).rect.left();
         } else {
-            chip(&mut bui, "offline", ChipKind::Plain);
+            right_edge = chip(&mut bui, "offline", ChipKind::Warn).rect.left();
         }
-        ui.add_space(6.0);
+        // text, clipped before the chips
+        let tx = ib.right() + 16.0;
+        let clip = Rect::from_min_max(pos2(tx, rect.top()), pos2(right_edge - 16.0, rect.bottom()));
+        let pp = ui.painter().with_clip_rect(clip);
+        let top = rect.center().y - text_h / 2.0;
+        let g = pp.layout_no_wrap(s(srv, "name").to_string(), heading(17.0), TEXT);
+        pp.galley(pos2(tx, top + (25.5 - g.size().y) / 2.0), g, TEXT);
+        let addr = format!("{}{}", s(srv, "address"), inst_name.map(|n| format!(" · {n}")).unwrap_or_default());
+        let g = pp.layout_no_wrap(addr, body(12.5), MUTED);
+        pp.galley(pos2(tx, top + 27.5 + (18.75 - g.size().y) / 2.0), g, MUTED);
+        if has_motd {
+            let g = pp.layout_no_wrap(s(&st, "motd").to_string(), body(12.5), FAINT);
+            pp.galley(pos2(tx, top + 48.25 + (18.75 - g.size().y) / 2.0), g, FAINT);
+        }
+    }
+    if let Some((id, name)) = app.views.srv.confirm_rm.clone() {
+        let mut act = 0;
+        let closed = modal(ui.ctx(), "m_srv_rm", 520.0, |ui| {
+            h2(ui, &format!("Remove “{name}”?"), 24.0);
+            text_wrap(ui, "The server is only removed from this list. Nothing changes on the server itself.".to_string(), 13.5, MUTED);
+            ui.horizontal(|ui| {
+                if btn("Remove").icon("trash").danger().show(ui).clicked() {
+                    act = 1;
+                }
+                if btn("Cancel").show(ui).clicked() {
+                    act = 2;
+                }
+            });
+        });
+        if act == 1 {
+            app.sh.call("srv_list", "servers:remove", json!({"id": id}));
+        }
+        if act != 0 || closed {
+            app.views.srv.confirm_rm = None;
+        }
     }
 }

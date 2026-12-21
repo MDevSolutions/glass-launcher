@@ -169,8 +169,8 @@ fn mods_dialog(app: &mut GlassApp, ctx: &egui::Context) {
     let Some(mut m) = app.views.pu.mods.take() else { return };
     let mut run: Option<Vec<String>> = None;
     let mut close = false;
-    let closed = modal(ctx, "m_modupd", 680.0, |ui| {
-        h2(ui, "Mod updates", 20.0);
+    let closed = modal(ctx, "m_modupd", 760.0, |ui| {
+        h2(ui, "Mod updates", 24.0);
         match &m.list {
             None => {
                 text(ui, "Checking for newer mod versions…", 13.5, MUTED);
@@ -251,8 +251,8 @@ fn pack_dialog(app: &mut GlassApp, ctx: &egui::Context) {
     let Some(mut p) = app.views.pu.pack.take() else { return };
     enum Act { None, Preview, Apply, Cancel, Back }
     let mut act = Act::None;
-    let closed = modal(ctx, "m_packupd", 680.0, |ui| {
-        h2(ui, "Modpack update", 20.0);
+    let closed = modal(ctx, "m_packupd", 760.0, |ui| {
+        h2(ui, "Modpack update", 24.0);
         if p.busy && p.info.is_null() {
             text(ui, "Checking available versions…", 13.5, MUTED);
         } else if p.busy {

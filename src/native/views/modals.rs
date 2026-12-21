@@ -1,12 +1,12 @@
 //! Dialogs: new instance, delete, duplicate, appearance.
 use std::collections::HashMap;
 
-use egui::Ui;
+use egui::{pos2, vec2, Color32, Rect, Sense, Ui};
 use serde_json::{json, Value};
 
 use super::super::theme::*;
 use super::super::widgets::*;
-use super::super::{GlassApp, View};
+use super::super::{hsl, GlassApp, View};
 use super::common::*;
 
 #[derive(Default)]
@@ -114,6 +114,22 @@ pub fn show(app: &mut GlassApp, ctx: &egui::Context) {
     if std::env::var("GLASS_MODAL").as_deref() == Ok("create") && !app.views.modals.mc_loading && app.views.modals.mc_list.is_none() {
         app.views.open_create = true;
     }
+    if let Ok(m) = std::env::var("GLASS_MODAL") {
+        // screenshot hook: open a modal for the first instance
+        let first = app.sh.instances.iter().find(|i| s(i, "id") == "moja").or(app.sh.instances.first()).map(|i| s(i, "id").to_string());
+        if let Some(fid) = first {
+            if !app.views.modal_env_done {
+                match m.as_str() {
+                    "delete" => app.views.confirm_delete = Some(fid),
+                    "dup" => app.views.pending_menu = Some((2, fid)),
+                    "look" => app.views.pending_menu = Some((1, fid)),
+                    "export" => app.views.pending_menu = Some((6, fid)),
+                    _ => {}
+                }
+                app.views.modal_env_done = m != "create";
+            }
+        }
+    }
     if app.views.open_create && app.views.modals.create.is_none() {
         app.views.open_create = false;
         app.views.modals.create = Some(Create { loader: "fabric".into(), ..Default::default() });
@@ -166,10 +182,10 @@ fn create(app: &mut GlassApp, ctx: &egui::Context) {
     let loading = app.views.modals.mc_loading;
     let error = app.views.modals.mc_error;
     let lmap = app.views.modals.loaders.clone();
-    let closed = modal(ctx, "m_create", 640.0, |ui| {
+    let closed = modal(ctx, "m_create", 760.0, |ui| {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                h2(ui, "New instance", 21.0);
+                h2(ui, "New instance", 24.0);
                 text_wrap(ui, "An empty instance with the Minecraft version you choose and an optional loader. You can add mods and packs afterwards.", 13.5, MUTED);
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
@@ -273,24 +289,14 @@ impl Color32Danger {
 fn delete(app: &mut GlassApp, ctx: &egui::Context) {
     let Some(id) = app.views.confirm_delete.clone() else { return };
     let name = app.sh.instances.iter().find(|i| s(i, "id") == id).map(|i| s(i, "name").to_string()).unwrap_or_default();
-    let mut act = 0;
-    let closed = modal(ctx, "m_delete", 480.0, |ui| {
-        h2(ui, "Delete instance?", 20.0);
-        text_wrap(ui, format!("“{name}” will be deleted together with its mods, configuration and worlds. This cannot be undone."), 13.5, MUTED);
-        ui.horizontal(|ui| {
-            if btn("Delete").icon("trash").danger().show(ui).clicked() {
-                act = 1;
-            }
-            if btn("Cancel").show(ui).clicked() {
-                act = 2;
-            }
-        });
-    });
-    if act == 1 {
-        app.sh.call("mod_ok", "instance:delete", json!({"id": id}));
-    }
-    if act != 0 || closed {
-        app.views.confirm_delete = None;
+    let body = format!("“{name}” will be deleted together with its worlds, mods and configuration. This cannot be undone.");
+    match ask_modal(ctx, "m_delete", "Delete this instance?", &[body], "Delete", true, Some("trash"), None, false) {
+        Some(true) => {
+            app.views.confirm_delete = None;
+            app.sh.call("mod_ok", "instance:delete", json!({"id": id}));
+        }
+        Some(false) => app.views.confirm_delete = None,
+        None => {}
     }
 }
 
@@ -298,15 +304,16 @@ fn dup(app: &mut GlassApp, ctx: &egui::Context) {
     let Some(mut d) = app.views.modals.dup.take() else { return };
     let mut act = 0;
     let closed = modal(ctx, "m_dup", 520.0, |ui| {
-        h2(ui, "Duplicate instance", 20.0);
-        text_wrap(ui, "The copy gets the same mods, configuration and game options – good for testing new mods without risk to the original. Logs and screenshots are not copied.", 13.5, MUTED);
+        h2(ui, "Duplicate instance", 24.0);
+        text_wrap(ui, "The copy gets the same mods, configuration and game options – good for testing new mods without risk to the original. Logs and screenshots are not copied.", 14.0, MUTED);
         lbl(ui, "Copy name");
         field(ui, &mut d.name, "Copy name", 0.0);
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
             checkbox(ui, &mut d.saves);
-            text(ui, "Also copy worlds (takes more space)", 13.5, TEXT);
+            text(ui, "Also copy worlds (takes more space)", 14.0, TEXT);
         });
-        ui.horizontal(|ui| {
+        modal_foot(ui, |ui| {
             if btn("Duplicate").icon("copy").primary().show(ui).clicked() {
                 act = 1;
             }
@@ -325,32 +332,90 @@ fn dup(app: &mut GlassApp, ctx: &egui::Context) {
 
 fn look(app: &mut GlassApp, ctx: &egui::Context) {
     let Some(mut l) = app.views.modals.look.take() else { return };
+    let inst = app.sh.instances.iter().find(|i| s(i, "id") == l.id).cloned().unwrap_or(Value::Null);
     let mut act = 0;
+    let mut reset = false;
     let closed = modal(ctx, "m_look", 520.0, |ui| {
-        h2(ui, "Appearance and group", 20.0);
+        h2(ui, "Appearance and group", 24.0);
+        // `.ap-prev`: a mini library tile (320px) with the chosen colour / emoji
+        let (pr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 108.0), Sense::hover());
+        let tile = Rect::from_center_size(pos2(pr.center().x, pr.top() + 8.0 + 48.0), vec2(320.0, 96.0));
+        glass(ui.painter(), tile, 12.0);
+        let hue = l.hue as f32;
+        glow(&ui.painter().with_clip_rect(tile), pos2(tile.left() + 40.0, tile.top() + 20.0), 240.0, hsl(hue, 70.0, 50.0, 0.22));
+        let mut shell = json!({"name": s(&inst, "name"), "logo": s(&inst, "logo"), "emoji": l.emoji});
+        shell["accent"] = if l.custom { json!(l.hue) } else { Value::Null };
+        let lr = Rect::from_min_size(pos2(tile.left() + 19.0, tile.top() + 19.0), vec2(58.0, 58.0));
+        let hue_for_logo = if l.custom { hue } else { super::super::views::common::accent_of(&inst) };
+        super::library::paint_logo_ex(app, ui, lr, &shell, hue_for_logo, 12.0, 3.0, 9.0, 30.0, 24.0);
+        let tx = lr.right() + 14.0;
+        let g = ui.painter().layout_no_wrap(s(&inst, "name").to_string(), heading(18.0), TEXT);
+        ui.painter().galley(pos2(tx, tile.top() + 19.0 + 11.25 - g.size().y / 2.0 + 0.0), g, TEXT);
+        let g = ui.painter().layout_no_wrap(format!("{} · {}", loader_label(&inst), s(&inst, "mcVersion")), bold(13.0), MUTED);
+        ui.painter().galley(pos2(tx, tile.top() + 19.0 + 22.5 + 9.75 - g.size().y / 2.0), g, MUTED);
+        // Color
         lbl(ui, "Color");
-        let mut hue = l.hue;
-        if slider(ui, &mut hue, 0.0, 359.0, 1.0, 0.0) {
-            l.hue = hue;
+        let mut hv = l.hue;
+        if slider_ex(ui, &mut hv, 0.0, 359.0, 1.0, 0.0, true) {
+            l.hue = hv;
             l.custom = true;
         }
+        ui.add_space(12.0 - 18.0 + 18.0 - 6.0);
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+        let g = ui.painter().layout_no_wrap("Hue".to_string(), bold(14.0), TEXT);
+        ui.painter().galley(pos2(row.left(), row.top() + 4.0 + (21.0 - g.size().y) / 2.0), g, TEXT);
+        let g = ui.painter().layout_no_wrap(format!("{}°", l.hue.round() as i64), heading(22.0), DIAMOND);
+        ui.painter().galley(pos2(row.right() - g.size().x, row.center().y - g.size().y / 2.0), g, DIAMOND);
+        // Emoji
         lbl(ui, "Icon (emoji) when the pack has none of its own");
-        field(ui, &mut l.emoji, "—", 120.0);
+        let w = ui.available_width();
+        let (er, _) = ui.allocate_exact_size(vec2(w, 105.0), Sense::hover());
+        let fr = Rect::from_min_size(er.min, vec2(64.0, 53.0));
+        {
+            let id = ui.id().with("emoji_in");
+            let focused = ui.memory(|m| m.has_focus(id));
+            sink(ui.painter(), fr, 8.0, FIELD_BG);
+            if focused {
+                ui.painter().rect_stroke(fr.expand(1.0), 9u8, egui::Stroke::new(2.0, rgba(154, 123, 255, 0.6)), egui::StrokeKind::Outside);
+            }
+            let shown_svg = paint_emoji(ui, fr.center(), 24.0, &l.emoji);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(fr.shrink2(vec2(8.0, 2.0))));
+            let te = egui::TextEdit::singleline(&mut l.emoji).id(id).font(bold(20.0)).text_color(if shown_svg { Color32::TRANSPARENT } else { TEXT }).frame(egui::Frame::NONE).horizontal_align(egui::Align::Center).vertical_align(egui::Align::Center).char_limit(2).desired_width(fr.width() - 16.0);
+            child.add_sized(fr.shrink2(vec2(8.0, 2.0)).size(), te);
+        }
+        let emojis = ["⛏️", "🗡️", "🏰", "🌲", "🚀", "🔮", "🧪", "🐉", "🎮", "🔥", "❄️", "🌸"];
+        for (i, e) in emojis.iter().enumerate() {
+            let (x, y) = if i < 7 { (er.left() + 76.0 + i as f32 * 52.0, er.top() + 6.5) } else { (er.left() + (i - 7) as f32 * 52.0, er.top() + 65.0) };
+            let br = Rect::from_min_size(pos2(x, y), vec2(40.0, 40.0));
+            let resp = ui.interact(br, ui.id().with(("emo", i)), Sense::click());
+            if resp.hovered() {
+                ui.painter().rect_filled(br, 8u8, white(0.08));
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            paint_emoji(ui, br.center(), 20.0, e);
+            if resp.clicked() {
+                l.emoji = e.to_string();
+            }
+        }
         lbl(ui, "Group (organizes the library)");
         field(ui, &mut l.group, "e.g. Survival, With friends", 0.0);
-        ui.horizontal(|ui| {
+        modal_foot(ui, |ui| {
             if btn("Save").primary().show(ui).clicked() {
                 act = 1;
             }
             if btn("Cancel").show(ui).clicked() {
                 act = 2;
             }
-            if btn("Default color").ghost().show(ui).clicked() {
-                l.custom = false;
-                l.hue = hue_of(&l.id) as f64;
+            if btn("Default look").ghost().show(ui).clicked() {
+                reset = true;
             }
         });
     });
+    if reset {
+        l.custom = false;
+        l.hue = hue_of(&l.id) as f64;
+        l.emoji.clear();
+    }
     if act == 1 {
         let patch = json!({"accent": if l.custom { json!(l.hue as u32) } else { Value::Null }, "emoji": l.emoji, "group": l.group});
         app.sh.call("noop", "instance:update", json!({"id": l.id, "patch": patch}));
@@ -360,6 +425,3 @@ fn look(app: &mut GlassApp, ctx: &egui::Context) {
         app.views.modals.look = Some(l);
     }
 }
-
-#[allow(dead_code)]
-fn unused(_: &mut Ui) {}

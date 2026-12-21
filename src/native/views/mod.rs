@@ -35,6 +35,7 @@ pub struct ViewState {
     pub open_import: bool,
     pub confirm_delete: Option<String>,
     pub pending_menu: Option<(usize, String)>,
+    pub modal_env_done: bool,
     pub log_level: String,
     pub log_q: String,
     pub log_wrap: bool,
@@ -46,6 +47,10 @@ pub struct ViewState {
     pub cf_key_loaded: bool,
     pub cf_show: bool,
     pub storage: Option<Value>,
+    pub loc: Option<String>,
+    pub loc_asked: bool,
+    pub mv: Option<(String, bool)>,
+    pub diag_busy: bool,
     pub upd_msg: String,
     pub sv: saves::SavesState,
     pub srv: servers::ServersState,
@@ -91,18 +96,29 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui, main: Rect) {
 }
 
 pub fn page_head(ui: &mut Ui, title: &str, sub: &str, right: impl FnOnce(&mut Ui)) {
+    // Same box model as the web UI: margin 10 / h1 34px * 1.1 / p 14px * 1.5 (max-width 56ch, 6px gap) / margin 24.
+    let sp = ui.spacing().item_spacing.y;
     ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            h1(ui, title);
-            if !sub.is_empty() {
-                ui.add_space(-2.0);
-                text(ui, sub, 14.0, MUTED);
-            }
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::BOTTOM), right);
+    let title_h = 34.0 * 1.1;
+    let sub_galley = (!sub.is_empty()).then(|| {
+        let mut job = egui::text::LayoutJob::single_section(
+            super::i18n::tr(sub).into_owned(),
+            egui::text::TextFormat { font_id: body(14.0), color: MUTED, line_height: Some(21.0), ..Default::default() },
+        );
+        job.wrap.max_width = 490.8;
+        ui.painter().layout_job(job)
     });
-    ui.add_space(24.0);
+    let sub_h = sub_galley.as_ref().map(|g| 6.0 + g.size().y).unwrap_or(0.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), title_h + sub_h), egui::Sense::hover());
+    let g = ui.painter().layout_no_wrap(super::i18n::tr(title).into_owned(), heading(34.0), TEXT);
+    ui.painter().galley(pos2(rect.left(), rect.top() + (title_h - g.size().y) / 2.0), g, TEXT);
+    if let Some(g) = sub_galley {
+        ui.painter().galley(pos2(rect.left(), rect.top() + title_h + 6.0), g, MUTED);
+    }
+    let mut r = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::BOTTOM)));
+    r.spacing_mut().item_spacing.x = 10.0;
+    right(&mut r);
+    ui.add_space(24.0 - sp);
 }
 
 #[allow(dead_code)]
@@ -126,6 +142,19 @@ fn dispatch_replies(app: &mut GlassApp) {
                 }
             }
             "storage" => app.views.storage = ok.then(|| v["data"].clone()),
+            "diag" => {
+                app.views.diag_busy = false;
+                if ok {
+                    let f = v["data"]["failed"].as_u64().unwrap_or(0);
+                    if f > 0 {
+                        app.sh.toast(format!("Test finished: failed attempts: {f}. Details in the Console."), "warn");
+                    } else {
+                        app.sh.toast("All connections work.", "ok");
+                    }
+                } else {
+                    app.sh.toast(err, "error");
+                }
+            }
             "upd" => {
                 if ok && v["data"]["available"].as_bool() == Some(true) {
                     extra_modals::open_update(app, v["data"].clone());
@@ -139,6 +168,7 @@ fn dispatch_replies(app: &mut GlassApp) {
                 };
             }
             k if k.starts_with("ms_") => settings::ms_on_reply(app, k, &v),
+            k if k.starts_with("loc_") => settings::loc_on_reply(app, k, &v),
             k if k.starts_with("pu_") => pack_updates::on_reply(app, k, &v),
             k if k.starts_with("xm_") => extra_modals::on_reply(app, k, &v),
             k if k.starts_with("ins_") => instance::on_reply(app, k, &v),

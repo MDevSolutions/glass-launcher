@@ -59,3 +59,13 @@ pub fn origin_label(o: &str) -> &'static str {
         _ => "CurseForge",
     }
 }
+
+/// `fmtPlay` from the web UI.
+pub fn fmt_play(sec: i64) -> String {
+    if sec < 60 {
+        return if sec > 0 { "less than a minute".into() } else { "0 min".into() };
+    }
+    let m = sec / 60;
+    let h = m / 60;
+    if h > 0 { format!("{} h {} min", h, m % 60) } else { format!("{m} min") }
+}

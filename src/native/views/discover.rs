@@ -1,4 +1,5 @@
 //! Discover: search CurseForge / Modrinth, pick a version, install a modpack or add content to an instance.
+use egui::Color32;
 use egui::{pos2, vec2, Rect, Sense, Ui};
 use serde_json::{json, Value};
 
@@ -40,16 +41,23 @@ pub struct DiscState {
 
 const KINDS: [(&str, &str); 4] = [("modpack", "Modpacks"), ("mod", "Mods"), ("shader", "Shaders"), ("resourcepack", "Resource packs")];
 
-fn compact(n: i64) -> String {
-    if n >= 1_000_000_000 {
-        format!("{:.1}B", n as f64 / 1e9)
+/// `Intl.NumberFormat(compact, maxFractionDigits 1)` for en-GB / pl-PL.
+pub fn compact(n: i64, pl: bool) -> String {
+    let (div, unit): (f64, &str) = if n >= 1_000_000_000 {
+        (1e9, if pl { " mld" } else { "bn" })
     } else if n >= 1_000_000 {
-        format!("{:.1}M", n as f64 / 1e6)
+        (1e6, if pl { " mln" } else { "m" })
     } else if n >= 1_000 {
-        format!("{}K", n / 1000)
+        (1e3, if pl { " tys." } else { "k" })
     } else {
-        n.to_string()
+        return n.to_string();
+    };
+    let v = (n as f64 / div * 10.0).round() / 10.0;
+    let mut s = if v.fract() == 0.0 { format!("{}", v as i64) } else { format!("{v:.1}") };
+    if pl {
+        s = s.replace('.', ",");
     }
+    format!("{s}{unit}")
 }
 
 fn loader_name(l: &str) -> String {
@@ -200,11 +208,14 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
 }
 
 fn logo(app: &mut GlassApp, ui: &mut Ui, rect: Rect, url: &str, name: &str) {
-    let h = hue_of(name);
-    gradient_rrect(ui.painter(), rect, 14.0, 135.0, &[(0.0, hsl(h, 70.0, 52.0, 1.0)), (1.0, hsl(h + 40.0, 70.0, 38.0, 1.0))]);
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, name.chars().next().unwrap_or('?').to_uppercase().to_string(), heading(rect.height() * 0.42), egui::Color32::WHITE);
+    // `.pcard .logo`: 64px box, padding 4, radius 10, sunken gradient; inner 8px radius placeholder gradient
+    gradient_rrect(ui.painter(), rect, 10.0, 145.0, &[(0.0, Color32::from_rgb(0x12, 0x15, 0x2b)), (1.0, Color32::from_rgb(0x1a, 0x1e, 0x3b))]);
+    let inner = rect.shrink(4.0);
+    gradient_rrect(ui.painter(), inner, 8.0, 135.0, &[(0.0, Color32::from_rgb(0x5a, 0x43, 0xd6)), (1.0, Color32::from_rgb(0x1f, 0xa8, 0x9a))]);
+    let g = ui.painter().layout_no_wrap(name.trim().chars().next().unwrap_or('?').to_uppercase().to_string(), heading(24.0), Color32::WHITE);
+    ui.painter().galley(inner.center() - g.size() / 2.0, g, Color32::WHITE);
     if !url.is_empty() {
-        app.sh.image(ui, url, rect, 14.0, false);
+        app.sh.image(ui, url, inner, 8.0, false);
     }
 }
 
@@ -219,20 +230,23 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
     }
     page_head(ui, "Discover", "Ready-made modpacks, mods, shaders and resource packs from CurseForge and Modrinth.", |_| {});
     let mut changed = false;
-    ui.horizontal(|ui| {
+    {
+        let w = ui.available_width();
+        let (row, _) = ui.allocate_exact_size(vec2(w, 49.0), Sense::hover());
+        let mut l = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let kinds: Vec<(&str, String)> = KINDS.iter().map(|(k, l)| (*k, l.to_string())).collect();
-        changed |= segmented(ui, &kinds, &mut app.views.disc.kind, false);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let src = vec![("curseforge", "CurseForge".to_string()), ("modrinth", "Modrinth".to_string())];
-            changed |= segmented(ui, &src, &mut app.views.disc.source, false);
-        });
-    });
-    ui.add_space(14.0);
+        changed |= segmented(&mut l, &kinds, &mut app.views.disc.kind, true);
+        let mut r = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        let src = vec![("curseforge", "CurseForge".to_string()), ("modrinth", "Modrinth".to_string())];
+        changed |= segmented(&mut r, &src, &mut app.views.disc.source, false);
+    }
+    ui.add_space(14.0 - ui.spacing().item_spacing.y);
     let mut enter = false;
-    panel(ui, 14.0, |ui| {
+    panel(ui, 16.0, |ui| {
+        ui.spacing_mut().item_spacing.x = 14.0;
         ui.horizontal(|ui| {
             let ph = if app.views.disc.kind == "modpack" { "Search modpacks or paste a CurseForge / Modrinth link…" } else { "Search… (or paste a link)" };
-            let w = ui.available_width() - 230.0;
+            let w = ui.available_width() - 230.0 - 14.0;
             let r = field_ex(ui, &mut app.views.disc.query, ph, w, false, Some("search"));
             if r.changed() {
                 app.views.disc.typed_at = Some(std::time::Instant::now());
@@ -241,10 +255,10 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
                 enter = true;
             }
             let items = [("popular", "Popular".to_string()), ("downloads", "Most downloaded".to_string()), ("updated", "Recently updated".to_string())];
-            changed |= dropdown(ui, "disc_sort", &items, &mut app.views.disc.sort, 210.0);
+            changed |= dropdown(ui, "disc_sort", &items, &mut app.views.disc.sort, 230.0);
         });
     });
-    ui.add_space(18.0);
+    ui.add_space(18.0 - ui.spacing().item_spacing.y);
     if let Some(t) = app.views.disc.typed_at {
         let q = app.views.disc.query.clone();
         let url = q.contains("curseforge.com") || q.contains("modrinth.com") || q.starts_with("http");
@@ -319,13 +333,15 @@ impl Color32Ext {
 
 fn grid(app: &mut GlassApp, ui: &mut Ui) {
     let results = app.views.disc.results.clone();
+    let pl = app.sh.lang_pl();
     let width = ui.available_width();
     let gap = 16.0;
-    let cols = ((width + gap) / (360.0 + gap)).floor().max(1.0) as usize;
+    // `repeat(auto-fill, minmax(330px, 1fr))`
+    let cols = ((width + gap) / (330.0 + gap)).floor().max(1.0) as usize;
     let cw = (width - gap * (cols as f32 - 1.0)) / cols as f32;
     let top = ui.cursor().top();
     let left = ui.max_rect().left();
-    let ch = 128.0;
+    let ch = 157.9;
     let mut clicked: Option<Value> = None;
     for (i, c) in results.iter().enumerate() {
         let (col, row) = (i % cols, i / cols);
@@ -334,39 +350,49 @@ fn grid(app: &mut GlassApp, ui: &mut Ui) {
             continue;
         }
         let resp = ui.interact(rect, ui.id().with(("pc", i)), Sense::click());
-        glass(ui.painter(), rect, 14.0);
+        glass(ui.painter(), rect, 12.0);
         if resp.hovered() {
-            ui.painter().rect_filled(rect, 14u8, white(0.04));
+            ui.painter().rect_filled(rect, 12u8, rgba(154, 123, 255, 0.10));
+            ui.painter().rect_stroke(rect, 12u8, egui::Stroke::new(1.0, rgba(154, 123, 255, 0.6)), egui::StrokeKind::Inside);
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        let lr = Rect::from_min_size(pos2(rect.left() + 16.0, rect.top() + 16.0), vec2(64.0, 64.0));
+        let lr = Rect::from_min_size(pos2(rect.left() + 17.0, rect.top() + 17.0), vec2(64.0, 64.0));
         logo(app, ui, lr, s(c, "logo"), s(c, "name"));
-        let tx = lr.right() + 14.0;
-        let tw = rect.right() - tx - 14.0;
+        let tx = lr.right() + 16.0;
+        let tw = rect.right() - tx - 17.0;
+        let y0 = rect.top() + 17.0;
         let p = ui.painter();
-        let g = p.layout(s(c, "name").to_string(), bold(15.0), TEXT, tw);
-        let gh = g.rows.first().map(|r| r.height()).unwrap_or(18.0);
-        p.with_clip_rect(Rect::from_min_size(pos2(tx, rect.top() + 12.0), vec2(tw, gh + 2.0))).galley(pos2(tx, rect.top() + 14.0), g, TEXT);
+        let g = p.layout_no_wrap(s(c, "name").to_string(), heading(16.5), TEXT);
+        p.with_clip_rect(Rect::from_min_size(pos2(tx, y0), vec2(tw, 19.0))).galley(pos2(tx, y0 + (19.0 - g.size().y) / 2.0), g, TEXT);
         let by = if s(c, "author").is_empty() { String::new() } else { format!("by {}", s(c, "author")) };
-        let g = p.layout_no_wrap(by, bold(12.0), FAINT);
-        p.with_clip_rect(Rect::from_min_size(pos2(tx, rect.top() + 34.0), vec2(tw, 16.0))).galley(pos2(tx, rect.top() + 34.0), g, FAINT);
-        let mut job = egui::text::LayoutJob::single_section(s(c, "summary").to_string(), egui::TextFormat::simple(body(12.5), MUTED));
+        let g = p.layout_no_wrap(by, bold(12.5), FAINT);
+        p.galley(pos2(tx, y0 + 22.0 + (18.8 - g.size().y) / 2.0), g, FAINT);
+        let summary = if s(c, "summary").is_empty() { "—" } else { s(c, "summary") };
+        let mut job = egui::text::LayoutJob::single_section(summary.to_string(), egui::TextFormat { font_id: body(13.5), color: Color32::from_rgb(0xb9, 0xbf, 0xe0), line_height: Some(19.575), ..Default::default() });
         job.wrap.max_width = tw;
         job.wrap.max_rows = 2;
         job.wrap.break_anywhere = false;
+        job.wrap.overflow_character = Some('…');
         let g = p.layout_job(job);
-        p.galley(pos2(tx, rect.top() + 54.0), g, MUTED);
-        let line = format!("{} downloads · {}", compact(n(c, "downloads")), if s(c, "source") == "modrinth" { "Modrinth" } else { "CurseForge" });
-        let g = p.layout_no_wrap(line, bold(11.5), DIAMOND);
-        p.galley(pos2(tx, rect.bottom() - 28.0), g, DIAMOND);
+        p.galley(pos2(tx, y0 + 47.7), g, MUTED);
+        // chips
+        let mut cx = tx;
+        let cy = rect.bottom() - 17.0 - 26.0;
+        let labels = [format!("{} downloads", compact(n(c, "downloads"), pl)), if s(c, "source") == "modrinth" { "Modrinth".to_string() } else { "CurseForge".to_string() }];
+        for l in &labels {
+            let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(cx, cy), vec2(tw, 26.0))));
+            let r = chip(&mut cui, l, ChipKind::Plain);
+            cx = r.rect.right() + 6.0;
+        }
         if resp.clicked() {
             clicked = Some(c.clone());
         }
     }
     let rows = (results.len() + cols - 1) / cols;
-    let used = rows as f32 * (ch + gap);
+    let used = rows as f32 * (ch + gap) - gap;
     ui.allocate_rect(Rect::from_min_size(pos2(left, top), vec2(width, used)), Sense::hover());
     if (results.len() as i64) < app.views.disc.total {
+        ui.add_space(16.0);
         let label = if app.views.disc.loading { "Loading…".to_string() } else { format!("Load more ({} of {})", results.len(), app.views.disc.total) };
         ui.vertical_centered(|ui| {
             if btn(&label).enabled(!app.views.disc.loading).show(ui).clicked() {
@@ -390,7 +416,7 @@ fn detail(app: &mut GlassApp, ctx: &egui::Context) {
     let mut reload = false;
     let mut install: Option<(&str, Value)> = None;
     let mut open_url: Option<String> = None;
-    let closed = modal(ctx, "disc_detail", 640.0, |ui| {
+    let closed = modal(ctx, "disc_detail", 760.0, |ui| {
         ui.horizontal(|ui| {
             let (lr, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
             logo(app, ui, lr, s(&card, "logo"), s(&card, "name"));
@@ -400,7 +426,7 @@ fn detail(app: &mut GlassApp, ctx: &egui::Context) {
                     if !s(&card, "author").is_empty() {
                         text(ui, format!("by {}", s(&card, "author")), 13.0, MUTED);
                     }
-                    chip(ui, &format!("{} downloads", compact(n(&card, "downloads"))), ChipKind::Plain);
+                    chip(ui, &format!("{} downloads", compact(n(&card, "downloads"), app.sh.lang_pl())), ChipKind::Plain);
                     chip(ui, if s(&card, "source") == "modrinth" { "Modrinth" } else { "CurseForge" }, ChipKind::Accent);
                     if !s(&card, "url").is_empty() && btn("Open page").ghost().small().show(ui).clicked() {
                         open_url = Some(s(&card, "url").to_string());

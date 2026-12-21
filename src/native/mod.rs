@@ -49,8 +49,13 @@ impl Core {
     pub fn call(&self, key: &str, channel: &str, arg: Value) {
         let (app, tx, key, channel) = (self.app.clone(), self.tx.clone(), key.to_string(), channel.to_string());
         let me = self.clone();
+        // GLASS_MOCK=<file.json> ({"channel": data}) answers calls from a file – used to compare screens with the web UI.
+        let mock = std::env::var("GLASS_MOCK").ok().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|m| m.get(&channel).cloned());
         self.rt.spawn(async move {
-            let v = app.handle(&channel, arg).await;
+            let v = match mock {
+                Some(d) => serde_json::json!({"ok": true, "data": d}),
+                None => app.handle(&channel, arg).await,
+            };
             let _ = tx.send(Msg::Reply(key, v));
             me.wake();
         });
@@ -406,7 +411,7 @@ impl GlassApp {
             (View::Console, "console", "Console"),
             (View::Settings, "settings", "Settings"),
         ]);
-        let mut y = rect.top() + 12.0;
+        let mut y = rect.top() + 13.0;
         for (v, icon_name, label) in items {
             let r = Rect::from_min_size(pos2(rect.left() + 8.0, y), vec2(rect.width() - 16.0, 46.0));
             let resp = ui.interact(r, ui.id().with(("nav", label)), Sense::click());
@@ -415,7 +420,7 @@ impl GlassApp {
                 sink(ui.painter(), r, 9.0, Color32::from_rgb(0x12, 0x15, 0x2b));
             }
             let col = if on { DIAMOND } else if resp.hovered() { TEXT } else { MUTED };
-            paint_icon(ui, Rect::from_center_size(r.center(), vec2(24.0, 24.0)), icon_name, col);
+            paint_icon(ui, Rect::from_center_size(r.center(), vec2(23.0, 23.0)), icon_name, col);
             if v == View::Game {
                 ui.painter().circle_filled(pos2(r.right() - 8.0, r.top() + 8.0), 4.0, EMBER);
             }
@@ -432,7 +437,7 @@ impl GlassApp {
             y += 52.0;
         }
         // avatar
-        let ar = Rect::from_min_size(pos2(rect.left() + 8.0, rect.bottom() - 12.0 - 46.0), vec2(46.0, 46.0));
+        let ar = Rect::from_min_size(pos2(rect.left() + 8.0, rect.bottom() - 13.0 - 46.0), vec2(46.0, 46.0));
         let resp = ui.interact(ar, ui.id().with("avatar"), Sense::click());
         ui.painter().add(egui::epaint::Shadow { offset: [5, 5], blur: 11, spread: 0, color: rgba(3, 4, 12, 0.55) }.as_shape(ar, 10u8));
         gradient_rrect(ui.painter(), ar, 10.0, 135.0, &[(0.0, Color32::from_rgb(0x7a, 0x5c, 0xff)), (1.0, Color32::from_rgb(0x3f, 0xc6, 0xb6))]);
@@ -485,7 +490,7 @@ impl eframe::App for GlassApp {
             n.pump();
         }
         let full = ui.max_rect();
-        let t = self.sh.t0.elapsed().as_secs_f32();
+        let t = std::env::var("GLASS_BG_T").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or_else(|| self.sh.t0.elapsed().as_secs_f32());
         background(ui.painter(), full, t);
         ctx.request_repaint_after(Duration::from_millis(66));
 

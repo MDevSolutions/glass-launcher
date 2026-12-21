@@ -43,7 +43,7 @@ pub fn flush_cfg(app: &mut GlassApp, force: bool) {
 
 pub fn show(app: &mut GlassApp, ui: &mut Ui) {
     if app.views.settings_tab.is_empty() {
-        app.views.settings_tab = "account".into();
+        app.views.settings_tab = std::env::var("GLASS_TAB").unwrap_or_else(|_| "account".into());
     }
     page_head(ui, "Settings", "", |_| {});
     let left = ui.max_rect().left();
@@ -51,7 +51,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
     // navigation column
     let mut y = top;
     for (id, label, ic) in TABS {
-        let r = Rect::from_min_size(pos2(left, y), vec2(224.0, 44.0));
+        let r = Rect::from_min_size(pos2(left, y), vec2(224.0, 43.0));
         let resp = ui.interact(r, ui.id().with(("settab", id)), Sense::click());
         let on = app.views.settings_tab == id;
         if on {
@@ -72,7 +72,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
                 app.sh.call("storage", "storage:size", Value::Null);
             }
         }
-        y += 48.0;
+        y += 47.0;
     }
     let pane = Rect::from_min_max(pos2(left + 224.0 + 26.0, top), pos2(ui.max_rect().right(), top + 100000.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(pane).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -84,7 +84,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
         "data" => data(app, &mut child),
         _ => account(app, &mut child),
     }
-    let used = child.min_rect().height().max(TABS.len() as f32 * 48.0);
+    let used = child.min_rect().height().max(TABS.len() as f32 * 47.0);
     ui.allocate_rect(Rect::from_min_size(pos2(left, top), vec2(ui.max_rect().width(), used)), Sense::hover());
 }
 
@@ -92,40 +92,57 @@ pub fn account_body(app: &mut GlassApp, ui: &mut Ui, show_ms: bool) {
     let acc = app.sh.config["account"].clone();
     let is_ms = s(&acc, "type") == "microsoft";
     let mut act: Option<(&str, Value)> = None;
+    let sec = |ui: &mut Ui, label: &str| {
+        ui.add_space(10.0 - ui.spacing().item_spacing.y.min(10.0) + ui.spacing().item_spacing.y - ui.spacing().item_spacing.y);
+        let g = ui.painter().layout_no_wrap(crate::native::i18n::tr(label).to_uppercase(), bold(11.0), FAINT);
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 15.0), Sense::hover());
+        let ex = 0.88;
+        let mut x = r.left() + 8.0;
+        for ch in crate::native::i18n::tr(label).to_uppercase().chars() {
+            let gg = ui.painter().layout_no_wrap(ch.to_string(), egui::FontId::new(11.0, bold(11.0).family), FAINT);
+            let w = gg.size().x;
+            ui.painter().galley(pos2(x, r.center().y - gg.size().y / 2.0), gg, FAINT);
+            x += w + ex;
+        }
+        let _ = g;
+        ui.add_space(6.0 - ui.spacing().item_spacing.y);
+    };
+    ui.spacing_mut().item_spacing.y = 0.0;
     if show_ms {
         if let Some(p) = app.sh.config.get("msProfile").filter(|p| p.is_object()).cloned() {
-            text_bold(ui, "MICROSOFT ACCOUNT", 11.0, FAINT);
-            if nick_row(app, ui, s(&p, "name"), "Online play", is_ms) {
+            sec(ui, "Microsoft account");
+            if nick_row(app, ui, s(&p, "name"), "Online play", is_ms, false).0 {
                 act = Some(("auth:useMicrosoft", Value::Null));
             }
         }
     }
-    text_bold(ui, "OFFLINE NICKS", 11.0, FAINT);
+    sec(ui, "Offline nicks");
     let mut nicks: Vec<String> = app.sh.config["nicks"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     if !is_ms && !s(&acc, "name").is_empty() && !nicks.iter().any(|n| n == s(&acc, "name")) {
         nicks.insert(0, s(&acc, "name").to_string());
     }
     for nick in &nicks {
         let active = !is_ms && s(&acc, "name") == nick;
-        let row = ui.horizontal(|ui| {
-            let clicked = nick_row(app, ui, nick, "Single-player", active);
-            let x = btn("").icon("x").ghost().small().show(ui).clicked();
-            (clicked, x)
-        });
-        if row.inner.0 {
+        let (clicked, x) = nick_row(app, ui, nick, "Single-player", active, true);
+        if clicked {
             act = Some(("auth:offline", json!({"name": nick})));
         }
-        if row.inner.1 {
+        if x {
             act = Some(("auth:removeNick", json!({"name": nick})));
         }
     }
-    ui.horizontal(|ui| {
-        field(ui, &mut app.views.new_nick, "New nick (3–16 characters)", ui.available_width() - 56.0);
-        if btn("").icon("plus").show(ui).clicked() && !app.views.new_nick.trim().is_empty() {
-            act = Some(("auth:offline", json!({"name": app.views.new_nick.trim()})));
-            app.views.new_nick.clear();
-        }
-    });
+    ui.add_space(8.0);
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    let inner = Rect::from_min_max(pos2(row.left() + 4.0, row.top()), pos2(row.right() - 4.0, row.bottom()));
+    let mut fui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(inner.min, pos2(inner.right() - 48.0, inner.bottom()))));
+    field_compact(&mut fui, &mut app.views.new_nick, "New nick (3–16 characters)", inner.width() - 48.0);
+    let bt = Rect::from_min_size(pos2(inner.right() - 40.0, inner.top()), vec2(40.0, 40.0));
+    let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(bt));
+    if btn("").icon("plus").show(&mut bui).clicked() && !app.views.new_nick.trim().is_empty() {
+        act = Some(("auth:offline", json!({"name": app.views.new_nick.trim()})));
+        app.views.new_nick.clear();
+    }
+    ui.add_space(2.0 + 4.0);
     if !app.views.acct_err.is_empty() {
         text(ui, app.views.acct_err.clone(), 12.5, Color32::from_rgb(0xff, 0x9f, 0xb0));
     }
@@ -135,51 +152,75 @@ pub fn account_body(app: &mut GlassApp, ui: &mut Ui, show_ms: bool) {
     }
 }
 
-fn nick_row(app: &mut GlassApp, ui: &mut Ui, name: &str, sub: &str, active: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2((ui.available_width() - 40.0).max(120.0), 50.0), Sense::click());
+/// Minotar head of `name` in `rect` (letter on the accent gradient while it loads).
+pub fn skin_head(app: &mut GlassApp, ui: &mut Ui, rect: Rect, name: &str, radius: f32) {
+    gradient_rrect(ui.painter(), rect, radius, 135.0, &[(0.0, Color32::from_rgb(0x7a, 0x5c, 0xff)), (1.0, Color32::from_rgb(0x3f, 0xc6, 0xb6))]);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, name.chars().next().unwrap_or('G').to_uppercase().to_string(), heading(rect.width() * 0.42), Color32::WHITE);
+    app.sh.image(ui, &format!("https://minotar.net/helm/{name}/{}.png", (rect.width() * 2.0) as u32), rect, radius, true);
+}
+
+/// One account row (`.acct-row`): returns (picked, removed).
+fn nick_row(app: &mut GlassApp, ui: &mut Ui, name: &str, sub: &str, active: bool, removable: bool) -> (bool, bool) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.3), Sense::hover());
+    let pick_w = if removable { rect.width() - 34.0 } else { rect.width() };
+    let pick = Rect::from_min_size(rect.min, vec2(pick_w, rect.height()));
+    let resp = ui.interact(pick, ui.id().with(("nickpick", name)), Sense::click());
+    let hov = resp.hovered() || ui.rect_contains_pointer(rect);
     if active {
         ui.painter().rect_filled(rect, 10u8, rgba(77, 227, 208, 0.1));
-    } else {
-        ui.painter().rect_filled(rect, 10u8, if resp.hovered() { white(0.06) } else { white(0.035) });
+    } else if hov {
+        ui.painter().rect_filled(rect, 10u8, white(0.06));
     }
-    let av = Rect::from_min_size(pos2(rect.left() + 8.0, rect.center().y - 17.0), vec2(34.0, 34.0));
-    gradient_rrect(ui.painter(), av, 10.0, 135.0, &[(0.0, Color32::from_rgb(0x7a, 0x5c, 0xff)), (1.0, Color32::from_rgb(0x3f, 0xc6, 0xb6))]);
-    ui.painter().text(av.center(), egui::Align2::CENTER_CENTER, name.chars().next().unwrap_or('G').to_uppercase().to_string(), heading(15.0), Color32::WHITE);
-    app.sh.image(ui, &format!("https://minotar.net/helm/{name}/68.png"), av, 10.0, true);
+    let av = Rect::from_min_size(pos2(rect.left() + 8.0, rect.top() + 10.1), vec2(34.0, 34.0));
+    skin_head(app, ui, av, name, 8.0);
     let g = ui.painter().layout_no_wrap(name.to_string(), bold(14.0), TEXT);
-    ui.painter().galley(pos2(av.right() + 12.0, rect.center().y - 17.0), g, TEXT);
-    let g2 = ui.painter().layout_no_wrap(sub.to_string(), bold(11.5), FAINT);
-    ui.painter().galley(pos2(av.right() + 12.0, rect.center().y + 2.0), g2, FAINT);
+    ui.painter().galley(pos2(av.right() + 12.0, rect.top() + 8.0 + (21.0 - g.size().y) / 2.0), g, TEXT);
+    let g2 = ui.painter().layout_no_wrap(crate::native::i18n::tr(sub).into_owned(), bold(11.5), FAINT);
+    ui.painter().galley(pos2(av.right() + 12.0, rect.top() + 29.0 + (17.3 - g2.size().y) / 2.0), g2, FAINT);
     if active {
-        paint_icon(ui, Rect::from_center_size(pos2(rect.right() - 20.0, rect.center().y), vec2(18.0, 18.0)), "check", DIAMOND);
+        paint_icon(ui, Rect::from_center_size(pos2(pick.right() - 8.0 - 9.0, rect.center().y), vec2(18.0, 18.0)), "check", DIAMOND);
     }
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    resp.clicked()
+    let mut x = false;
+    if removable {
+        let xr = Rect::from_min_size(pos2(rect.right() - 34.0, rect.center().y - 14.0), vec2(28.0, 28.0));
+        let xresp = ui.interact(xr, ui.id().with(("nickx", name)), Sense::click());
+        if xresp.hovered() {
+            ui.painter().rect_filled(xr, 7u8, white(0.08));
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        paint_icon(ui, Rect::from_center_size(xr.center(), vec2(14.0, 14.0)), "x", if xresp.hovered() { Color32::WHITE } else { FAINT });
+        x = xresp.clicked();
+    }
+    (resp.clicked(), x)
 }
 
 fn account(app: &mut GlassApp, ui: &mut Ui) {
     panel(ui, 22.0, |ui| {
         panel_head(ui, "Microsoft account", "Needed to play on online servers. For single-player an offline nick is enough.");
         let ms = app.sh.config.get("msProfile").cloned().filter(|p| p.is_object());
-        ui.horizontal(|ui| {
-            let name = ms.as_ref().map(|p| s(p, "name").to_string()).unwrap_or_else(|| "Not signed in".into());
-            ui.vertical(|ui| {
-                text_bold(ui, name, 14.5, TEXT);
-                text(ui, if ms.is_some() { "Signed in" } else { "Sign in to play on online servers" }, 13.0, MUTED);
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ms.is_some() {
-                    if btn("Sign out").show(ui).clicked() {
-                        app.sh.call("acct", "auth:logout", Value::Null);
-                    }
-                } else if btn("Sign in with Microsoft").primary().show(ui).clicked() {
-                    app.views.ms = Some(super::saves::GhFlow { busy: true, status: "Contacting Microsoft…".into(), ..Default::default() });
-                    app.sh.call("ms_start", "auth:deviceStart", Value::Null);
-                }
-            });
-        });
+        let name = ms.as_ref().map(|p| s(p, "name").to_string()).unwrap_or_else(|| "Not signed in".into());
+        let is_ms = s(&app.sh.config["account"], "type") == "microsoft";
+        let sub = if ms.is_some() { if is_ms { "Active account" } else { "Signed in, an offline nick is active" } } else { "Offline mode" };
+        let avatar_name = ms.as_ref().map(|p| s(p, "name").to_string()).unwrap_or_else(|| s(&app.sh.config["account"], "name").to_string());
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+        let av = Rect::from_min_size(row.min, vec2(44.0, 44.0));
+        skin_head(app, ui, av, &avatar_name, 10.0);
+        let g = ui.painter().layout_no_wrap(crate::native::i18n::tr(&name).into_owned(), bold(14.0), TEXT);
+        ui.painter().galley(pos2(av.right() + 12.0, row.top() + 0.9 + (21.0 - g.size().y) / 2.0), g, TEXT);
+        let g = ui.painter().layout_no_wrap(crate::native::i18n::tr(sub).into_owned(), body(13.0), MUTED);
+        ui.painter().galley(pos2(av.right() + 12.0, row.top() + 23.8 + (19.5 - g.size().y) / 2.0), g, MUTED);
+        let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        if ms.is_some() {
+            if btn("Sign out").show(&mut bui).clicked() {
+                app.sh.call("acct", "auth:logout", Value::Null);
+            }
+        } else if btn("Sign in with Microsoft").primary().show(&mut bui).clicked() {
+            app.views.ms = Some(super::saves::GhFlow { busy: true, status: "Contacting Microsoft…".into(), ..Default::default() });
+            app.sh.call("ms_start", "auth:deviceStart", Value::Null);
+        }
     });
     ms_card(app, ui);
     panel(ui, 22.0, |ui| {
@@ -194,15 +235,17 @@ fn game(app: &mut GlassApp, ui: &mut Ui) {
     let mut ram = (app.sh.config["ram"].as_f64().unwrap_or(4096.0)).min(max);
     panel(ui, 22.0, |ui| {
         panel_head(ui, "Performance", "");
-        ui.horizontal(|ui| {
-            text_bold(ui, "Default RAM", 14.0, TEXT);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new(fmt_gb(ram)).font(heading(22.0)).color(DIAMOND));
-            });
-        });
+        // `.rangebox`: value row 26, gap 12, slider (12 + 2*2 margin), gap 12, description
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+        let g = ui.painter().layout_no_wrap(crate::native::i18n::tr("Default RAM").into_owned(), bold(14.0), TEXT);
+        ui.painter().galley(pos2(row.left(), row.top() + 4.0 + (21.0 - g.size().y) / 2.0), g, TEXT);
+        let g = ui.painter().layout_no_wrap(fmt_gb(ram), heading(22.0), DIAMOND);
+        ui.painter().galley(pos2(row.right() - g.size().x, row.center().y - g.size().y / 2.0), g, DIAMOND);
+        ui.add_space(12.0 - ui.spacing().item_spacing.y + 2.0);
         if slider(ui, &mut ram, 1024.0, max, 512.0, 0.0) {
             set_cfg(app, "ram", json!(ram as u64));
         }
+        ui.add_space(2.0 + 12.0 - ui.spacing().item_spacing.y);
         text_wrap(ui, format!("You have {} of memory. Larger modpacks usually need 6–8 GB. Each instance can be set separately.", fmt_gb(total)), 13.5, MUTED);
         lbl(ui, "Additional Java arguments");
         let mut args = s(&app.sh.config, "javaArgs").to_string();
@@ -213,7 +256,7 @@ fn game(app: &mut GlassApp, ui: &mut Ui) {
     panel(ui, 22.0, |ui| {
         panel_head(ui, "JVM flags", "The optimized set (G1GC) reduces stutter in heavily modded games. If a particular Java does not like it, switch to basic. Your own arguments above take precedence.");
         let mut v = app.sh.config.get("jvmProfile").and_then(|x| x.as_str()).unwrap_or("tuned").to_string();
-        if segmented(ui, &[("tuned", "Optimized (recommended)".into()), ("basic", "Basic".into())], &mut v, false) {
+        if segmented_ex(ui, &[("tuned", "Optimized (recommended)".into()), ("basic", "Basic".into())], &mut v, false, true) {
             set_cfg(app, "jvmProfile", json!(v));
         }
     });
@@ -249,13 +292,15 @@ fn sources(app: &mut GlassApp, ui: &mut Ui) {
             app.views.cf_key_loaded = true;
         }
         let show = app.views.cf_show;
-        ui.horizontal(|ui| {
-            field_ex(ui, &mut app.views.cf_key, "Paste API key", ui.available_width() - 56.0, !show, None);
-            if btn("").icon("eye").show(ui).clicked() {
-                app.views.cf_show = !show;
-            }
-        });
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 45.0), Sense::hover());
+        let mut fui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(row.min, pos2(row.right() - 52.0, row.bottom()))));
+        field_ex(&mut fui, &mut app.views.cf_key, "Paste API key", row.width() - 52.0, !show, None);
+        let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(row.right() - 40.0, row.center().y - 20.0), vec2(40.0, 40.0))));
+        if btn("").icon("eye").show(&mut bui).clicked() {
+            app.views.cf_show = !show;
+        }
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
             if btn("Save key").primary().show(ui).clicked() {
                 let k = app.views.cf_key.clone();
                 set_cfg(app, "curseforgeApiKey", json!(k));
@@ -266,23 +311,41 @@ fn sources(app: &mut GlassApp, ui: &mut Ui) {
                 app.sh.call("noop", "shell:external", json!({"url": "https://console.curseforge.com/"}));
             }
         });
-        text(ui, "How do I get a key?  Sign in at console.curseforge.com → “API keys” → copy the key and paste it above.", 13.0, MUTED);
+        help_box(ui, "cf", "How do I get a key?", |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for (i, st) in ["Sign in at console.curseforge.com.", "In the menu choose “API keys”.", "Copy the key and paste it above."].iter().enumerate() {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.25), Sense::hover());
+                    let g = ui.painter().layout_no_wrap(format!("{}.", i + 1), body(13.5), MUTED);
+                    ui.painter().galley(pos2(r.right() - g.size().x - 4.0, r.center().y - g.size().y / 2.0), g, MUTED);
+                    text_wrap(ui, *st, 13.5, MUTED);
+                });
+            }
+        });
     });
 }
 
 fn data(app: &mut GlassApp, ui: &mut Ui) {
+    if !app.views.loc_asked {
+        app.views.loc_asked = true;
+        app.sh.call("loc_get", "location:get", json!({}));
+    }
     panel(ui, 22.0, |ui| {
         panel_head(ui, "Launcher data", "Everything – Java, Minecraft, mods and worlds – lives in a single folder next to the launcher. To move it to another computer or a USB stick, copy the whole folder.");
         path_box(ui, &app.sh.core.app.paths.data.display().to_string());
-        ui.horizontal_wrapped(|ui| match &app.views.storage {
-            Some(d) => {
-                chip(ui, &format!("Total {}", fmt_bytes(d["total"].as_f64().unwrap_or(0.0))), ChipKind::Accent);
-                chip(ui, &format!("Instances {}", fmt_bytes(d["instances"].as_f64().unwrap_or(0.0))), ChipKind::Plain);
-                chip(ui, &format!("Minecraft {}", fmt_bytes(d["minecraft"].as_f64().unwrap_or(0.0))), ChipKind::Plain);
-                chip(ui, &format!("Java {}", fmt_bytes(d["runtime"].as_f64().unwrap_or(0.0))), ChipKind::Plain);
-            }
-            None => {
-                chip(ui, "Calculating size…", ChipKind::Plain);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            match &app.views.storage {
+                Some(d) => {
+                    chip(ui, &format!("Total {}", fmt_bytes(d["total"].as_f64().unwrap_or(0.0))), ChipKind::Accent);
+                    chip(ui, &format!("Instances {}", fmt_bytes(d["instances"].as_f64().unwrap_or(0.0))), ChipKind::Plain);
+                    chip(ui, &format!("Minecraft {}", fmt_bytes(d["minecraft"].as_f64().unwrap_or(0.0))), ChipKind::Plain);
+                    chip(ui, &format!("Java {}", fmt_bytes(d["runtime"].as_f64().unwrap_or(0.0))), ChipKind::Plain);
+                }
+                None => {
+                    chip(ui, "Calculating size…", ChipKind::Plain);
+                }
             }
         });
         if btn("Open data folder").icon("folder").show(ui).clicked() {
@@ -290,13 +353,26 @@ fn data(app: &mut GlassApp, ui: &mut Ui) {
         }
     });
     panel(ui, 22.0, |ui| {
+        panel_head(ui, "Launcher location", "The folder with the launcher and all your data (Java, Minecraft, instances, worlds). You can move it to another disk or folder – everything is copied and verified first.");
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let p = app.views.loc.clone().unwrap_or_else(|| app.sh.core.app.paths.root.display().to_string());
+            path_chip(ui, &p);
+            if btn("Change location…").icon("folder").show(ui).clicked() {
+                app.sh.call("loc_pick", "dialog:pick", json!({"kind": "folder", "title": "Choose the new launcher folder"}));
+            }
+        });
+    });
+    panel(ui, 22.0, |ui| {
         panel_head(ui, "About", &format!("Glass Launcher {}. Updating replaces only the program files – the data/ folder is left untouched.", app.sh.version));
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
             if btn("Check for updates").show(ui).clicked() {
+                app.views.upd_msg = "Checking…".into();
                 app.sh.call("upd", "selfupdate:check", Value::Null);
             }
             if !app.views.upd_msg.is_empty() {
-                text(ui, app.views.upd_msg.clone(), 13.0, MUTED);
+                text(ui, app.views.upd_msg.clone(), 13.5, MUTED);
             }
         });
         let mut on = app.sh.config.get("checkUpdates").and_then(|x| x.as_bool()).unwrap_or(true);
@@ -305,14 +381,103 @@ fn data(app: &mut GlassApp, ui: &mut Ui) {
                 set_cfg(app, "checkUpdates", json!(on));
             }
         });
-        if btn("Connection test").show(ui).clicked() {
-            app.sh.goto = Some(View::Console);
-            app.sh.call("diag", "net:diagnose", Value::Null);
-        }
         if btn("Source code on GitHub").icon("external").ghost().show(ui).clicked() {
             app.sh.call("noop", "shell:external", json!({"url": "https://github.com/MDevSolutions/glass-launcher"}));
         }
     });
+    panel(ui, 22.0, |ui| {
+        panel_head(ui, "Diagnostics", "When searching or downloading does not work, run the network test – it describes in the Console what exactly fails.");
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let label = if app.views.diag_busy { "Testing…" } else { "Connection test" };
+            if btn(label).primary().enabled(!app.views.diag_busy).show(ui).clicked() {
+                app.views.diag_busy = true;
+                app.sh.goto = Some(View::Console);
+                app.sh.call("diag", "net:diagnose", Value::Null);
+            }
+            if btn("Logs folder").icon("folder").show(ui).clicked() {
+                app.sh.call("noop", "shell:openLogs", Value::Null);
+            }
+        });
+        let mut v = b(&app.sh.config, "verboseLog");
+        srow(ui, false, "Verbose logging in the Console", "Shows every network request. It always goes to the log file.", |ui| {
+            if switch(ui, &mut v).changed() {
+                set_cfg(app, "verboseLog", json!(v));
+            }
+        });
+    });
+    move_dialog(app, ui.ctx());
+}
+
+/// `.path` shrunk to its content (inline).
+fn path_chip(ui: &mut Ui, path: &str) {
+    let g = ui.painter().layout_no_wrap(path.to_string(), egui::FontId::new(12.5, egui::FontFamily::Monospace), Color32::from_rgb(0xb8, 0xbe, 0xe6));
+    let (rect, _) = ui.allocate_exact_size(vec2(g.size().x + 28.0, 43.0), Sense::hover());
+    sink(ui.painter(), rect, 7.0, FIELD_BG);
+    ui.painter().galley(pos2(rect.left() + 14.0, rect.center().y - g.size().y / 2.0), g, Color32::WHITE);
+}
+
+pub fn loc_on_reply(app: &mut GlassApp, key: &str, v: &Value) {
+    let ok = v["ok"].as_bool() == Some(true);
+    match key {
+        "loc_get" => {
+            if ok {
+                app.views.loc = v["data"]["dir"].as_str().map(String::from);
+            }
+        }
+        "loc_pick" => {
+            if ok {
+                if let Some(d) = v["data"].as_str().filter(|d| !d.is_empty()) {
+                    app.views.mv = Some((d.to_string(), true));
+                }
+            } else {
+                app.sh.toast(v["error"].as_str().unwrap_or("").to_string(), "error");
+            }
+        }
+        "loc_move" => {
+            if ok {
+                if let Some(e) = v["data"]["shortcutError"].as_str().filter(|e| !e.is_empty()) {
+                    app.sh.toast(e.to_string(), "warn");
+                }
+            } else {
+                let e = v["error"].as_str().unwrap_or("").to_string();
+                if e.to_lowercase().contains("cancel") {
+                    app.sh.toast("Cancelled. Nothing was changed.", "warn");
+                } else {
+                    app.sh.toast(e, "error");
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn move_dialog(app: &mut GlassApp, ctx: &egui::Context) {
+    let Some((dir, mut del)) = app.views.mv.take() else { return };
+    let mut act = 0;
+    let closed = modal(ctx, "m_move", 520.0, |ui| {
+        h2(ui, "Move the launcher?", 24.0);
+        text_wrap(ui, "All launcher files and your data will be copied to:", 14.0, TEXT);
+        path_box(ui, &dir);
+        text_wrap(ui, "The copy is verified file by file before anything is switched. The launcher then restarts from the new location and the desktop shortcut is updated. This can take a while for large instances.", 13.0, FAINT);
+        ui.horizontal(|ui| {
+            checkbox(ui, &mut del);
+            text(ui, "Delete the old folder afterwards (only the launcher’s own files)", 14.0, TEXT);
+        });
+        ui.horizontal(|ui| {
+            if btn("Cancel").ghost().show(ui).clicked() {
+                act = 2;
+            }
+            if btn("Move").primary().show(ui).clicked() {
+                act = 1;
+            }
+        });
+    });
+    if act == 1 {
+        app.sh.call("loc_move", "location:move", json!({"dir": dir, "deleteOld": del}));
+    } else if act == 0 && !closed {
+        app.views.mv = Some((dir, del));
+    }
 }
 
 pub fn path_box(ui: &mut Ui, path: &str) {

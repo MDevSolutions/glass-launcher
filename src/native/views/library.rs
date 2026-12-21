@@ -91,11 +91,12 @@ fn empty_state(app: &mut GlassApp, ui: &mut Ui, discover: &mut bool, create: &mu
 
 fn toolbar(app: &mut GlassApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
         field_ex(ui, &mut app.views.lib_q, "Search instances…", 420.0, false, Some("search"));
         let items: Vec<(&str, String)> = SORTS.iter().map(|(v, l)| (*v, l.to_string())).collect();
         dropdown(ui, "lib-sort", &items, &mut app.views.lib_sort, 210.0);
     });
-    ui.add_space(20.0);
+    ui.add_space(20.0 - ui.spacing().item_spacing.y);
 }
 
 fn sorted(app: &GlassApp) -> Vec<Value> {
@@ -145,7 +146,9 @@ fn grid(app: &mut GlassApp, ui: &mut Ui) {
         // group title
         let label = if g.is_empty() { "No group".to_string() } else { g.clone() };
         let gl = ui.painter().layout_no_wrap(label, heading(15.0), TEXT);
-        let (r, resp) = ui.allocate_exact_size(vec2(gl.size().x + 16.0 + 16.0 + 9.0 + 36.0, 32.0), Sense::click());
+        let sp = ui.spacing().item_spacing.y;
+        let (r0, resp) = ui.allocate_exact_size(vec2(gl.size().x + 8.0 + 16.0 + 9.0 + 9.0 + 36.0 + 8.0, 30.0), Sense::click());
+        let r = r0.translate(vec2(-8.0, 0.0));
         if resp.hovered() {
             ui.painter().rect_filled(r, 9u8, white(0.06));
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -160,11 +163,11 @@ fn grid(app: &mut GlassApp, ui: &mut Ui) {
             ui.painter().line_segment([pos2(c.x - 4.0, c.y - 2.0), pos2(c.x, c.y + 2.5)], st);
             ui.painter().line_segment([pos2(c.x, c.y + 2.5), pos2(c.x + 4.0, c.y - 2.0)], st);
         }
-        let tx = r.left() + 34.0;
+        let tx = r.left() + 33.0;
         ui.painter().galley(pos2(tx, r.center().y - gl.size().y / 2.0), gl.clone(), TEXT);
         let cnt = items.len().to_string();
         let cg = ui.painter().layout_no_wrap(cnt, bold(11.0), MUTED);
-        let pill = Rect::from_min_size(pos2(tx + gl.size().x + 9.0, r.center().y - 9.0), vec2(cg.size().x + 16.0, 18.0));
+        let pill = Rect::from_min_size(pos2(tx + gl.size().x + 9.0, r.center().y - 8.5), vec2(cg.size().x + 16.0, 17.0));
         ui.painter().rect_filled(pill, 9u8, white(0.08));
         ui.painter().galley(pos2(pill.left() + 8.0, pill.center().y - cg.size().y / 2.0), cg, MUTED);
         if resp.clicked() {
@@ -174,11 +177,11 @@ fn grid(app: &mut GlassApp, ui: &mut Ui) {
                 app.views.lib_collapsed.insert(key.clone());
             }
         }
-        ui.add_space(6.0);
+        ui.add_space(12.0 - sp);
         if !closed {
             tiles(app, ui, &items, false);
         }
-        ui.add_space(26.0);
+        ui.add_space(26.0 - sp);
     }
     if !searching {
         new_tile_row(app, ui);
@@ -305,8 +308,8 @@ fn stats_layout(ui: &Ui, stats: &[Stat], max_w: f32) -> (Vec<(f32, f32, f32)>, f
 
 fn tile_height(ui: &Ui, inst: &Value, tw: f32) -> f32 {
     let stats = stats_of(&None, inst);
-    let (_, h) = stats_layout(ui, &stats, tw - 36.0);
-    18.0 + 58.0 + 16.0 + h + 16.0 + 43.0 + 18.0
+    let (_, h) = stats_layout(ui, &stats, tw - 38.0);
+    19.0 + 58.0 + 16.0 + h + 16.0 + 43.0 + 19.0
 }
 
 fn tile(app: &mut GlassApp, ui: &mut Ui, rect: Rect, inst: &Value) {
@@ -329,18 +332,18 @@ fn tile(app: &mut GlassApp, ui: &mut Ui, rect: Rect, inst: &Value) {
         p.rect_stroke(r, 12u8, Stroke::new(1.0, rgba(154, 123, 255, 0.55)), StrokeKind::Inside);
     }
     // logo
-    let logo = Rect::from_min_size(pos2(r.left() + 18.0, r.top() + 18.0), vec2(58.0, 58.0));
+    let logo = Rect::from_min_size(pos2(r.left() + 19.0, r.top() + 19.0), vec2(58.0, 58.0));
     paint_logo(app, ui, logo, inst, hue);
     // name
-    let more = Rect::from_min_size(pos2(r.right() - 18.0 - 32.0 + 8.0, r.top() + 18.0 - 6.0), vec2(40.0, 40.0));
-    let name_w = r.width() - 36.0 - 58.0 - 14.0 - 14.0 - if hov { 32.0 } else { 0.0 };
+    let more = Rect::from_min_size(pos2(r.right() - 19.0 - 40.0, r.top() + 19.0 - 6.0), vec2(40.0, 40.0));
+    let name_w = r.width() - 38.0 - 58.0 - 14.0 - 14.0 - if hov { 32.0 } else { 0.0 };
     let nm = ui.painter().layout_no_wrap(s(inst, "name").to_string(), heading(18.0), TEXT);
-    let clip = Rect::from_min_size(pos2(logo.right() + 14.0, r.top() + 18.0), vec2(name_w, 58.0));
+    let clip = Rect::from_min_size(pos2(logo.right() + 14.0, r.top() + 19.0), vec2(name_w, 58.0));
     let pp = ui.painter().with_clip_rect(clip);
-    pp.galley(pos2(clip.left(), r.top() + 18.0 + 8.0), nm, TEXT);
+    pp.galley(pos2(clip.left(), r.top() + 38.2 - nm.size().y / 2.0), nm, TEXT);
     let sub = format!("{} · {}", loader_label(inst), s(inst, "mcVersion"));
     let sg = ui.painter().layout_no_wrap(sub, bold(13.0), MUTED);
-    pp.galley(pos2(clip.left(), r.top() + 18.0 + 32.0), sg, MUTED);
+    pp.galley(pos2(clip.left(), r.top() + 59.2 - sg.size().y / 2.0), sg, MUTED);
     // more button (visible on hover)
     let menu_id = ui.id().with(("menu", &id));
     if hov {
@@ -375,10 +378,10 @@ fn tile(app: &mut GlassApp, ui: &mut Ui, rect: Rect, inst: &Value) {
     }
     // stats
     let stats = stats_of(&app.sh.running, inst);
-    let sy = r.top() + 18.0 + 58.0 + 16.0;
-    let (pos, sh) = stats_layout(ui, &stats, r.width() - 36.0);
+    let sy = r.top() + 19.0 + 58.0 + 16.0;
+    let (pos, sh) = stats_layout(ui, &stats, r.width() - 38.0);
     for (st, (x, y, _w)) in stats.iter().zip(pos) {
-        let mut x0 = r.left() + 18.0 + x;
+        let mut x0 = r.left() + 19.0 + x;
         let cy = sy + y + 10.0;
         if let Some(ic) = st.icon {
             paint_icon(ui, Rect::from_center_size(pos2(x0 + 7.0, cy), vec2(14.0, 14.0)), ic, if st.color == MUTED { FAINT } else { st.color });
@@ -389,8 +392,8 @@ fn tile(app: &mut GlassApp, ui: &mut Ui, rect: Rect, inst: &Value) {
     }
     // play / stop
     let _ = sh;
-    let py = r.bottom() - 18.0 - 43.0;
-    let pr = Rect::from_min_size(pos2(r.left() + 18.0, py), vec2(r.width() - 36.0, 43.0));
+    let py = r.bottom() - 19.0 - 43.0;
+    let pr = Rect::from_min_size(pos2(r.left() + 19.0, py), vec2(r.width() - 38.0, 43.0));
     let busy = app.sh.task.is_some() || app.sh.running.is_some();
     let mut ch = ui.new_child(egui::UiBuilder::new().max_rect(pr).layout(egui::Layout::top_down(egui::Align::Center)));
     if running {
@@ -409,14 +412,23 @@ fn tile(app: &mut GlassApp, ui: &mut Ui, rect: Rect, inst: &Value) {
 }
 
 pub fn paint_logo(app: &mut GlassApp, ui: &mut Ui, rect: Rect, inst: &Value, hue: f32) {
-    sink(ui.painter(), rect, 12.0, Color32::from_rgb(0x12, 0x15, 0x2b));
-    let inner = rect.shrink(3.0);
+    paint_logo_ex(app, ui, rect, inst, hue, 12.0, 3.0, 9.0, 36.0, 24.0);
+}
+
+/// `.logo`: sunken box (`outer_r`), `pad` inset, inner radius `inner_r`; emoji / letter sizes in px.
+pub fn paint_logo_ex(app: &mut GlassApp, ui: &mut Ui, rect: Rect, inst: &Value, hue: f32, outer_r: f32, pad: f32, inner_r: f32, emoji_px: f32, letter_px: f32) {
+    sink(ui.painter(), rect, outer_r, Color32::from_rgb(0x12, 0x15, 0x2b));
+    let inner = rect.shrink(pad);
     let url = s(inst, "logo");
-    if app.sh.image(ui, url, inner, 9.0, false) {
+    if app.sh.image(ui, url, inner, inner_r, false) {
         return;
     }
     let (c1, c2) = if inst.get("accent").map(|a| !a.is_null()).unwrap_or(false) { (hsl(hue, 62.0, 46.0, 1.0), hsl((hue + 48.0) % 360.0, 58.0, 36.0, 1.0)) } else { (Color32::from_rgb(0x5a, 0x43, 0xd6), Color32::from_rgb(0x1f, 0xa8, 0x9a)) };
-    gradient_rrect(ui.painter(), inner, 9.0, 135.0, &[(0.0, c1), (1.0, c2)]);
-    let letter = s(inst, "name").trim().chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or("?".into());
-    ui.painter().text(inner.center(), egui::Align2::CENTER_CENTER, letter, heading(24.0), Color32::WHITE);
+    gradient_rrect(ui.painter(), inner, inner_r, 135.0, &[(0.0, c1), (1.0, c2)]);
+    let emoji = s(inst, "emoji");
+    if !emoji.is_empty() && paint_emoji(ui, inner.center(), emoji_px, emoji) {
+        return;
+    }
+    let letter = if !emoji.is_empty() { emoji.to_string() } else { s(inst, "name").trim().chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or("?".into()) };
+    ui.painter().text(inner.center(), egui::Align2::CENTER_CENTER, letter, heading(letter_px), Color32::WHITE);
 }

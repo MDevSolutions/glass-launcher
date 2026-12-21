@@ -123,8 +123,8 @@ pub fn show(app: &mut GlassApp, ctx: &egui::Context) {
 fn export(app: &mut GlassApp, ctx: &egui::Context) {
     let Some(mut e) = app.views.extra.export.take() else { return };
     let mut act = 0;
-    let closed = modal(ctx, "m_export", 540.0, |ui| {
-        h2(ui, &format!("Export: {}", e.name), 20.0);
+    let closed = modal(ctx, "m_export", 520.0, |ui| {
+        h2(ui, &format!("Export: {}", e.name), 24.0);
         segmented(ui, &[("glass", "Glass (.zip)".into()), ("mrpack", "Modrinth (.mrpack)".into())], &mut e.fmt, false);
         text_wrap(ui, if e.fmt == "glass" { "The launcher’s full format – keeps the mod list, settings and (optionally) worlds. Best for moving between your own computers." } else { "A standard read by the Modrinth app and other launchers." }, 13.0, MUTED);
         ui.horizontal(|ui| {
@@ -157,8 +157,8 @@ fn export(app: &mut GlassApp, ctx: &egui::Context) {
 fn import(app: &mut GlassApp, ctx: &egui::Context) {
     let Some(i) = app.views.extra.import.take() else { return };
     let mut act: Option<(&str, String)> = None;
-    let closed = modal(ctx, "m_import", 640.0, |ui| {
-        h2(ui, "Import instance", 20.0);
+    let closed = modal(ctx, "m_import", 760.0, |ui| {
+        h2(ui, "Import instance", 24.0);
         text_wrap(ui, "Choose a file (a Glass export .zip, .mrpack, a CurseForge pack .zip) or a Prism/MultiMC instance folder – or simply drag it onto the launcher window.", 13.5, MUTED);
         match &i.list {
             None => {
@@ -225,8 +225,8 @@ fn crash(app: &mut GlassApp, ctx: &egui::Context) {
     let mut doit: Option<Value> = None;
     let mut close = false;
     let mut go_snap = false;
-    let closed = modal(ctx, "m_crash", 680.0, |ui| {
-        h2(ui, "The game crashed", 21.0);
+    let closed = modal(ctx, "m_crash", 760.0, |ui| {
+        h2(ui, "The game crashed", 24.0);
         let code = rep.get("code").and_then(|x| x.as_i64()).map(|c| format!(" · exit code {c}")).unwrap_or_default();
         text(ui, format!("{}{code}", s(&c, "name")), 13.0, MUTED);
         let finds: Vec<Value> = rep["findings"].as_array().cloned().unwrap_or_default().into_iter().filter(|f| s(f, "id") != "report").collect();
@@ -327,8 +327,8 @@ fn update(app: &mut GlassApp, ctx: &egui::Context) {
     let done = app.views.extra.upd_done;
     let status = app.views.extra.upd_status.clone();
     let task = app.sh.task.clone();
-    let closed = modal(ctx, "m_update", 620.0, |ui| {
-        h2(ui, &format!("New version {}", s(&u, "latest")), 21.0);
+    let closed = modal(ctx, "m_update", 520.0, |ui| {
+        h2(ui, &format!("New version {}", s(&u, "latest")), 24.0);
         let size = if n(&u, "size") > 0 { format!(" · download {}", fmt_bytes(n(&u, "size") as f64)) } else { String::new() };
         text(ui, format!("Current version: {}{size}", s(&u, "current")), 13.0, MUTED);
         let notes = s(&u, "notes").trim().to_string();

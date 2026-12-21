@@ -43,19 +43,19 @@ fn tr_s(s: impl Into<String>) -> String {
 }
 
 pub fn text(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color32) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(body(size)).color(color)).selectable(false))
+    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(body(size)).color(color).line_height(Some(size * 1.5))).selectable(false))
 }
 pub fn text_bold(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color32) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(bold(size)).color(color)).selectable(false))
+    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(bold(size)).color(color).line_height(Some(size * 1.5))).selectable(false))
 }
 pub fn text_wrap(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color32) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(body(size)).color(color)).selectable(false).wrap())
+    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(body(size)).color(color).line_height(Some(size * 1.5))).selectable(false).wrap())
 }
 pub fn h1(ui: &mut Ui, s: impl Into<String>) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(heading(34.0)).color(TEXT)).selectable(false))
+    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(heading(34.0)).color(TEXT).line_height(Some(34.0 * 1.1))).selectable(false))
 }
 pub fn h2(ui: &mut Ui, s: impl Into<String>, size: f32) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(heading(size)).color(TEXT)).selectable(false))
+    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(heading(size)).color(TEXT).line_height(Some(size * 1.5))).selectable(false))
 }
 
 // ------------------------------------------------------------------ buttons
@@ -65,6 +65,7 @@ pub enum Kind {
     Primary,
     Danger,
     Ghost,
+    Warn,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Size {
@@ -96,6 +97,10 @@ impl<'a> Btn<'a> {
     }
     pub fn danger(mut self) -> Self {
         self.kind = Kind::Danger;
+        self
+    }
+    pub fn warn(mut self) -> Self {
+        self.kind = Kind::Warn;
         self
     }
     pub fn ghost(mut self) -> Self {
@@ -167,6 +172,11 @@ impl<'a> Btn<'a> {
                     p.rect_filled(egui::Rect::from_min_max(pos2(rect_p.left() + r, rect_p.top() + 1.0), pos2(rect_p.right() - r, rect_p.top() + 2.0)), CornerRadius::ZERO, white(0.28));
                 }
             }
+            Kind::Warn => {
+                fg = Color32::from_rgb(0x2a, 0x14, 0x00);
+                raise(p, rect_p, r, true);
+                gradient_rrect(p, rect_p, r, 135.0, &[(0.0, b(Color32::from_rgb(0xff, 0xb2, 0x7a))), (1.0, b(Color32::from_rgb(0xff, 0x8a, 0x4c)))]);
+            }
             Kind::Normal | Kind::Danger => {
                 let (c1, c2) = if self.kind == Kind::Danger { (Color32::from_rgb(0x3a, 0x1a, 0x2c), Color32::from_rgb(0x2a, 0x12, 0x22)) } else { (Color32::from_rgb(0x1d, 0x21, 0x40), Color32::from_rgb(0x14, 0x17, 0x2d)) };
                 if self.kind == Kind::Danger {
@@ -219,10 +229,17 @@ pub fn field(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> Respons
     field_ex(ui, value, hint, width, false, None)
 }
 pub fn field_ex(ui: &mut Ui, value: &mut String, hint: &str, width: f32, password: bool, icon_name: Option<&str>) -> Response {
-    let h = 46.0;
+    field_full(ui, value, hint, width, password, icon_name, 45.0, 16.0, 14.5)
+}
+/// `.acct-add .field`: padding 9px 12px, 13.5px text.
+pub fn field_compact(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> Response {
+    field_full(ui, value, hint, width, false, None, 40.0, 12.0, 13.5)
+}
+#[allow(clippy::too_many_arguments)]
+pub fn field_full(ui: &mut Ui, value: &mut String, hint: &str, width: f32, password: bool, icon_name: Option<&str>, h: f32, pad_x: f32, fs: f32) -> Response {
     let width = if width <= 0.0 { ui.available_width() } else { width };
     let (rect, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
-    let left_pad = if icon_name.is_some() { 44.0 } else { 16.0 };
+    let left_pad = if icon_name.is_some() { 44.0 } else { pad_x };
     let inner = Rect::from_min_max(pos2(rect.left() + left_pad, rect.top() + 2.0), pos2(rect.right() - 12.0, rect.bottom() - 2.0));
     let id = ui.next_auto_id();
     let focused = ui.memory(|m| m.has_focus(id));
@@ -236,8 +253,8 @@ pub fn field_ex(ui: &mut Ui, value: &mut String, hint: &str, width: f32, passwor
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let te = egui::TextEdit::singleline(value)
         .id(id)
-        .hint_text(egui::RichText::new(super::i18n::tr(hint).into_owned()).color(FAINT).font(body(14.5)))
-        .font(bold(14.5))
+        .hint_text(egui::RichText::new(super::i18n::tr(hint).into_owned()).color(FAINT).font(body(fs)))
+        .font(bold(fs))
         .text_color(TEXT)
         .frame(egui::Frame::NONE)
         .password(password)
@@ -271,17 +288,23 @@ pub fn switch(ui: &mut Ui, on: &mut bool) -> Response {
 }
 
 pub fn checkbox(ui: &mut Ui, on: &mut bool) -> Response {
-    let (rect, mut resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+    // `input[type=checkbox]`: 18px, radius 6, #0f1226 + sink, teal gradient when checked
+    let (rect, mut resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
     }
-    let p = ui.painter();
     if *on {
-        gradient_rrect(p, rect, 6.0, 135.0, &[(0.0, Color32::from_rgb(0x74, 0x58, 0xfb)), (1.0, Color32::from_rgb(0x4f, 0x34, 0xe6))]);
-        paint_icon(ui, rect.shrink(3.0), "check", Color32::WHITE);
+        gradient_rrect(ui.painter(), rect, 6.0, 145.0, &[(0.0, Color32::from_rgb(0x7f, 0xf0, 0xe0)), (1.0, Color32::from_rgb(0x2b, 0xbf, 0xae))]);
+        let c = rect.center() + vec2(0.0, -0.5);
+        let st = Stroke::new(2.0, Color32::from_rgb(0x06, 0x23, 0x1e));
+        ui.painter().line_segment([c + vec2(-3.6, 0.2), c + vec2(-1.0, 2.8)], st);
+        ui.painter().line_segment([c + vec2(-1.0, 2.8), c + vec2(3.8, -2.6)], st);
     } else {
-        sink(p, rect, 6.0, FIELD_BG);
+        let p = ui.painter();
+        sink(p, rect, 6.0, Color32::from_rgb(0x0f, 0x12, 0x26));
+        let bd = if resp.hovered() { rgba(77, 227, 208, 0.55) } else { white(0.18) };
+        p.rect_stroke(rect, 6u8, Stroke::new(1.0, bd), StrokeKind::Inside);
     }
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -295,6 +318,7 @@ pub enum ChipKind {
     Accent,
     Diamond,
     Warn,
+    Ok,
 }
 pub fn chip(ui: &mut Ui, label: &str, kind: ChipKind) -> Response {
     let (fg, bg, bd) = match kind {
@@ -302,13 +326,14 @@ pub fn chip(ui: &mut Ui, label: &str, kind: ChipKind) -> Response {
         ChipKind::Accent => (Color32::from_rgb(0xd6, 0xca, 0xff), rgba(154, 123, 255, 0.16), rgba(154, 123, 255, 0.30)),
         ChipKind::Diamond => (Color32::from_rgb(0xa8, 0xf5, 0xea), rgba(77, 227, 208, 0.12), rgba(77, 227, 208, 0.28)),
         ChipKind::Warn => (Color32::from_rgb(0xff, 0xd0, 0xad), rgba(255, 161, 97, 0.14), rgba(255, 161, 97, 0.32)),
+        ChipKind::Ok => (Color32::from_rgb(0xae, 0xf5, 0xcd), rgba(94, 234, 160, 0.13), rgba(94, 234, 160, 0.30)),
     };
     let g = ui.painter().layout_no_wrap(super::i18n::tr(label).into_owned(), bold(12.0), fg);
-    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 20.0, 22.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 22.0, 26.0), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 11u8, bg);
-    p.rect_stroke(rect, 11u8, Stroke::new(1.0, bd), StrokeKind::Inside);
-    p.galley(pos2(rect.left() + 10.0, rect.center().y - g.size().y / 2.0), g, fg);
+    p.rect_filled(rect, 13u8, bg);
+    p.rect_stroke(rect, 13u8, Stroke::new(1.0, bd), StrokeKind::Inside);
+    p.galley(pos2(rect.left() + 11.0, rect.center().y - g.size().y / 2.0), g, fg);
     resp
 }
 
@@ -328,8 +353,13 @@ pub fn bar(ui: &mut Ui, frac: f32, width: f32) {
 
 /// Slider (`input[type=range]`). Returns true when the value changed.
 pub fn slider(ui: &mut Ui, value: &mut f64, min: f64, max: f64, step: f64, width: f32) -> bool {
+    slider_ex(ui, value, min, max, step, width, false)
+}
+
+/// `rainbow` = the hue picker (`input[type=range].hue`).
+pub fn slider_ex(ui: &mut Ui, value: &mut f64, min: f64, max: f64, step: f64, width: f32, rainbow: bool) -> bool {
     let width = if width <= 0.0 { ui.available_width() } else { width };
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click_and_drag());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 16.0), Sense::click_and_drag());
     let mut changed = false;
     if resp.dragged() || resp.clicked() {
         if let Some(pos) = resp.interact_pointer_pos() {
@@ -346,9 +376,15 @@ pub fn slider(ui: &mut Ui, value: &mut f64, min: f64, max: f64, step: f64, width
     let t = ((*value - min) / (max - min)).clamp(0.0, 1.0) as f32;
     let track = Rect::from_center_size(rect.center(), vec2(rect.width(), 12.0));
     let p = ui.painter();
-    sink(p, track, 6.0, FIELD_BG);
-    let fill = Rect::from_min_size(track.min, vec2((track.width() * t).max(12.0), 12.0));
-    gradient_rrect(p, fill, 6.0, 90.0, &[(0.0, AMETHYST_DEEP), (1.0, DIAMOND)]);
+    if rainbow {
+        let stops: Vec<(f32, Color32)> = [(0.0, 0.0, 55.0), (1.0 / 6.0, 60.0, 55.0), (2.0 / 6.0, 120.0, 50.0), (3.0 / 6.0, 180.0, 50.0), (4.0 / 6.0, 240.0, 60.0), (5.0 / 6.0, 300.0, 55.0), (1.0, 360.0, 55.0)].iter().map(|(o, h, l)| (*o, super::hsl(*h, 70.0, *l, 1.0))).collect();
+        gradient_rrect(p, track, 6.0, 90.0, &stops);
+        sink_overlay(p, track, 6.0);
+    } else {
+        sink(p, track, 6.0, FIELD_BG);
+        let fill = Rect::from_min_size(track.min, vec2((track.width() * t).max(12.0), 12.0));
+        gradient_rrect(p, fill, 6.0, 90.0, &[(0.0, AMETHYST_DEEP), (1.0, DIAMOND)]);
+    }
     let kx = rect.left() + 13.0 + (rect.width() - 26.0) * t;
     let kr = Rect::from_center_size(pos2(kx, rect.center().y), Vec2::splat(26.0));
     p.add(egui::epaint::Shadow { offset: [4, 4], blur: 10, spread: 0, color: rgba(0, 0, 0, 0.55) }.as_shape(kr, 13u8));
@@ -361,11 +397,12 @@ pub fn slider(ui: &mut Ui, value: &mut f64, min: f64, max: f64, step: f64, width
 
 /// Label above a control (`label.lbl`).
 pub fn lbl(ui: &mut Ui, s: &str) {
-    ui.add_space(0.0);
+    let sp = ui.spacing().item_spacing.y;
     ui.horizontal(|ui| {
         ui.add_space(4.0);
         text_bold(ui, s, 13.0, MUTED);
     });
+    ui.add_space(8.0 - sp);
 }
 
 #[allow(dead_code)]
@@ -377,7 +414,7 @@ pub fn align_center() -> Align2 {
 /// `.dd`: sunken button that opens a glass list. `items` = (value, label). Returns true when the value changed.
 pub fn dropdown(ui: &mut Ui, id: &str, items: &[(&str, String)], value: &mut String, width: f32) -> bool {
     let width = if width <= 0.0 { ui.available_width() } else { width };
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 46.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 45.0), Sense::click());
     let cur = items.iter().find(|(v, _)| *v == value.as_str()).map(|(_, l)| l.clone()).unwrap_or_default();
     let p = ui.painter();
     sink(p, rect, 8.0, FIELD_BG);
@@ -480,13 +517,18 @@ pub fn popup_menu(ctx: &egui::Context, id: egui::Id, anchor: Rect, items: &[(&st
 // ------------------------------------------------------------------ segmented control
 /// `.seg`: a sunken strip of options, the active one raised. Returns true when the value changed.
 pub fn segmented(ui: &mut Ui, items: &[(&str, String)], value: &mut String, diamond: bool) -> bool {
+    segmented_ex(ui, items, value, diamond, false)
+}
+/// `.seg`; `full` stretches it over the available width (as a flex column child does in the web UI).
+pub fn segmented_ex(ui: &mut Ui, items: &[(&str, String)], value: &mut String, diamond: bool, full: bool) -> bool {
     let mut widths = vec![];
     for (_, label) in items {
         let g = ui.painter().layout_no_wrap(super::i18n::tr(label).into_owned(), bold(14.0), TEXT);
         widths.push(g.size().x + 36.0);
     }
     let total: f32 = widths.iter().sum::<f32>() + 4.0 * (items.len() as f32 - 1.0) + 10.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(total, 44.0), Sense::hover());
+    let total = if full { ui.available_width().max(total) } else { total };
+    let (rect, _) = ui.allocate_exact_size(vec2(total, 49.0), Sense::hover());
     sink(ui.painter(), rect, 8.0, rgba(10, 12, 28, 0.5));
     let mut x = rect.left() + 5.0;
     let mut changed = false;
@@ -523,6 +565,7 @@ pub fn panel_ex<R>(ui: &mut Ui, pad: f32, solid: bool, add: impl FnOnce(&mut Ui)
     let solid_bg = ui.painter().add(egui::Shape::Noop);
     let bg = ui.painter().add(egui::Shape::Noop);
     let width = ui.available_width();
+    let pad = pad + 1.0; // 1px border, like `.glass`
     let inner = Rect::from_min_size(ui.cursor().min + vec2(pad, pad), vec2(width - 2.0 * pad, 0.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(inner.min, vec2(inner.width(), 100000.0))).layout(egui::Layout::top_down(egui::Align::Min)));
     child.set_width(inner.width());
@@ -538,42 +581,75 @@ pub fn panel_ex<R>(ui: &mut Ui, pad: f32, solid: bool, add: impl FnOnce(&mut Ui)
     out
 }
 
-/// Modal dialog with a dimmed backdrop. Returns true when the user asked to close it (Esc / click outside).
+/// Modal dialog with a dimmed backdrop (`.overlay` + `.modal`): 520px (760 for the wide ones), padding 28, gap 18, centered.
+/// Returns true when the user asked to close it (Esc / click outside).
 pub fn modal(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut Ui)) -> bool {
     let screen = ctx.content_rect();
     let mut close = false;
     ctx.request_repaint_after(std::time::Duration::from_millis(40));
     egui::Area::new(egui::Id::new((id, "bd"))).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
         let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-        ui.painter().rect_filled(rect, 0u8, rgba(3, 4, 12, 0.62));
+        ui.painter().rect_filled(rect, 0u8, rgba(6, 7, 16, 0.55));
         if resp.clicked() {
             close = true;
         }
     });
-    let w = width.min(screen.width() - 40.0);
+    let wide = width > 600.0;
+    let w = (if wide { 760.0_f32 } else { 520.0_f32 }).min(screen.width() - 60.0);
     let x = screen.center().x - w / 2.0;
-    egui::Area::new(egui::Id::new((id, "dlg"))).order(egui::Order::Middle).fixed_pos(pos2(x, screen.top() + 46.0)).show(ctx, |ui| {
+    let hid = egui::Id::new((id, "h"));
+    let prev: Option<f32> = ctx.data(|d| d.get_temp(hid));
+    let maxh = screen.height() - 80.0;
+    let h = prev.unwrap_or(300.0).min(maxh);
+    let y = (screen.center().y - h / 2.0).max(screen.top() + 40.0);
+    egui::Area::new(egui::Id::new((id, "dlg"))).order(egui::Order::Middle).fixed_pos(pos2(x, y)).show(ctx, |ui| {
         ui.set_width(w);
-        let hid = egui::Id::new((id, "h"));
-        let prev: f32 = ctx.data(|d| d.get_temp(hid)).unwrap_or(300.0);
-        let maxh = screen.height() - 100.0;
-        egui::ScrollArea::vertical().id_salt((id, "sa")).min_scrolled_height(prev.min(maxh)).max_height(maxh).auto_shrink([false, false]).show(ui, |ui| {
+        if prev.is_none() {
+            ui.set_opacity(0.0);
+        }
+        egui::ScrollArea::vertical().id_salt((id, "sa")).min_scrolled_height(h).max_height(maxh).auto_shrink([false, true]).show(ui, |ui| {
             ui.set_width(w);
-            panel_ex(ui, 26.0, true, add);
-            ctx.data_mut(|d| d.insert_temp(hid, ui.min_rect().height() + 30.0));
+            let used = modal_panel(ui, add);
+            ctx.data_mut(|d| d.insert_temp(hid, used));
         });
     });
+    if prev.is_none() {
+        ctx.request_repaint();
+    }
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         close = true;
     }
     close
 }
 
+/// `.modal`: gradient(145deg, rgba(36,40,76,.92), rgba(20,22,44,.95)), glass border, padding 28, gap 18. Returns the height.
+fn modal_panel(ui: &mut Ui, add: impl FnOnce(&mut Ui)) -> f32 {
+    let bg = ui.painter().add(egui::Shape::Noop);
+    let width = ui.available_width();
+    let pad = 29.0;
+    let origin = ui.cursor().min;
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(origin + vec2(pad, pad), vec2(width - 2.0 * pad, 100000.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+    child.set_width(width - 2.0 * pad);
+    child.spacing_mut().item_spacing = vec2(12.0, 18.0);
+    add(&mut child);
+    let used = child.min_rect();
+    let rect = Rect::from_min_size(origin, vec2(width, used.height() + 2.0 * pad));
+    let mut shapes = vec![];
+    if let Some(g) = gradient_shape(rect, 12.0, 145.0, &[(0.0, rgba(36, 40, 76, 0.92)), (1.0, rgba(20, 22, 44, 0.95))]) {
+        shapes.push(egui::Shape::from(egui::epaint::Shadow { offset: [0, 30], blur: 60, spread: 0, color: rgba(0, 0, 0, 0.55) }.as_shape(rect.shrink(20.0).intersect(rect), 12u8)));
+        shapes.push(g);
+    }
+    shapes.push(egui::Shape::rect_stroke(rect, 12u8, Stroke::new(1.0, white(0.13)), StrokeKind::Inside));
+    ui.painter().set(bg, egui::Shape::Vec(shapes));
+    ui.allocate_rect(rect, Sense::hover());
+    rect.height()
+}
+
 /// Panel title + optional description (`.panel h2`, `.desc`).
 pub fn panel_head(ui: &mut Ui, title: &str, desc: &str) {
     h2(ui, title, 19.0);
     if !desc.is_empty() {
-        ui.add_space(-10.0);
+        ui.add_space(-6.0);
         text_wrap(ui, desc, 13.5, MUTED);
     }
 }
@@ -583,17 +659,236 @@ pub fn srow(ui: &mut Ui, first: bool, title: &str, desc: &str, control: impl FnO
     if !first {
         let y = ui.cursor().top();
         ui.painter().line_segment([pos2(ui.max_rect().left(), y), pos2(ui.max_rect().right(), y)], Stroke::new(1.0, white(0.07)));
-        ui.add_space(0.0);
+        ui.add_space(14.0);
     }
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 20.0;
         ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             ui.set_max_width((ui.available_width() - 150.0).max(200.0));
             text_bold(ui, title, 14.0, TEXT);
             if !desc.is_empty() {
-                ui.add_space(-6.0);
+                ui.add_space(2.0);
                 text_wrap(ui, desc, 13.0, MUTED);
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
     });
+}
+
+/// Colour emoji for instance icons (the 12 from the picker). egui cannot draw colour fonts, so they are bundled as SVG.
+pub fn emoji_svg(e: &str) -> Option<(&'static str, &'static [u8])> {
+    let cp: Vec<u32> = e.trim().chars().map(|c| c as u32).filter(|c| *c != 0xfe0f).collect();
+    Some(match cp.as_slice() {
+        [0x26cf] => ("26cf", include_bytes!("../../assets/emoji/26cf.svg")),
+        [0x1f5e1] => ("1f5e1", include_bytes!("../../assets/emoji/1f5e1.svg")),
+        [0x1f3f0] => ("1f3f0", include_bytes!("../../assets/emoji/1f3f0.svg")),
+        [0x1f332] => ("1f332", include_bytes!("../../assets/emoji/1f332.svg")),
+        [0x1f680] => ("1f680", include_bytes!("../../assets/emoji/1f680.svg")),
+        [0x1f52e] => ("1f52e", include_bytes!("../../assets/emoji/1f52e.svg")),
+        [0x1f9ea] => ("1f9ea", include_bytes!("../../assets/emoji/1f9ea.svg")),
+        [0x1f409] => ("1f409", include_bytes!("../../assets/emoji/1f409.svg")),
+        [0x1f3ae] => ("1f3ae", include_bytes!("../../assets/emoji/1f3ae.svg")),
+        [0x1f525] => ("1f525", include_bytes!("../../assets/emoji/1f525.svg")),
+        [0x2744] => ("2744", include_bytes!("../../assets/emoji/2744.svg")),
+        [0x1f338] => ("1f338", include_bytes!("../../assets/emoji/1f338.svg")),
+        _ => return None,
+    })
+}
+
+/// Draws an emoji of `size` px centred at `c`. Returns false when there is no bundled image for it.
+pub fn paint_emoji(ui: &Ui, c: egui::Pos2, size: f32, e: &str) -> bool {
+    let Some((name, bytes)) = emoji_svg(e) else { return false };
+    let img = Image::from_bytes(format!("bytes://glass-emoji-{name}.svg"), egui::load::Bytes::Static(bytes));
+    img.paint_at(ui, Rect::from_center_size(c, Vec2::splat(size)));
+    true
+}
+
+/// `<details class="help">`: a sunken box whose summary toggles the content.
+pub fn help_box(ui: &mut Ui, id: &str, summary: &str, add: impl FnOnce(&mut Ui)) {
+    let key = egui::Id::new(("help", id));
+    let mut open: bool = ui.ctx().data_mut(|d| d.get_temp(key)).unwrap_or(false);
+    let bg = ui.painter().add(egui::Shape::Noop);
+    let width = ui.available_width();
+    let origin = ui.cursor().min;
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(origin + vec2(16.0, 12.0), vec2(width - 32.0, 100000.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+    child.spacing_mut().item_spacing.y = 8.0;
+    let (sr, resp) = child.allocate_exact_size(vec2(width - 32.0, 21.0), Sense::click());
+    // disclosure triangle + summary
+    let c = pos2(sr.left() + 5.0, sr.center().y);
+    let col = if resp.hovered() { TEXT } else { MUTED };
+    let tri = if open { vec![pos2(c.x - 4.5, c.y - 3.0), pos2(c.x + 4.5, c.y - 3.0), pos2(c.x, c.y + 4.0)] } else { vec![pos2(c.x - 3.0, c.y - 4.5), pos2(c.x - 3.0, c.y + 4.5), pos2(c.x + 4.0, c.y)] };
+    child.painter().add(egui::Shape::convex_polygon(tri, col, Stroke::NONE));
+    let g = child.painter().layout_no_wrap(super::i18n::tr(summary).into_owned(), bold(14.0), MUTED);
+    child.painter().galley(pos2(sr.left() + 16.0, sr.center().y - g.size().y / 2.0), g, MUTED);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.clicked() {
+        open = !open;
+        ui.ctx().data_mut(|d| d.insert_temp(key, open));
+    }
+    if open {
+        child.add_space(4.0);
+        add(&mut child);
+    }
+    let used = child.min_rect();
+    let rect = Rect::from_min_size(origin, vec2(width, used.height() + 24.0));
+    ui.painter().set(bg, egui::Shape::rect_filled(rect, 10u8, rgba(10, 12, 28, 0.45)));
+    ui.allocate_rect(rect, Sense::hover());
+}
+
+
+/// `.empty.small.glass`: gem 72, title 20, text wrapped at 44ch, optional primary button. Returns true when the button was clicked.
+/// `fit` = shrink to the text (flex parent with auto margins) instead of filling up to 520px (block parent).
+pub fn empty_small(ui: &mut Ui, fit: bool, icon_name: &str, title: &str, body_text: &str, button: Option<(&str, &str)>) -> bool {
+    let total_w = ui.available_width();
+    let mut job = egui::text::LayoutJob::single_section(
+        super::i18n::tr(body_text).into_owned(),
+        egui::text::TextFormat { font_id: body(14.0), color: MUTED, line_height: Some(21.0), ..Default::default() },
+    );
+    job.wrap.max_width = 385.6;
+    job.halign = egui::Align::Center;
+    let g = ui.painter().layout_job(job);
+    let card_w = if fit { (g.size().x.max(385.6 - 6.0) + 56.0).min(520.0).max(444.0) } else { 520.0 }.min(total_w);
+    let p_h = g.size().y;
+    let h = 33.0 + 72.0 + 16.0 + 30.0 + 10.0 + p_h + 10.0 + if button.is_some() { 10.0 + 43.0 } else { 0.0 } + 33.0;
+    let (full, _) = ui.allocate_exact_size(vec2(total_w, h), Sense::hover());
+    let rect = Rect::from_center_size(full.center(), vec2(card_w, h));
+    glass(ui.painter(), rect, 12.0);
+    let gem = Rect::from_center_size(pos2(rect.center().x, rect.top() + 33.0 + 36.0), vec2(72.0, 72.0));
+    sink(ui.painter(), gem, 12.0, FIELD_BG);
+    paint_icon(ui, Rect::from_center_size(gem.center(), vec2(34.0, 34.0)), icon_name, DIAMOND);
+    let tg = ui.painter().layout_no_wrap(super::i18n::tr(title).into_owned(), heading(20.0), TEXT);
+    let ty = rect.top() + 33.0 + 72.0 + 16.0;
+    ui.painter().galley(pos2(rect.center().x - tg.size().x / 2.0, ty + (30.0 - tg.size().y) / 2.0), tg, TEXT);
+    ui.painter().galley(pos2(rect.center().x, ty + 40.0), g, MUTED);
+    let mut clicked = false;
+    if let Some((ic, label)) = button {
+        let by = ty + 40.0 + p_h + 10.0 + 10.0;
+        let bw = {
+            let g = ui.painter().layout_no_wrap(super::i18n::tr(label).into_owned(), bold(14.0), TEXT);
+            g.size().x + 36.0 + 26.0
+        };
+        let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(rect.center().x - bw / 2.0, by), vec2(bw, 43.0))));
+        clicked = btn(label).icon(ic).primary().show(&mut bui).clicked();
+    }
+    clicked
+}
+
+/// `.notice.glass`: icon 26 + text, padding 16/20, ember (or red) tint.
+pub fn notice_box(ui: &mut Ui, icon_name: &str, msg: &str, err: bool) {
+    let w = ui.available_width();
+    let tw = w - 2.0 - 40.0 - 26.0 - 16.0;
+    let mut job = egui::text::LayoutJob::single_section(
+        super::i18n::tr(msg).into_owned(),
+        egui::text::TextFormat { font_id: body(14.0), color: TEXT, line_height: Some(21.0), ..Default::default() },
+    );
+    job.wrap.max_width = tw;
+    let g = ui.painter().layout_job(job);
+    let inner = g.size().y.max(26.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(w, inner + 34.0), Sense::hover());
+    let (c, bd) = if err { ((255, 107, 134), rgba(255, 107, 134, 0.5)) } else { ((255, 161, 97), rgba(255, 161, 97, 0.4)) };
+    // the tint gradient replaces the glass background
+    gradient_rrect(ui.painter(), rect, 12.0, 145.0, &[(0.0, rgba(c.0, c.1, c.2, 0.14)), (1.0, rgba(c.0, c.1, c.2, 0.04))]);
+    ui.painter().rect_stroke(rect, 12u8, Stroke::new(1.0, bd), StrokeKind::Inside);
+    let ic = Rect::from_min_size(pos2(rect.left() + 21.0, rect.center().y - 13.0), vec2(26.0, 26.0));
+    paint_icon(ui, ic, icon_name, if err { DANGER } else { EMBER });
+    ui.painter().galley(pos2(ic.right() + 16.0, rect.center().y - g.size().y / 2.0), g, TEXT);
+}
+
+/// `.btn.icon-btn.ghost` at an explicit size (36 in list rows, 40 elsewhere).
+pub fn icon_btn(ui: &mut Ui, icon_name: &str, size: f32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, 8u8, white(0.07));
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let col = if resp.hovered() { Color32::WHITE } else { MUTED };
+    paint_icon(ui, Rect::from_center_size(rect.center(), Vec2::splat(18.0)), icon_name, col);
+    resp
+}
+
+/// `.field.mono` / `textarea.field`: monospace 12.5px, padding 13/16. `multi` = textarea.
+pub fn field_mono(ui: &mut Ui, value: &mut String, hint: &str, width: f32, h: f32, multi: bool) -> Response {
+    let width = if width <= 0.0 { ui.available_width() } else { width };
+    let (rect, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
+    let inner = Rect::from_min_max(pos2(rect.left() + 16.0, rect.top() + 2.0 + if multi { 11.0 } else { 0.0 }), pos2(rect.right() - 12.0, rect.bottom() - 2.0));
+    let id = ui.next_auto_id();
+    let focused = ui.memory(|m| m.has_focus(id));
+    sink(ui.painter(), rect, 8.0, FIELD_BG);
+    if focused {
+        ui.painter().rect_stroke(rect.expand(1.0), 9u8, Stroke::new(2.0, rgba(154, 123, 255, 0.6)), StrokeKind::Outside);
+    }
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(if multi { egui::Align::Min } else { egui::Align::Center })));
+    let font = egui::FontId::new(12.5, egui::FontFamily::Monospace);
+    let te = if multi { egui::TextEdit::multiline(value).desired_rows(3) } else { egui::TextEdit::singleline(value) }
+        .id(id)
+        .hint_text(egui::RichText::new(super::i18n::tr(hint).into_owned()).color(FAINT).font(font.clone()))
+        .font(font)
+        .text_color(TEXT)
+        .frame(egui::Frame::NONE)
+        .desired_width(inner.width());
+    child.add_sized(inner.size(), te)
+}
+
+/// `.modal .foot`: right-aligned, gap 12, margin-top 6. Buttons are added right-to-left (confirm first, Cancel last).
+pub fn modal_foot<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.add_space(6.0 - ui.spacing().item_spacing.y + ui.spacing().item_spacing.y - 0.0);
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 43.0), Sense::hover());
+    let mut r = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    r.spacing_mut().item_spacing.x = 12.0;
+    add(&mut r)
+}
+
+/// `askModal`: title, paragraphs, optional "I understand" checkbox, Cancel + confirm. Returns Some(true) = confirmed, Some(false) = dismissed.
+pub fn ask_modal(ctx: &egui::Context, id: &str, title: &str, body_paras: &[String], confirm_label: &str, danger: bool, confirm_icon: Option<&str>, extra: Option<&str>, ghost_cancel: bool) -> Option<bool> {
+    let mut result: Option<bool> = None;
+    let ack_id = egui::Id::new((id, "ack"));
+    let mut ack: bool = ctx.data(|d| d.get_temp(ack_id)).unwrap_or(false);
+    let closed = modal(ctx, id, 520.0, |ui| {
+        h2(ui, title, 24.0);
+        for p in body_paras {
+            text_wrap(ui, p.clone(), 14.0, MUTED);
+        }
+        if let Some(e) = extra {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                checkbox(ui, &mut ack);
+                text(ui, e, 14.0, TEXT);
+            });
+        }
+        modal_foot(ui, |ui| {
+            let mut b = btn(confirm_label);
+            if let Some(ic) = confirm_icon {
+                b = b.icon(ic);
+            }
+            b = if danger { b.danger() } else { b.primary() };
+            if b.enabled(extra.is_none() || ack).show(ui).clicked() {
+                result = Some(true);
+            }
+            let mut c = btn("Cancel");
+            if ghost_cancel {
+                c = c.ghost();
+            }
+            if c.show(ui).clicked() {
+                result = Some(false);
+            }
+        });
+    });
+    ctx.data_mut(|d| d.insert_temp(ack_id, ack));
+    if result.is_some() {
+        ctx.data_mut(|d| d.remove::<bool>(ack_id));
+    }
+    if closed && result.is_none() {
+        result = Some(false);
+    }
+    result
+}
+
+/// the inset shadow of `sink()` without a fill (for gradient tracks)
+fn sink_overlay(p: &egui::Painter, rect: Rect, r: f32) {
+    let inner = p.with_clip_rect(rect);
+    let _ = r;
+    inner.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)), 0u8, rgba(0, 0, 0, 0.25));
 }

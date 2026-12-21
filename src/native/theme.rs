@@ -245,13 +245,96 @@ pub fn glass_shape(rect: Rect, r: f32) -> Shape {
     Shape::Vec(v)
 }
 
-/// Window background: base colour, two radial washes and three slowly drifting blobs.
+/// Linear-falloff elliptical gradient (CSS `radial-gradient(rx ry at c, color 0%, transparent stop)`).
+pub fn ellipse_wash(p: &Painter, center: Pos2, rx: f32, ry: f32, color: Color32) {
+    let rings = 24usize;
+    let seg = 48usize;
+    let mut mesh = Mesh::default();
+    mesh.vertices.push(Vertex { pos: center, uv: egui::epaint::WHITE_UV, color });
+    for ring in 1..=rings {
+        let t = ring as f32 / rings as f32;
+        let f = 1.0 - t;
+        let col = Color32::from_rgba_premultiplied((color.r() as f32 * f) as u8, (color.g() as f32 * f) as u8, (color.b() as f32 * f) as u8, (color.a() as f32 * f) as u8);
+        for i in 0..seg {
+            let a = i as f32 / seg as f32 * std::f32::consts::TAU;
+            mesh.vertices.push(Vertex { pos: pos2(center.x + rx * t * a.cos(), center.y + ry * t * a.sin()), uv: egui::epaint::WHITE_UV, color: col });
+        }
+    }
+    let s = seg as u32;
+    for i in 0..s {
+        mesh.indices.extend_from_slice(&[0, 1 + i, 1 + (i + 1) % s]);
+    }
+    for ring in 1..rings as u32 {
+        let base = 1 + (ring - 1) * s;
+        let next = base + s;
+        for i in 0..s {
+            let (a, b) = (base + i, base + (i + 1) % s);
+            let (c, d) = (next + i, next + (i + 1) % s);
+            mesh.indices.extend_from_slice(&[a, b, c, b, d, c]);
+        }
+    }
+    p.add(Shape::mesh(mesh));
+}
+
+/// A disc of radius `r` blurred with a gaussian of sigma `sig` (CSS `filter: blur()`), at `opacity`.
+fn blob(p: &Painter, c: Pos2, r: f32, sig: f32, color: Color32, opacity: f32) {
+    fn phi(x: f32) -> f32 {
+        // normal CDF (Abramowitz-Stegun)
+        let t = 1.0 / (1.0 + 0.2316419 * x.abs());
+        let d = 0.3989423 * (-x * x / 2.0).exp();
+        let p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+        if x > 0.0 { 1.0 - p } else { p }
+    }
+    let outer = r + 2.8 * sig;
+    let rings = 26usize;
+    let seg = 40usize;
+    let mut mesh = Mesh::default();
+    let col_at = |d: f32| {
+        let a = phi((r - d) / sig) * opacity;
+        Color32::from_rgba_premultiplied((color.r() as f32 * a) as u8, (color.g() as f32 * a) as u8, (color.b() as f32 * a) as u8, (255.0 * a) as u8)
+    };
+    mesh.vertices.push(Vertex { pos: c, uv: egui::epaint::WHITE_UV, color: col_at(0.0) });
+    for ring in 1..=rings {
+        let d = outer * ring as f32 / rings as f32;
+        let col = if ring == rings { Color32::TRANSPARENT } else { col_at(d) };
+        for i in 0..seg {
+            let a = i as f32 / seg as f32 * std::f32::consts::TAU;
+            mesh.vertices.push(Vertex { pos: pos2(c.x + d * a.cos(), c.y + d * a.sin()), uv: egui::epaint::WHITE_UV, color: col });
+        }
+    }
+    let s = seg as u32;
+    for i in 0..s {
+        mesh.indices.extend_from_slice(&[0, 1 + i, 1 + (i + 1) % s]);
+    }
+    for ring in 1..rings as u32 {
+        let base = 1 + (ring - 1) * s;
+        let next = base + s;
+        for i in 0..s {
+            let (a, b) = (base + i, base + (i + 1) % s);
+            let (cc, dd) = (next + i, next + (i + 1) % s);
+            mesh.indices.extend_from_slice(&[a, b, cc, b, dd, cc]);
+        }
+    }
+    p.add(Shape::mesh(mesh));
+}
+
+/// Window background, a port of the CSS one: base colour, two elliptical washes and three drifting blurred blobs.
 pub fn background(p: &Painter, rect: Rect, t: f32) {
+    let (w, h) = (rect.width(), rect.height());
     p.rect_filled(rect, 0.0, SLATE0);
-    glow(p, pos2(rect.left() + rect.width() * 0.12, rect.top() - 40.0), 820.0, rgba(0x1c, 0x21, 0x50, 0.9));
-    glow(p, pos2(rect.right(), rect.bottom() + 40.0), 760.0, rgba(0x0f, 0x3a, 0x44, 0.9));
-    let drift = |period: f32, phase: f32| ((t / period + phase) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
-    glow(p, pos2(rect.left() + 120.0 + 260.0 * drift(42.0, 0.0), rect.top() + 80.0 + 190.0 * drift(42.0, 0.0)), 380.0, rgba(0x6a, 0x4c, 0xf2, 0.42));
-    glow(p, pos2(rect.right() - 80.0 - 300.0 * drift(52.0, 0.3), rect.bottom() - 60.0 - 120.0 * drift(52.0, 0.3)), 360.0, rgba(0x14, 0xb8, 0xa6, 0.26));
-    glow(p, pos2(rect.left() + rect.width() * 0.74 - 220.0 * drift(60.0, 0.6), rect.top() - 10.0 + 160.0 * drift(60.0, 0.6)), 260.0, rgba(0xff, 0x8a, 0x4c, 0.15));
+    ellipse_wash(p, pos2(rect.left() + w * 0.12, rect.top() - h * 0.08), 900.0 * 0.62, 600.0 * 0.62, rgba(0x1c, 0x21, 0x50, 1.0));
+    ellipse_wash(p, pos2(rect.right(), rect.top() + h * 1.10), 800.0 * 0.60, 520.0 * 0.60, rgba(0x0f, 0x3a, 0x44, 1.0));
+    // CSS: `ease-in-out infinite alternate`
+    let prog = |period: f32| {
+        let x = (t / period) % 2.0;
+        let x = if x > 1.0 { 2.0 - x } else { x };
+        x * x * (3.0 - 2.0 * x)
+    };
+    let lerp = |a: f32, b: f32, k: f32| a + (b - a) * k;
+    let k = prog(42.0);
+    blob(p, pos2(rect.left() - 140.0 + 260.0 + 260.0 * k, rect.top() - 180.0 + 260.0 + 190.0 * k), 260.0 * lerp(1.0, 1.15, k), 95.0, rgba(0x6a, 0x4c, 0xf2, 1.0), 0.5);
+    let k = prog(52.0);
+    blob(p, pos2(rect.right() + 160.0 - 240.0 - 300.0 * k, rect.bottom() + 200.0 - 240.0 - 120.0 * k), 240.0 * lerp(1.0, 0.9, k), 95.0, rgba(0x14, 0xb8, 0xa6, 1.0), 0.3);
+    let k = prog(60.0);
+    blob(p, pos2(rect.left() + w * 0.74 - 170.0 - 220.0 * k, rect.top() - 170.0 + 170.0 + 160.0 * k), 170.0 * lerp(1.0, 1.2, k), 95.0, rgba(0xff, 0x8a, 0x4c, 1.0), 0.17);
 }
