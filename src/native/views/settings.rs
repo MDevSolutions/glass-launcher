@@ -175,11 +175,13 @@ fn account(app: &mut GlassApp, ui: &mut Ui) {
                         app.sh.call("acct", "auth:logout", Value::Null);
                     }
                 } else if btn("Sign in with Microsoft").primary().show(ui).clicked() {
-                    app.sh.call("acct", "auth:microsoft", Value::Null);
+                    app.views.ms = Some(super::saves::GhFlow { busy: true, status: "Contacting Microsoft…".into(), ..Default::default() });
+                    app.sh.call("ms_start", "auth:deviceStart", Value::Null);
                 }
             });
         });
     });
+    ms_card(app, ui);
     panel(ui, 22.0, |ui| {
         panel_head(ui, "Offline nicks", "Save several nicks and switch between them with one click. The menu under the avatar in the left rail works the same way.");
         account_body(app, ui, false);
@@ -318,4 +320,128 @@ pub fn path_box(ui: &mut Ui, path: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y + 24.0), Sense::hover());
     sink(ui.painter(), rect, 7.0, FIELD_BG);
     ui.painter().galley(pos2(rect.left() + 14.0, rect.top() + 12.0), g, Color32::WHITE);
+}
+
+// ------------------------------------------------------------------ Microsoft sign-in (device code)
+use std::time::{Duration, Instant};
+
+pub fn ms_on_reply(app: &mut GlassApp, key: &str, v: &Value) {
+    let ok = v["ok"].as_bool() == Some(true);
+    let err = v["error"].as_str().unwrap_or("").to_string();
+    let mut done = false;
+    if let Some(f) = app.views.ms.as_mut() {
+        f.busy = false;
+        match key {
+            "ms_start" => {
+                if ok {
+                    let d = &v["data"];
+                    f.user_code = s(d, "userCode").to_string();
+                    f.uri = s(d, "verificationUri").to_string();
+                    f.device_code = s(d, "deviceCode").to_string();
+                    f.interval = d["interval"].as_f64().unwrap_or(5.0).max(2.0);
+                    f.deadline = Some(Instant::now() + Duration::from_secs(d["expiresIn"].as_u64().unwrap_or(900)));
+                    f.next_poll = Some(Instant::now() + Duration::from_secs_f64(f.interval));
+                    f.status = "Waiting for you to sign in on the Microsoft page…".into();
+                } else {
+                    f.failed = true;
+                    f.status = err;
+                }
+            }
+            _ => {
+                if !ok {
+                    f.failed = true;
+                    f.status = err;
+                } else {
+                    let d = &v["data"];
+                    match s(d, "status") {
+                        "ok" => {
+                            if d["config"].is_object() {
+                                app.sh.config = d["config"].clone();
+                            }
+                            done = true;
+                        }
+                        "slow_down" => {
+                            f.interval = d["interval"].as_f64().unwrap_or(f.interval + 5.0);
+                            f.next_poll = Some(Instant::now() + Duration::from_secs_f64(f.interval));
+                        }
+                        "expired" => {
+                            f.failed = true;
+                            f.status = "The code expired. Start again.".into();
+                        }
+                        "denied" => {
+                            f.failed = true;
+                            f.status = "Sign-in was cancelled.".into();
+                        }
+                        _ => f.next_poll = Some(Instant::now() + Duration::from_secs_f64(f.interval)),
+                    }
+                }
+            }
+        }
+    }
+    if done {
+        app.views.ms = None;
+        app.sh.toast("Signed in with Microsoft.", "ok");
+    }
+}
+
+pub fn ms_tick(app: &mut GlassApp, ctx: &egui::Context) {
+    let mut poll: Option<String> = None;
+    if let Some(f) = app.views.ms.as_mut() {
+        if !f.failed && !f.busy {
+            if f.deadline.map(|d| Instant::now() > d).unwrap_or(false) {
+                f.failed = true;
+                f.status = "The code expired. Start again.".into();
+            } else if f.next_poll.map(|t| Instant::now() >= t).unwrap_or(false) && !f.device_code.is_empty() {
+                f.busy = true;
+                poll = Some(f.device_code.clone());
+            }
+        }
+        ctx.request_repaint_after(Duration::from_millis(500));
+    }
+    if let Some(dc) = poll {
+        app.sh.call("ms_poll", "auth:devicePoll", json!({"deviceCode": dc}));
+    }
+}
+
+fn ms_card(app: &mut GlassApp, ui: &mut Ui) {
+    let Some(f) = app.views.ms.clone() else { return };
+    panel(ui, 22.0, |ui| {
+        h2(ui, "Sign in with Microsoft", 19.0);
+        if f.user_code.is_empty() && !f.failed {
+            text(ui, "Contacting Microsoft…", 13.5, MUTED);
+        } else if f.user_code.is_empty() {
+            text_wrap(ui, f.status.clone(), 13.5, Color32::from_rgb(0xff, 0x9f, 0xb0));
+        } else {
+            text_wrap(ui, "1. Click “Open Microsoft” – the code below is copied for you.\n2. Enter the code on the Microsoft page and sign in with the account that owns Minecraft.\n3. Come back here – the launcher continues by itself.", 13.5, MUTED);
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
+            sink(ui.painter(), rect, 12.0, FIELD_BG);
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, &f.user_code, egui::FontId::new(30.0, egui::FontFamily::Monospace), DIAMOND);
+            let remaining = f.deadline.map(|d| d.saturating_duration_since(Instant::now()).as_secs()).unwrap_or(0);
+            if f.failed {
+                text_wrap(ui, f.status.clone(), 13.0, Color32::from_rgb(0xff, 0x9f, 0xb0));
+            } else {
+                text(ui, f.status.clone(), 13.0, MUTED);
+                text(ui, format!("The code is valid for {}:{:02}", remaining / 60, remaining % 60), 12.0, FAINT);
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            if !f.user_code.is_empty() {
+                if btn("Copy code").icon("copy").show(ui).clicked() {
+                    ui.ctx().copy_text(f.user_code.clone());
+                    app.sh.toast("Code copied.", "ok");
+                }
+                if btn("Open Microsoft").icon("external").primary().show(ui).clicked() {
+                    ui.ctx().copy_text(f.user_code.clone());
+                    app.sh.call("noop", "shell:external", json!({"url": f.uri}));
+                }
+            }
+            if f.failed && btn("Try again").icon("refresh").show(ui).clicked() {
+                app.views.ms = Some(super::saves::GhFlow { busy: true, status: "Contacting Microsoft…".into(), ..Default::default() });
+                app.sh.call("ms_start", "auth:deviceStart", Value::Null);
+            }
+            if btn(if f.failed { "Close" } else { "Cancel" }).ghost().show(ui).clicked() {
+                app.views.ms = None;
+            }
+        });
+    });
 }

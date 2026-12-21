@@ -1036,6 +1036,26 @@ impl App {
                 linfo!("Signed in as {}.", s.name);
                 Ok(json!({"name": s.name, "config": self.public_config()}))
             }
+            "auth:deviceStart" => auth::device_start(&self.quick_ctx()).await,
+            "auth:devicePoll" => {
+                let ctx = self.quick_ctx();
+                match auth::device_poll(&ctx, s_of(arg, "deviceCode").trim()).await? {
+                    auth::DevicePoll::Pending => Ok(json!({"status": "pending"})),
+                    auth::DevicePoll::SlowDown => Ok(json!({"status": "slow_down", "interval": 10})),
+                    auth::DevicePoll::Expired => Ok(json!({"status": "expired"})),
+                    auth::DevicePoll::Denied => Ok(json!({"status": "denied"})),
+                    auth::DevicePoll::Done(s) => {
+                        let (name, uuid, seal) = (s.name.clone(), s.uuid.clone(), auth::seal(&s.refresh_token));
+                        self.store.update_config(|c| {
+                            c.account = crate::store::Account { kind: "microsoft".into(), name: name.clone(), uuid: Some(uuid.clone()) };
+                            c.ms_profile = c.account.clone();
+                            c.ms_session = seal;
+                        })?;
+                        linfo!("Signed in as {}.", s.name);
+                        Ok(json!({"status": "ok", "name": s.name, "config": self.public_config()}))
+                    }
+                }
+            }
             "auth:offline" => {
                 let name = auth::clean_offline_name(&s_of(arg, "name"))?;
                 self.store.update_config(|c| {

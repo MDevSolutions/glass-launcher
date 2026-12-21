@@ -52,6 +52,7 @@ pub struct ViewState {
     pub modals: modals::ModalState,
     pub inst: instance::InstState,
     pub extra: extra_modals::Extra,
+    pub ms: Option<saves::GhFlow>,
     pub game_since: Option<std::time::Instant>,
 }
 
@@ -65,6 +66,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui, main: Rect) {
     settings::flush_cfg(app, false);
     dispatch_replies(app);
     saves::tick(app, ui.ctx());
+    settings::ms_tick(app, ui.ctx());
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         ui.set_width(ui.available_width());
         match app.view.clone() {
@@ -133,6 +135,7 @@ fn dispatch_replies(app: &mut GlassApp) {
                     format!("You have the latest version ({}).", v["data"]["current"].as_str().unwrap_or("?"))
                 };
             }
+            k if k.starts_with("ms_") => settings::ms_on_reply(app, k, &v),
             k if k.starts_with("xm_") => extra_modals::on_reply(app, k, &v),
             k if k.starts_with("ins_") => instance::on_reply(app, k, &v),
             k if k.starts_with("mod_") => modals::on_reply(app, k, &v),

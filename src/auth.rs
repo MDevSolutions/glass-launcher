@@ -198,3 +198,50 @@ mod dpapi {
         }
     }
 }
+
+/// Device-code sign-in (no embedded browser): step 1 returns the code the user types on microsoft.com/link.
+pub async fn device_start(ctx: &Ctx) -> Result<Value> {
+    let url = ctx.ep.ms_token.replace("oauth20_token.srf", "oauth20_connect.srf");
+    let r = ctx.http.post_form(ctx, &url, &[("client_id", CLIENT_ID), ("scope", SCOPE), ("response_type", "device_code")]).await?;
+    let (device, user) = (r["device_code"].as_str().unwrap_or(""), r["user_code"].as_str().unwrap_or(""));
+    if device.is_empty() || user.is_empty() {
+        return Err(Error::msg(format!("Microsoft returned an incomplete response to the sign-in request ({}).", r["error_description"].as_str().unwrap_or("no details"))));
+    }
+    Ok(json!({
+        "deviceCode": device,
+        "userCode": user,
+        "verificationUri": r["verification_uri"].as_str().unwrap_or("https://www.microsoft.com/link"),
+        "expiresIn": r["expires_in"].as_u64().unwrap_or(900).clamp(60, 1800),
+        "interval": r["interval"].as_u64().unwrap_or(5).clamp(3, 60),
+    }))
+}
+
+/// Step 2: `Ok(None)` while pending, `Ok(Some(session))` when the user approved.
+pub async fn device_poll(ctx: &Ctx, device_code: &str) -> Result<DevicePoll> {
+    let r = match ctx.http.post_form(ctx, &ctx.ep.ms_token, &[("client_id", CLIENT_ID), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"), ("device_code", device_code)]).await {
+        Ok(v) => v,
+        // "authorization_pending" and friends come back as HTTP 400 with a JSON body
+        Err(Error::Http { body, .. }) => serde_json::from_str::<Value>(&body).map_err(|_| Error::msg("Microsoft returned an unexpected response."))?,
+        Err(e) => return Err(e),
+    };
+    if let Some(e) = r["error"].as_str() {
+        return Ok(match e {
+            "authorization_pending" => DevicePoll::Pending,
+            "slow_down" => DevicePoll::SlowDown,
+            "expired_token" | "bad_verification_code" => DevicePoll::Expired,
+            "authorization_declined" | "access_denied" => DevicePoll::Denied,
+            other => return Err(Error::msg(format!("Microsoft sign-in failed: {other} {}", r["error_description"].as_str().unwrap_or("")))),
+        });
+    }
+    let access = r["access_token"].as_str().ok_or_else(|| Error::msg("Microsoft returned no access token."))?;
+    let refresh = r["refresh_token"].as_str().unwrap_or("").to_string();
+    Ok(DevicePoll::Done(minecraft_from_ms_token(ctx, access, refresh).await?))
+}
+
+pub enum DevicePoll {
+    Pending,
+    SlowDown,
+    Expired,
+    Denied,
+    Done(McSession),
+}
