@@ -16,6 +16,7 @@ mod instance;
 mod game;
 mod library;
 mod modals;
+mod pack_updates;
 mod placeholder;
 mod saves;
 mod servers;
@@ -52,6 +53,7 @@ pub struct ViewState {
     pub modals: modals::ModalState,
     pub inst: instance::InstState,
     pub extra: extra_modals::Extra,
+    pub pu: pack_updates::PuState,
     pub ms: Option<saves::GhFlow>,
     pub game_since: Option<std::time::Instant>,
 }
@@ -84,6 +86,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui, main: Rect) {
     });
     modals::show(app, ui.ctx());
     extra_modals::show(app, ui.ctx());
+    pack_updates::show(app, ui.ctx());
     game::dock(app, ui.ctx());
 }
 
@@ -136,6 +139,7 @@ fn dispatch_replies(app: &mut GlassApp) {
                 };
             }
             k if k.starts_with("ms_") => settings::ms_on_reply(app, k, &v),
+            k if k.starts_with("pu_") => pack_updates::on_reply(app, k, &v),
             k if k.starts_with("xm_") => extra_modals::on_reply(app, k, &v),
             k if k.starts_with("ins_") => instance::on_reply(app, k, &v),
             k if k.starts_with("mod_") => modals::on_reply(app, k, &v),

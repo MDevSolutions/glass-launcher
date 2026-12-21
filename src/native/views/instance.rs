@@ -34,6 +34,7 @@ pub struct InstState {
     pub mods: HashMap<String, Vec<Value>>,
     pub snaps: HashMap<String, Vec<Value>>,
     pub shots: HashMap<String, Vec<Value>>,
+    pub thumbs: HashMap<String, Option<std::sync::Arc<[u8]>>>,
     pub sel: std::collections::HashSet<String>,
     pub settings: Option<InstSettings>,
     pub snap_reason: String,
@@ -56,6 +57,12 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
         }
         "ins_shots" => {
             app.views.inst.shots.insert(id, if ok { v["data"].as_array().cloned().unwrap_or_default() } else { vec![] });
+        }
+        "ins_thumb" => {
+            // id = "<instance>|<file>"
+            use base64::Engine;
+            let bytes = v["data"].as_str().and_then(|d| d.split_once(',')).and_then(|(_, b)| base64::engine::general_purpose::STANDARD.decode(b).ok());
+            app.views.inst.thumbs.insert(id, bytes.map(|b| b.into()));
         }
         "ins_reload" => {
             // after a mutation: refresh everything shown
@@ -217,12 +224,19 @@ fn content(app: &mut GlassApp, ui: &mut Ui, inst: &Value, kind: &str) {
         _ => ("resource packs", "resourcepacks", "Add resource packs"),
     };
     let mut browse = false;
+    if kind == "mod" {
+        super::pack_updates::ensure_banner(app, &id);
+        super::pack_updates::banner(app, ui, &id);
+    }
     ui.horizontal(|ui| {
-        let w = ui.available_width() - 330.0;
+        let w = ui.available_width() - if kind == "mod" && !all.is_empty() { 440.0 } else { 330.0 };
         if !all.is_empty() {
             field_ex(ui, &mut app.views.inst.filter, "Filter list…", w, false, Some("search"));
         } else {
             ui.add_space(w);
+        }
+        if kind == "mod" && !all.is_empty() && btn("Updates").icon("arrow-up").show(ui).clicked() {
+            super::pack_updates::open_mods(app, inst);
         }
         if btn("Folder").icon("folder").show(ui).clicked() {
             app.sh.call("noop", "instance:folder", json!({"id": id, "sub": sub}));
@@ -453,10 +467,45 @@ fn screens(app: &mut GlassApp, ui: &mut Ui, inst: &Value) {
             });
         }
         Some(l) => {
-            for sc in l.iter().take(200) {
-                let name = if s(sc, "name").is_empty() { s(sc, "fileName") } else { s(sc, "name") };
-                panel(ui, 12.0, |ui| text(ui, name.to_string(), 13.5, TEXT));
-                ui.add_space(-6.0);
+            let avail = ui.available_width();
+            let cols = ((avail + 12.0) / 232.0).floor().max(1.0) as usize;
+            let cw = (avail - 12.0 * (cols as f32 - 1.0)) / cols as f32;
+            let ch = cw * 0.58;
+            let mut open: Option<String> = None;
+            for row in l.iter().take(200).collect::<Vec<_>>().chunks(cols) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    for sc in row {
+                        let name = s(sc, "name").to_string();
+                        let (rect, resp) = ui.allocate_exact_size(vec2(cw, ch + 26.0), Sense::click());
+                        let img = Rect::from_min_size(rect.min, vec2(cw, ch));
+                        ui.painter().rect_filled(img, 10u8, white(0.05));
+                        let tk = format!("{id}|{name}");
+                        match app.views.inst.thumbs.get(&tk) {
+                            Some(Some(b)) => {
+                                let src = egui::ImageSource::Bytes { uri: format!("bytes://shot/{tk}").into(), bytes: egui::load::Bytes::Shared(b.clone()) };
+                                egui::Image::new(src).corner_radius(10).fit_to_exact_size(img.size()).paint_at(ui, img);
+                            }
+                            Some(None) => {
+                                paint_icon(ui, Rect::from_center_size(img.center(), vec2(24.0, 24.0)), "image", FAINT);
+                            }
+                            None => {
+                                app.views.inst.thumbs.insert(tk.clone(), None);
+                                app.sh.call(&format!("ins_thumb:{tk}"), "screens:thumb", json!({"id": id, "name": name}));
+                            }
+                        }
+                        let when = sc["mtime"].as_i64().unwrap_or(0);
+                        let g = ui.painter().layout_no_wrap(chrono::DateTime::from_timestamp_millis(when).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default(), bold(12.0), MUTED);
+                        ui.painter().galley(pos2(rect.left() + 2.0, img.bottom() + 6.0), g, MUTED);
+                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            open = Some(name);
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+            }
+            if let Some(n) = open {
+                app.sh.call("noop", "screens:open", json!({"id": id, "name": n}));
             }
         }
     }

@@ -42,6 +42,16 @@ pub struct SavesState {
     pub msg: String,
     pub pat_form: bool,
     pub flow: Option<GhFlow>,
+    pub dlg: Option<Dlg>,
+}
+
+#[derive(Clone)]
+pub enum Dlg {
+    Conflict(Row),
+    Replace(Row, bool),
+    Force(Row),
+    Delete(Row),
+    Pick(Row, String),
 }
 
 fn nf(v: &Value, k: &str) -> f64 {
@@ -371,7 +381,8 @@ fn flow_card(app: &mut GlassApp, ui: &mut Ui, _oauth: bool) {
 }
 
 // ------------------------------------------------------------------ the Saves page
-struct Row {
+#[derive(Clone)]
+pub struct Row {
     key: String,
     name: String,
     inst_id: String,
@@ -388,6 +399,8 @@ struct Row {
     device: String,
     last_synced: f64,
     bad: bool,
+    rfiles: u64,
+    meta_mc: String,
 }
 
 fn rows(app: &GlassApp) -> Vec<Row> {
@@ -410,6 +423,8 @@ fn rows(app: &GlassApp) -> Vec<Row> {
             device: s(&w["remoteMeta"]["device"], "name").into(),
             last_synced: nf(w, "lastSynced"),
             bad: b(w, "bad"),
+            rfiles: nf(w, "remoteFiles") as u64,
+            meta_mc: s(&w["remoteMeta"], "mc").into(),
         }).collect();
     }
     st.local.iter().map(|w| Row {
@@ -429,10 +444,13 @@ fn rows(app: &GlassApp) -> Vec<Row> {
         device: String::new(),
         last_synced: nf(w, "lastSynced"),
         bad: false,
+        rfiles: 0,
+        meta_mc: String::new(),
     }).collect()
 }
 
 pub fn show(app: &mut GlassApp, ui: &mut Ui) {
+    dialogs(app, ui.ctx());
     let con = connected(app);
     if !app.views.sv.started {
         app.views.sv.started = true;
@@ -549,6 +567,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
         }
     }
     let mut ops: Vec<(String, Value)> = Vec::new();
+    let mut dlg: Option<Dlg> = None;
     for (name, mut list) in groups {
         list.sort_by_key(|r| order(&r.state));
         ui.horizontal(|ui| {
@@ -561,7 +580,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
                 "push" => ("up", format!("{} changed {} ({}) to upload", r.push_files, plural(r.push_files as i64, "file", "files"), fmt_bytes(r.push_bytes)), "Upload"),
                 "pull" => ("down", format!("Newer version from {}{} · {} {} ({})", if r.device.is_empty() { "the cloud" } else { &r.device }, "", r.pull_files, plural(r.pull_files as i64, "file", "files"), fmt_bytes(r.pull_bytes)), "Download"),
                 "remote_only" => ("down", format!("Only in the cloud · {}", fmt_bytes(r.rsize)), "Download"),
-                "conflict" => ("conflict", "Changed on both computers – resolve this in the web interface for now".into(), ""),
+                "conflict" => ("conflict", "Changed on both computers – choose which version to keep".into(), "Resolve"),
                 "synced" => ("ok", if r.last_synced > 0.0 { "Up to date".into() } else { "Up to date".to_string() }, ""),
                 _ => ("none", format!("{} · {} {}", fmt_bytes(r.lsize), r.lfiles, plural(r.lfiles as i64, "file", "files")), ""),
             };
@@ -583,17 +602,34 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
                 let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(br).layout(egui::Layout::right_to_left(egui::Align::Center)));
                 let clicked = btn(label).icon(icon_name).small().primary().show(&mut bui).clicked();
                 if clicked {
-                    if dir == "up" {
-                        ops.push(("sync:push".into(), json!({"keys": [r.key], "force": []})));
+                    if dir == "conflict" {
+                        dlg = Some(Dlg::Conflict(r.clone()));
+                    } else if dir == "up" {
+                        if r.push_bytes.max(r.lsize) > 1.0e9 {
+                            dlg = Some(Dlg::Force(r.clone()));
+                        } else {
+                            ops.push(("sync:push".into(), json!({"keys": [r.key], "force": []})));
+                        }
                     } else if !r.inst_id.is_empty() {
                         ops.push(("sync:pull".into(), json!({"key": r.key, "instId": r.inst_id, "mode": "replace", "confirmOverwrite": false, "allowVersionMismatch": false})));
                     } else {
-                        app.sh.toast("Choose an instance for this world in the web interface first.", "warn");
+                        let first = app.sh.instances.first().map(|i| s(i, "id").to_string()).unwrap_or_default();
+                        dlg = Some(Dlg::Pick(r.clone(), first));
                     }
+                }
+            }
+            if r.rfiles > 0 && !blocked {
+                let dr = Rect::from_min_size(pos2(rect.right() - if label.is_empty() { 44.0 } else { 172.0 }, rect.center().y - 16.0), vec2(32.0, 32.0));
+                let mut dui = ui.new_child(egui::UiBuilder::new().max_rect(dr));
+                if btn("").icon("trash").ghost().small().show(&mut dui).on_hover_text(crate::native::i18n::tr("Delete from cloud")).clicked() {
+                    dlg = Some(Dlg::Delete(r.clone()));
                 }
             }
             ui.add_space(6.0);
         }
+    }
+    if dlg.is_some() {
+        app.views.sv.dlg = dlg;
     }
     for (ch, arg) in ops {
         app.sh.call("sv_op", &ch, arg);
@@ -602,3 +638,159 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
 
 #[allow(dead_code)]
 fn unused(_: Color32) {}
+
+
+fn dialogs(app: &mut GlassApp, ctx: &egui::Context) {
+    let Some(d) = app.views.sv.dlg.take() else { return };
+    let mut next: Option<Option<Dlg>> = None; // Some(None) = close
+    let mut ops: Vec<(String, Value)> = Vec::new();
+    let mut keep = true;
+    match &d {
+        Dlg::Conflict(r) => {
+            let closed = modal(ctx, "sv_conflict", 600.0, |ui| {
+                h2(ui, &format!("Conflict: {}", r.name), 20.0);
+                text_wrap(ui, "This world was changed both on this computer and in the cloud (or it is unclear which version is newer). The launcher never merges two versions of a world automatically – choose what to keep. No option deletes data without a backup.", 13.5, MUTED);
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        text_bold(ui, "This computer", 14.0, TEXT);
+                        text(ui, format!("{} {} · {}", r.lfiles, plural(r.lfiles as i64, "file", "files"), fmt_bytes(r.lsize)), 13.0, MUTED);
+                    });
+                    ui.add_space(40.0);
+                    ui.vertical(|ui| {
+                        text_bold(ui, "GitHub", 14.0, TEXT);
+                        text(ui, format!("{} {} · {}", r.rfiles, plural(r.rfiles as i64, "file", "files"), fmt_bytes(r.rsize)), 13.0, MUTED);
+                        if !r.device.is_empty() {
+                            text(ui, format!("From the computer “{}”", r.device), 12.5, FAINT);
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                if btn("Keep both versions").icon("copy").primary().show(ui).clicked() {
+                    ops.push(("sync:pull".into(), json!({"key": r.key, "instId": r.inst_id, "mode": "copy", "confirmOverwrite": false, "allowVersionMismatch": false})));
+                    next = Some(None);
+                }
+                text_wrap(ui, format!("I will download the cloud version as a separate world “{} (GitHub …)”. Your local one stays untouched. You then decide which one to upload.", r.name), 12.5, FAINT);
+                ui.add_space(6.0);
+                if btn("Use the cloud version").icon("arrow-down").show(ui).clicked() {
+                    next = Some(Some(Dlg::Replace(r.clone(), false)));
+                }
+                text_wrap(ui, "The local version is backed up and replaced with the GitHub version.", 12.5, FAINT);
+                ui.add_space(6.0);
+                if btn("Use the version from this computer").icon("arrow-up").show(ui).clicked() {
+                    next = Some(Some(Dlg::Force(r.clone())));
+                }
+                text_wrap(ui, "I will upload it to GitHub as a new commit. The cloud version stays in the repository history (it can be recovered).", 12.5, FAINT);
+                ui.add_space(8.0);
+                if btn("Close").ghost().show(ui).clicked() {
+                    next = Some(None);
+                }
+            });
+            if closed {
+                keep = false;
+            }
+        }
+        Dlg::Replace(r, ack) => {
+            let mismatch = !r.meta_mc.is_empty() && !r.inst_mc.is_empty() && r.meta_mc != r.inst_mc;
+            let mut ack = *ack;
+            let closed = modal(ctx, "sv_replace", 480.0, |ui| {
+                h2(ui, "Replace the local world?", 20.0);
+                text_wrap(ui, format!("The local version of “{}” will be backed up ({}) and the GitHub version downloaded in its place.", r.name, fmt_bytes(r.lsize)), 13.5, MUTED);
+                if mismatch {
+                    text_wrap(ui, format!("The world was saved in Minecraft {}, but the instance is {}.", r.meta_mc, r.inst_mc), 13.0, EMBER);
+                    ui.horizontal(|ui| {
+                        checkbox(ui, &mut ack);
+                        text(ui, "I understand the risk of a version mismatch", 13.0, TEXT);
+                    });
+                }
+                ui.horizontal(|ui| {
+                    let go = btn("Replace").danger().show(ui);
+                    if go.clicked() && (!mismatch || ack) {
+                        ops.push(("sync:pull".into(), json!({"key": r.key, "instId": r.inst_id, "mode": "replace", "confirmOverwrite": true, "allowVersionMismatch": mismatch})));
+                        next = Some(None);
+                    }
+                    if btn("Cancel").ghost().show(ui).clicked() {
+                        next = Some(None);
+                    }
+                });
+            });
+            if closed {
+                keep = false;
+            } else if next.is_none() {
+                next = Some(Some(Dlg::Replace(r.clone(), ack)));
+            }
+        }
+        Dlg::Force(r) => {
+            let closed = modal(ctx, "sv_force", 480.0, |ui| {
+                h2(ui, "Upload this version?", 20.0);
+                text_wrap(ui, format!("“{}” ({}) will be uploaded to GitHub. It can take a while, and GitHub limits repository sizes. Older cloud versions stay in the repository history.", r.name, fmt_bytes(r.lsize.max(r.push_bytes))), 13.5, MUTED);
+                ui.horizontal(|ui| {
+                    if btn("Upload").icon("arrow-up").primary().show(ui).clicked() {
+                        let force = if r.state == "conflict" { json!([r.key]) } else { json!([]) };
+                        ops.push(("sync:push".into(), json!({"keys": [r.key], "force": force})));
+                        next = Some(None);
+                    }
+                    if btn("Cancel").ghost().show(ui).clicked() {
+                        next = Some(None);
+                    }
+                });
+            });
+            if closed {
+                keep = false;
+            }
+        }
+        Dlg::Delete(r) => {
+            let closed = modal(ctx, "sv_delete", 480.0, |ui| {
+                h2(ui, "Delete from cloud?", 20.0);
+                text_wrap(ui, format!("“{}” will be removed from the GitHub repository (it stays in its history). The local world is not touched.", r.name), 13.5, MUTED);
+                ui.horizontal(|ui| {
+                    if btn("Delete").danger().show(ui).clicked() {
+                        ops.push(("sync:deleteRemote".into(), json!({"key": r.key})));
+                        next = Some(None);
+                    }
+                    if btn("Cancel").ghost().show(ui).clicked() {
+                        next = Some(None);
+                    }
+                });
+            });
+            if closed {
+                keep = false;
+            }
+        }
+        Dlg::Pick(r, sel) => {
+            let items: Vec<(String, String)> = app.sh.instances.iter().map(|i| (s(i, "id").to_string(), s(i, "name").to_string())).collect();
+            let mut sel = sel.clone();
+            let closed = modal(ctx, "sv_pick", 480.0, |ui| {
+                h2(ui, "Choose an instance", 20.0);
+                text_wrap(ui, format!("Where should “{}” be downloaded to?", r.name), 13.5, MUTED);
+                let its: Vec<(&str, String)> = items.iter().map(|(i, n)| (i.as_str(), n.clone())).collect();
+                dropdown(ui, "sv_pick_dd", &its, &mut sel, 380.0);
+                ui.horizontal(|ui| {
+                    if btn("Download").icon("arrow-down").primary().show(ui).clicked() && !sel.is_empty() {
+                        ops.push(("sync:pull".into(), json!({"key": r.key, "instId": sel, "mode": "replace", "confirmOverwrite": false, "allowVersionMismatch": false})));
+                        next = Some(None);
+                    }
+                    if btn("Cancel").ghost().show(ui).clicked() {
+                        next = Some(None);
+                    }
+                });
+            });
+            if closed {
+                keep = false;
+            } else if next.is_none() {
+                next = Some(Some(Dlg::Pick(r.clone(), sel)));
+            }
+        }
+    }
+    match next {
+        Some(n) => app.views.sv.dlg = n,
+        None => {
+            if keep {
+                app.views.sv.dlg = Some(d);
+            }
+        }
+    }
+    for (ch, arg) in ops {
+        app.sh.call("sv_op", &ch, arg);
+    }
+}
