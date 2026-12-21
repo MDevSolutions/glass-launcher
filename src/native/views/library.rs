@@ -291,7 +291,7 @@ fn stats_layout(ui: &Ui, stats: &[Stat], max_w: f32) -> (Vec<(f32, f32, f32)>, f
     let (mut x, mut y) = (0.0f32, 0.0f32);
     let row_h = 20.0;
     for st in stats {
-        let g = ui.painter().layout_no_wrap(st.text.clone(), bold(12.5), st.color);
+        let g = ui.painter().layout_no_wrap(crate::native::i18n::tr(&st.text).into_owned(), bold(12.5), st.color);
         let w = g.size().x + if st.icon.is_some() { 20.0 } else { 0.0 };
         if x > 0.0 && x + w > max_w {
             x = 0.0;
@@ -384,7 +384,7 @@ fn tile(app: &mut GlassApp, ui: &mut Ui, rect: Rect, inst: &Value) {
             paint_icon(ui, Rect::from_center_size(pos2(x0 + 7.0, cy), vec2(14.0, 14.0)), ic, if st.color == MUTED { FAINT } else { st.color });
             x0 += 20.0;
         }
-        let g = ui.painter().layout_no_wrap(st.text.clone(), bold(12.5), st.color);
+        let g = ui.painter().layout_no_wrap(crate::native::i18n::tr(&st.text).into_owned(), bold(12.5), st.color);
         ui.painter().galley(pos2(x0, cy - g.size().y / 2.0), g, st.color);
     }
     // play / stop

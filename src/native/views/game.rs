@@ -56,7 +56,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
         _ => ("Checking and preparing files…", false),
     };
     let col = if ok { OK } else { DIAMOND };
-    let g = ui.painter().layout_no_wrap(pill.to_string(), bold(12.5), col);
+    let g = ui.painter().layout_no_wrap(crate::native::i18n::tr(pill).into_owned(), bold(12.5), col);
     let pr = Rect::from_min_size(pos2(x, rect.top() + 18.0), vec2(g.size().x + 34.0, 26.0));
     ui.painter().rect_filled(pr, 13u8, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 28));
     ui.painter().circle_filled(pos2(pr.left() + 13.0, pr.center().y), 4.0, col);
@@ -69,10 +69,10 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
     let acc = s(&app.sh.config["account"], "name");
     chip(&mut cr, if acc.is_empty() { "Player" } else { acc }, ChipKind::Plain);
     // timer + actions
-    let t = if running { elapsed(app.views.game_since.map(|i| i.elapsed().as_secs()).unwrap_or(0)) } else { "Start".to_string() };
+    let t = if running { elapsed(app.views.game_since.map(|i| i.elapsed().as_secs()).unwrap_or(0)) } else { crate::native::i18n::tr("Start").into_owned() };
     let g = ui.painter().layout_no_wrap(t, heading(24.0), TEXT);
     ui.painter().galley(pos2(rect.right() - 24.0 - g.size().x, rect.top() + 18.0), g, TEXT);
-    let g = ui.painter().layout_no_wrap(if running { "time since launch" } else { "preparing the game" }.to_string(), bold(12.0), FAINT);
+    let g = ui.painter().layout_no_wrap(crate::native::i18n::tr(if running { "time since launch" } else { "preparing the game" }).into_owned(), bold(12.0), FAINT);
     ui.painter().galley(pos2(rect.right() - 24.0 - g.size().x, rect.top() + 48.0), g, FAINT);
     let mut ar = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(rect.right() - 420.0, rect.bottom() - 52.0), vec2(396.0, 40.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
     if btn("Game folder").icon("folder").show(&mut ar).clicked() {
@@ -123,10 +123,10 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
         } else {
             ui_circle(&lui, dot, c, active);
         }
-        let g = lui.painter().layout_no_wrap(t.to_string(), bold(14.0), if done || active { TEXT } else { MUTED });
+        let g = lui.painter().layout_no_wrap(crate::native::i18n::tr(t).into_owned(), bold(14.0), if done || active { TEXT } else { MUTED });
         lui.painter().galley(pos2(r.left() + 32.0, r.top() + 2.0), g, TEXT);
         if !sub.is_empty() {
-            let gg = lui.painter().layout(sub.clone(), bold(12.0), FAINT, r.width() - 36.0);
+            let gg = lui.painter().layout(crate::native::i18n::tr(sub).into_owned(), bold(12.0), FAINT, r.width() - 36.0);
             lui.painter().galley(pos2(r.left() + 32.0, r.top() + 22.0), gg, FAINT);
         }
     }

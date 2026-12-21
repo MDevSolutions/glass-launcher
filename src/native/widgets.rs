@@ -37,20 +37,25 @@ pub fn icon(ui: &mut Ui, name: &str, size: f32, color: Color32) -> Response {
 }
 
 // ------------------------------------------------------------------ text helpers
+fn tr_s(s: impl Into<String>) -> String {
+    let s: String = s.into();
+    super::i18n::tr(&s).into_owned()
+}
+
 pub fn text(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color32) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(s).font(body(size)).color(color)).selectable(false))
+    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(body(size)).color(color)).selectable(false))
 }
 pub fn text_bold(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color32) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(s).font(bold(size)).color(color)).selectable(false))
+    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(bold(size)).color(color)).selectable(false))
 }
 pub fn text_wrap(ui: &mut Ui, s: impl Into<String>, size: f32, color: Color32) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(s).font(body(size)).color(color)).selectable(false).wrap())
+    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(body(size)).color(color)).selectable(false).wrap())
 }
 pub fn h1(ui: &mut Ui, s: impl Into<String>) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(s).font(heading(34.0)).color(TEXT)).selectable(false))
+    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(heading(34.0)).color(TEXT)).selectable(false))
 }
 pub fn h2(ui: &mut Ui, s: impl Into<String>, size: f32) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(s).font(heading(size)).color(TEXT)).selectable(false))
+    ui.add(egui::Label::new(egui::RichText::new(tr_s(s)).font(heading(size)).color(TEXT)).selectable(false))
 }
 
 // ------------------------------------------------------------------ buttons
@@ -119,7 +124,7 @@ impl<'a> Btn<'a> {
             Size::Big => (26.0, 15.0, 15.5, 9.0, 18.0),
             Size::Small => (13.0, 8.0, 13.0, 7.0, 16.0),
         };
-        let galley = ui.painter().layout_no_wrap(self.label.to_string(), bold(font_size), TEXT);
+        let galley = ui.painter().layout_no_wrap(super::i18n::tr(self.label).into_owned(), bold(font_size), TEXT);
         let gap = 8.0;
         let has_text = !self.label.is_empty();
         let mut w = galley.size().x + 2.0 * pad_x;
@@ -189,7 +194,7 @@ impl<'a> Btn<'a> {
             x += icon_size + if has_text { gap } else { 0.0 };
         }
         if has_text {
-            let g = ui.painter().layout_no_wrap(self.label.to_string(), bold(font_size), fg);
+            let g = ui.painter().layout_no_wrap(super::i18n::tr(self.label).into_owned(), bold(font_size), fg);
             ui.painter().galley(pos2(x, cy - g.size().y / 2.0), g, fg);
         }
         if self.enabled && resp.hovered() {
@@ -231,7 +236,7 @@ pub fn field_ex(ui: &mut Ui, value: &mut String, hint: &str, width: f32, passwor
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let te = egui::TextEdit::singleline(value)
         .id(id)
-        .hint_text(egui::RichText::new(hint).color(FAINT).font(body(14.5)))
+        .hint_text(egui::RichText::new(super::i18n::tr(hint).into_owned()).color(FAINT).font(body(14.5)))
         .font(bold(14.5))
         .text_color(TEXT)
         .frame(egui::Frame::NONE)
@@ -298,7 +303,7 @@ pub fn chip(ui: &mut Ui, label: &str, kind: ChipKind) -> Response {
         ChipKind::Diamond => (Color32::from_rgb(0xa8, 0xf5, 0xea), rgba(77, 227, 208, 0.12), rgba(77, 227, 208, 0.28)),
         ChipKind::Warn => (Color32::from_rgb(0xff, 0xd0, 0xad), rgba(255, 161, 97, 0.14), rgba(255, 161, 97, 0.32)),
     };
-    let g = ui.painter().layout_no_wrap(label.to_string(), bold(12.0), fg);
+    let g = ui.painter().layout_no_wrap(super::i18n::tr(label).into_owned(), bold(12.0), fg);
     let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 20.0, 22.0), Sense::hover());
     let p = ui.painter();
     p.rect_filled(rect, 11u8, bg);
@@ -376,7 +381,7 @@ pub fn dropdown(ui: &mut Ui, id: &str, items: &[(&str, String)], value: &mut Str
     let cur = items.iter().find(|(v, _)| *v == value.as_str()).map(|(_, l)| l.clone()).unwrap_or_default();
     let p = ui.painter();
     sink(p, rect, 8.0, FIELD_BG);
-    let g = p.layout_no_wrap(cur, bold(14.5), TEXT);
+    let g = p.layout_no_wrap(super::i18n::tr(&cur).into_owned(), bold(14.5), TEXT);
     p.with_clip_rect(Rect::from_min_max(rect.min, pos2(rect.right() - 40.0, rect.bottom()))).galley(pos2(rect.left() + 16.0, rect.center().y - g.size().y / 2.0), g, TEXT);
     let c = pos2(rect.right() - 21.0, rect.center().y - 2.0);
     let st = Stroke::new(2.0, MUTED);
@@ -407,7 +412,7 @@ pub fn dropdown(ui: &mut Ui, id: &str, items: &[(&str, String)], value: &mut Str
                     } else if resp.hovered() {
                         ui.painter().rect_filled(r, 7u8, white(0.08));
                     }
-                    let g = ui.painter().layout_no_wrap(label.clone(), body(14.0), TEXT);
+                    let g = ui.painter().layout_no_wrap(super::i18n::tr(label).into_owned(), body(14.0), TEXT);
                     ui.painter().galley(pos2(r.left() + 12.0, r.center().y - g.size().y / 2.0), g, TEXT);
                     if resp.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -457,7 +462,7 @@ pub fn popup_menu(ctx: &egui::Context, id: egui::Id, anchor: Rect, items: &[(&st
                 }
                 let col = if *danger { Color32::from_rgb(0xff, 0xa0, 0xb3) } else { TEXT };
                 paint_icon(ui, Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), Vec2::splat(18.0)), ic, if *danger { col } else { MUTED });
-                let g = ui.painter().layout_no_wrap(label.clone(), bold(14.0), col);
+                let g = ui.painter().layout_no_wrap(super::i18n::tr(label).into_owned(), bold(14.0), col);
                 ui.painter().galley(pos2(r.left() + 40.0, r.center().y - g.size().y / 2.0), g, col);
                 if resp.clicked() {
                     clicked = Some(i);
@@ -477,7 +482,7 @@ pub fn popup_menu(ctx: &egui::Context, id: egui::Id, anchor: Rect, items: &[(&st
 pub fn segmented(ui: &mut Ui, items: &[(&str, String)], value: &mut String, diamond: bool) -> bool {
     let mut widths = vec![];
     for (_, label) in items {
-        let g = ui.painter().layout_no_wrap(label.clone(), bold(14.0), TEXT);
+        let g = ui.painter().layout_no_wrap(super::i18n::tr(label).into_owned(), bold(14.0), TEXT);
         widths.push(g.size().x + 36.0);
     }
     let total: f32 = widths.iter().sum::<f32>() + 4.0 * (items.len() as f32 - 1.0) + 10.0;
@@ -494,7 +499,7 @@ pub fn segmented(ui: &mut Ui, items: &[(&str, String)], value: &mut String, diam
             gradient_rrect(ui.painter(), r, 7.0, 145.0, &[(0.0, Color32::from_rgb(0x23, 0x28, 0x52)), (1.0, Color32::from_rgb(0x1a, 0x1e, 0x3d))]);
         }
         let col = if on { if diamond { DIAMOND } else { Color32::WHITE } } else if resp.hovered() { Color32::WHITE } else { MUTED };
-        let g = ui.painter().layout_no_wrap(label.clone(), bold(14.0), col);
+        let g = ui.painter().layout_no_wrap(super::i18n::tr(label).into_owned(), bold(14.0), col);
         ui.painter().galley(pos2(r.center().x - g.size().x / 2.0, r.center().y - g.size().y / 2.0), g, col);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

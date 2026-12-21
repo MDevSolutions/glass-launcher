@@ -131,7 +131,7 @@ fn head(app: &mut GlassApp, ui: &mut Ui, inst: &Value) {
     chip(&mut cr, origin_label(s(inst, "origin")), ChipKind::Plain);
     let played = n(inst, "playSeconds");
     let line = format!("{}{}", rel_time(n(inst, "lastPlayed")), if played > 0 { format!(" · {}h {}m played in total", played / 3600, played % 3600 / 60) } else { String::new() });
-    let g = ui.painter().layout_no_wrap(line, bold(12.5), FAINT);
+    let g = ui.painter().layout_no_wrap(crate::native::i18n::tr(&line).into_owned(), bold(12.5), FAINT);
     ui.painter().galley(pos2(x, rect.bottom() - 26.0), g, FAINT);
     let running = app.sh.running.as_deref() == Some(id.as_str());
     let busy = app.sh.running.is_some() || app.sh.launching.is_some();
@@ -178,7 +178,7 @@ fn tabs(app: &mut GlassApp, ui: &mut Ui, inst: &Value) {
         for (k, label, c) in tabs {
             let on = app.views.inst.tab == k;
             let text_ = if c > 0 { format!("{label}  {c}") } else { label.to_string() };
-            let g = ui.painter().layout_no_wrap(text_, bold(14.0), if on { Color32::WHITE } else { MUTED });
+            let g = ui.painter().layout_no_wrap(crate::native::i18n::tr(&text_).into_owned(), bold(14.0), if on { Color32::WHITE } else { MUTED });
             let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 32.0, 38.0), Sense::click());
             if on {
                 gradient_rrect(ui.painter(), r, 10.0, 135.0, &[(0.0, rgba(0x7a, 0x5c, 0xff, 0.45)), (1.0, rgba(0x4d, 0xe3, 0xd0, 0.25))]);

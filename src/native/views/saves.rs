@@ -576,7 +576,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
             let g1 = ui.painter().layout_no_wrap(r.name.clone(), bold(14.5), TEXT);
             ui.painter().galley(pos2(ib.right() + 14.0, rect.top() + 11.0), g1, TEXT);
             let line2 = if r.bad { "The cloud contains files with unsafe names – download blocked.".to_string() } else { text_s };
-            let g2 = ui.painter().layout_no_wrap(format!("{}{}{}", sub, if sub.is_empty() { "" } else { " · " }, line2), bold(12.5), MUTED);
+            let g2 = ui.painter().layout_no_wrap(crate::native::i18n::tr(&format!("{}{}{}", sub, if sub.is_empty() { "" } else { " · " }, line2)).into_owned(), bold(12.5), MUTED);
             ui.painter().galley(pos2(ib.right() + 14.0, rect.top() + 34.0), g2, MUTED);
             if !label.is_empty() && !r.bad && !blocked {
                 let br = Rect::from_min_size(pos2(rect.right() - 130.0, rect.center().y - 18.0), vec2(116.0, 36.0));

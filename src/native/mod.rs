@@ -1,6 +1,7 @@
 //! Native (egui) user interface. The whole interface is Rust; the only web engine left is the hidden Chromium
 //! network adapter. Everything here talks to the same `App::handle` channels the web interface used.
 pub mod icons_data;
+pub mod i18n;
 pub mod theme;
 pub mod views;
 pub mod widgets;
@@ -121,7 +122,7 @@ pub struct Shared {
 
 impl Shared {
     pub fn toast(&mut self, text: impl Into<String>, kind: &str) {
-        self.toasts.push(Toast { text: text.into(), kind: kind.into(), born: Instant::now() });
+        self.toasts.push(Toast { text: i18n::tr(&text.into()).into_owned(), kind: kind.into(), born: Instant::now() });
         while self.toasts.len() > 4 {
             self.toasts.remove(0);
         }
@@ -297,6 +298,7 @@ impl GlassApp {
                 },
             }
         }
+        i18n::set_polish(self.sh.lang_pl());
         if let Some(v) = self.sh.goto.take() {
             self.view = v;
         }

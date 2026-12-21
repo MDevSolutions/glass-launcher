@@ -61,7 +61,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
         }
         let col = if on { DIAMOND } else if resp.hovered() { Color32::WHITE } else { MUTED };
         paint_icon(ui, Rect::from_center_size(pos2(r.left() + 14.0 + 9.5, r.center().y), vec2(19.0, 19.0)), ic, col);
-        let g = ui.painter().layout_no_wrap(label.to_string(), bold(14.0), col);
+        let g = ui.painter().layout_no_wrap(crate::native::i18n::tr(label).into_owned(), bold(14.0), col);
         ui.painter().galley(pos2(r.left() + 14.0 + 19.0 + 12.0, r.center().y - g.size().y / 2.0), g, col);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
