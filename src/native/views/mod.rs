@@ -12,6 +12,7 @@ mod common;
 mod console;
 mod discover;
 mod instance;
+mod game;
 mod library;
 mod modals;
 mod placeholder;
@@ -49,6 +50,7 @@ pub struct ViewState {
     pub disc: discover::DiscState,
     pub modals: modals::ModalState,
     pub inst: instance::InstState,
+    pub game_since: Option<std::time::Instant>,
 }
 
 impl ViewState {
@@ -71,11 +73,13 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui, main: Rect) {
             View::Servers => servers::show(app, ui),
             View::Discover => discover::show(app, ui),
             View::Instance(id) => instance::show(app, ui, &id),
+            View::Game => game::show(app, ui),
             other => placeholder::show(app, ui, &other),
         }
         ui.add_space(130.0);
     });
     modals::show(app, ui.ctx());
+    game::dock(app, ui.ctx());
 }
 
 pub fn page_head(ui: &mut Ui, title: &str, sub: &str, right: impl FnOnce(&mut Ui)) {
