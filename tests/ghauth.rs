@@ -73,10 +73,12 @@ async fn device_flow() {
     let (_d, c, store) = ctx(&base);
 
     // not configured → clear message, nothing sent
-    assert!(!ghauth::available());
-    let e = ghauth::start(&c).await.unwrap_err();
-    assert!(e.to_string().contains("not set up"), "{e}");
-    assert!(st.lock().unwrap().forms.is_empty());
+    if ghauth::CLIENT_ID.is_empty() {
+        assert!(!ghauth::available());
+        let e = ghauth::start(&c).await.unwrap_err();
+        assert!(e.to_string().contains("not set up"), "{e}");
+        assert!(st.lock().unwrap().forms.is_empty());
+    }
 
     std::env::set_var("GLASS_GITHUB_CLIENT_ID", "Iv1.testclient");
     assert!(ghauth::available());

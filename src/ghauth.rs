@@ -10,7 +10,7 @@ use crate::net::Body;
 use crate::store::Store;
 
 /// Client ID of the launcher's GitHub OAuth App (public by design, it is not a secret). Empty = not configured.
-pub const CLIENT_ID: &str = "";
+pub const CLIENT_ID: &str = "Ov23liICSEaEUMHPDc9A";
 /// Needed to create / write a PRIVATE repository on the user's account.
 pub const SCOPE: &str = "repo";
 
