@@ -34,3 +34,4 @@ pub mod paths;
 pub mod store;
 pub mod verify;
 pub mod zipx;
+pub mod native;

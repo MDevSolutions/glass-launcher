@@ -338,6 +338,14 @@ fn main() {
     }
 
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio");
+    // native (egui) interface: `--native` or GLASS_UI=native
+    if std::env::args().any(|a| a == "--native") || std::env::var("GLASS_UI").as_deref() == Ok("native") {
+        if let Err(e) = glass_launcher::native::run(paths.clone(), rt) {
+            crash_log(&format!("native interface: {e}"));
+            error_box("Glass Launcher", &e);
+        }
+        return;
+    }
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy: EventLoopProxy<UserEvent> = event_loop.create_proxy();
 
