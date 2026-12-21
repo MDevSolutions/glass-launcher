@@ -400,3 +400,36 @@ pub fn has_visible_window(pid: u32) -> bool {
         false
     }
 }
+
+/// Asks the game to quit like a normal window close (WM_CLOSE to its visible windows), so Minecraft saves the world and
+/// exits cleanly. Returns true if at least one window was asked. Windows only.
+pub fn request_close(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{HWND, LPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE};
+        struct St {
+            pid: u32,
+            sent: bool,
+        }
+        unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> i32 {
+            let st = &mut *(lparam as *mut St);
+            let mut p = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut p);
+            if p == st.pid && IsWindowVisible(hwnd) != 0 && PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0 {
+                st.sent = true;
+            }
+            1
+        }
+        let mut st = St { pid, sent: false };
+        unsafe {
+            EnumWindows(Some(cb), &mut st as *mut St as LPARAM);
+        }
+        st.sent
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        false
+    }
+}

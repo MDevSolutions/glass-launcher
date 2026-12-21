@@ -522,7 +522,23 @@ impl App {
                 let pid = self.inner.lock().unwrap().game.as_ref().map(|g| g.1);
                 if let Some(pid) = pid {
                     self.inner.lock().unwrap().stopped = true;
-                    crate::proc::kill_tree(pid);
+                    // Normal quit first (the game saves the world and exits with code 0); force-kill only if it does not react.
+                    if launch::request_close(pid) {
+                        linfo!("Asked the game to close (it saves the world first)…");
+                        let app = self.clone();
+                        tokio::spawn(async move {
+                            for _ in 0..40 {
+                                tokio::time::sleep(Duration::from_millis(500)).await;
+                                if app.inner.lock().unwrap().game.as_ref().map(|g| g.1 != pid).unwrap_or(true) {
+                                    return;
+                                }
+                            }
+                            lwarn!("The game did not close in 20 s – forcing it to quit.");
+                            crate::proc::kill_tree(pid);
+                        });
+                    } else {
+                        crate::proc::kill_tree(pid);
+                    }
                 }
                 Ok(json!(true))
             }
