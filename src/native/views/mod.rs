@@ -9,8 +9,11 @@ use super::widgets::*;
 use super::{GlassApp, View};
 
 mod common;
+mod console;
 mod library;
 mod placeholder;
+mod saves;
+mod settings;
 
 pub use common::*;
 
@@ -25,6 +28,19 @@ pub struct ViewState {
     pub open_import: bool,
     pub confirm_delete: Option<String>,
     pub pending_menu: Option<(usize, String)>,
+    pub log_level: String,
+    pub log_q: String,
+    pub log_wrap: bool,
+    pub cfg_pending: serde_json::Map<String, Value>,
+    pub cfg_last: Option<std::time::Instant>,
+    pub new_nick: String,
+    pub acct_err: String,
+    pub cf_key: String,
+    pub cf_key_loaded: bool,
+    pub cf_show: bool,
+    pub storage: Option<Value>,
+    pub upd_msg: String,
+    pub sv: saves::SavesState,
 }
 
 impl ViewState {
@@ -34,10 +50,16 @@ impl ViewState {
 
 pub fn show(app: &mut GlassApp, ui: &mut Ui, main: Rect) {
     let _ = main;
+    settings::flush_cfg(app, false);
+    dispatch_replies(app);
+    saves::tick(app, ui.ctx());
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         ui.set_width(ui.available_width());
         match app.view.clone() {
             View::Library => library::show(app, ui),
+            View::Console => console::show(app, ui),
+            View::Settings => settings::show(app, ui),
+            View::Saves => saves::show(app, ui),
             other => placeholder::show(app, ui, &other),
         }
         ui.add_space(130.0);
@@ -62,4 +84,39 @@ pub fn page_head(ui: &mut Ui, title: &str, sub: &str, right: impl FnOnce(&mut Ui
 #[allow(dead_code)]
 fn _unused(_: egui::Pos2, _: egui::Vec2) {
     let _ = (pos2(0.0, 0.0), vec2(0.0, 0.0));
+}
+
+/// Routes replies of one-off backend calls to the view that asked for them.
+fn dispatch_replies(app: &mut GlassApp) {
+    while let Some((key, v)) = app.sh.replies.pop_front() {
+        let ok = v["ok"].as_bool() == Some(true);
+        let err = v["error"].as_str().unwrap_or("").to_string();
+        match key.as_str() {
+            "acct" => {
+                if ok {
+                    if v["data"].get("account").is_some() {
+                        app.sh.config = v["data"].clone();
+                    }
+                } else {
+                    app.views.acct_err = err;
+                }
+            }
+            "storage" => app.views.storage = ok.then(|| v["data"].clone()),
+            "upd" => {
+                app.views.upd_msg = if !ok {
+                    err
+                } else if v["data"]["available"].as_bool() == Some(true) {
+                    format!("Version {} is available.", v["data"]["latest"].as_str().unwrap_or("?"))
+                } else {
+                    format!("You have the latest version ({}).", v["data"]["current"].as_str().unwrap_or("?"))
+                };
+            }
+            k if k.starts_with("sv_") || k.starts_with("gh_") => saves::on_reply(app, k, &v),
+            _ => {
+                if !ok && key != "noop" && !err.is_empty() {
+                    app.sh.toast(err, "error");
+                }
+            }
+        }
+    }
 }

@@ -471,3 +471,85 @@ pub fn popup_menu(ctx: &egui::Context, id: egui::Id, anchor: Rect, items: &[(&st
     }
     clicked
 }
+
+// ------------------------------------------------------------------ segmented control
+/// `.seg`: a sunken strip of options, the active one raised. Returns true when the value changed.
+pub fn segmented(ui: &mut Ui, items: &[(&str, String)], value: &mut String, diamond: bool) -> bool {
+    let mut widths = vec![];
+    for (_, label) in items {
+        let g = ui.painter().layout_no_wrap(label.clone(), bold(14.0), TEXT);
+        widths.push(g.size().x + 36.0);
+    }
+    let total: f32 = widths.iter().sum::<f32>() + 4.0 * (items.len() as f32 - 1.0) + 10.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(total, 44.0), Sense::hover());
+    sink(ui.painter(), rect, 8.0, rgba(10, 12, 28, 0.5));
+    let mut x = rect.left() + 5.0;
+    let mut changed = false;
+    for ((v, label), w) in items.iter().zip(widths) {
+        let r = Rect::from_min_size(pos2(x, rect.top() + 5.0), vec2(w, rect.height() - 10.0));
+        let resp = ui.interact(r, ui.id().with(("seg", *v)), Sense::click());
+        let on = *v == value.as_str();
+        if on {
+            raise(ui.painter(), r, 7.0, true);
+            gradient_rrect(ui.painter(), r, 7.0, 145.0, &[(0.0, Color32::from_rgb(0x23, 0x28, 0x52)), (1.0, Color32::from_rgb(0x1a, 0x1e, 0x3d))]);
+        }
+        let col = if on { if diamond { DIAMOND } else { Color32::WHITE } } else if resp.hovered() { Color32::WHITE } else { MUTED };
+        let g = ui.painter().layout_no_wrap(label.clone(), bold(14.0), col);
+        ui.painter().galley(pos2(r.center().x - g.size().x / 2.0, r.center().y - g.size().y / 2.0), g, col);
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() && !on {
+            *value = v.to_string();
+            changed = true;
+        }
+        x += w + 4.0;
+    }
+    changed
+}
+
+// ------------------------------------------------------------------ panel (.panel.glass)
+/// A glass panel whose size follows its content. `pad` is the inner padding.
+pub fn panel<R>(ui: &mut Ui, pad: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let bg = ui.painter().add(egui::Shape::Noop);
+    let width = ui.available_width();
+    let inner = Rect::from_min_size(ui.cursor().min + vec2(pad, pad), vec2(width - 2.0 * pad, 0.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(inner.min, vec2(inner.width(), 100000.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+    child.set_width(inner.width());
+    child.spacing_mut().item_spacing.y = 16.0;
+    let out = add(&mut child);
+    let used = child.min_rect();
+    let rect = Rect::from_min_size(pos2(ui.cursor().left(), ui.cursor().top()), vec2(width, used.height() + 2.0 * pad));
+    ui.painter().set(bg, glass_shape(rect, 12.0));
+    ui.allocate_rect(rect, Sense::hover());
+    out
+}
+
+/// Panel title + optional description (`.panel h2`, `.desc`).
+pub fn panel_head(ui: &mut Ui, title: &str, desc: &str) {
+    h2(ui, title, 19.0);
+    if !desc.is_empty() {
+        ui.add_space(-10.0);
+        text_wrap(ui, desc, 13.5, MUTED);
+    }
+}
+
+/// Setting row: title + description on the left, control on the right (`.srow`).
+pub fn srow(ui: &mut Ui, first: bool, title: &str, desc: &str, control: impl FnOnce(&mut Ui)) {
+    if !first {
+        let y = ui.cursor().top();
+        ui.painter().line_segment([pos2(ui.max_rect().left(), y), pos2(ui.max_rect().right(), y)], Stroke::new(1.0, white(0.07)));
+        ui.add_space(0.0);
+    }
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.set_max_width((ui.available_width() - 150.0).max(200.0));
+            text_bold(ui, title, 14.0, TEXT);
+            if !desc.is_empty() {
+                ui.add_space(-6.0);
+                text_wrap(ui, desc, 13.0, MUTED);
+            }
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+    });
+}

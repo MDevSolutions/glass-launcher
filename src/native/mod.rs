@@ -208,7 +208,16 @@ impl GlassApp {
             t0: Instant::now(),
             loaded: false,
         };
-        GlassApp { sh, rx, view: View::Library, views: views::ViewState::default(), maximized: false }
+        let start = match std::env::var("GLASS_VIEW").as_deref() {
+            Ok("console") => View::Console,
+            Ok("settings") => View::Settings,
+            Ok("servers") => View::Servers,
+            Ok("saves") => View::Saves,
+            Ok("discover") => View::Discover,
+            Ok("game") => View::Game,
+            _ => View::Library,
+        };
+        GlassApp { sh, rx, view: start, views: views::ViewState::default(), maximized: false }
     }
 
     fn pump(&mut self, ctx: &egui::Context) {

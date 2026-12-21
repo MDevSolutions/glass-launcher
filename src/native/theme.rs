@@ -50,6 +50,11 @@ pub fn install_fonts(ctx: &egui::Context) {
     prop.insert(0, "Manrope-Medium".into());
     fonts.families.insert(FontFamily::Name("ManropeBold".into()), vec!["Manrope-Bold".into(), "ManropeExt-Bold".into(), "Manrope-Medium".into()]);
     fonts.families.insert(FontFamily::Name("Bricolage".into()), vec!["Bricolage-Bold".into(), "BricolageExt-Bold".into(), "Manrope-Bold".into()]);
+    // check marks, arrows and other symbols the text fonts do not carry (subset of DejaVu Sans, free licence)
+    add(&mut fonts, "Symbols", include_bytes!("../../assets/fonts/Symbols.ttf"));
+    for fam in [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name("ManropeBold".into()), FontFamily::Name("Bricolage".into())] {
+        fonts.families.entry(fam).or_default().push("Symbols".into());
+    }
     ctx.set_fonts(fonts);
 }
 
@@ -106,8 +111,14 @@ pub fn rounded_outline(rect: Rect, r: f32, seg: usize) -> Vec<Pos2> {
 
 /// Linear gradient over a rounded rectangle. `angle_deg` follows CSS (180 = top→bottom, 90 = left→right, 145 = diagonal).
 pub fn gradient_rrect(p: &Painter, rect: Rect, r: f32, angle_deg: f32, stops: &[(f32, Color32)]) {
+    if let Some(s) = gradient_shape(rect, r, angle_deg, stops) {
+        p.add(s);
+    }
+}
+
+pub fn gradient_shape(rect: Rect, r: f32, angle_deg: f32, stops: &[(f32, Color32)]) -> Option<Shape> {
     if rect.width() < 1.0 || rect.height() < 1.0 {
-        return;
+        return None;
     }
     let a = angle_deg.to_radians();
     let dir = vec2(a.sin(), -a.cos());
@@ -137,7 +148,7 @@ pub fn gradient_rrect(p: &Painter, rect: Rect, r: f32, angle_deg: f32, stops: &[
     for i in 0..n {
         mesh.indices.extend_from_slice(&[0, 1 + i, 1 + (i + 1) % n]);
     }
-    p.add(Shape::mesh(mesh));
+    Some(Shape::mesh(mesh))
 }
 
 /// Soft radial glow (used for the background blobs).
@@ -219,11 +230,19 @@ pub fn sink(p: &Painter, rect: Rect, r: f32, fill: Color32) {
 
 /// `.glass` panel: translucent gradient, 1px border, soft drop shadow and a top highlight.
 pub fn glass(p: &Painter, rect: Rect, r: f32) {
-    p.add(Shadow { offset: [0, 18], blur: 34, spread: 0, color: rgba(0, 0, 0, 0.5) }.as_shape(rect.shrink(20.0).intersect(rect), r.round() as u8));
-    gradient_rrect(p, rect, r, 145.0, &[(0.0, white(0.085)), (1.0, white(0.028))]);
-    p.rect_stroke(rect, r.round() as u8, Stroke::new(1.0, white(0.13)), StrokeKind::Inside);
+    p.add(glass_shape(rect, r));
+}
+
+/// The glass panel as one shape, so it can be reserved (`Shape::Noop`) before the content size is known.
+pub fn glass_shape(rect: Rect, r: f32) -> Shape {
+    let mut v = vec![Shape::from(Shadow { offset: [0, 18], blur: 34, spread: 0, color: rgba(0, 0, 0, 0.5) }.as_shape(rect.shrink(20.0).intersect(rect), r.round() as u8))];
+    if let Some(g) = gradient_shape(rect, r, 145.0, &[(0.0, white(0.085)), (1.0, white(0.028))]) {
+        v.push(g);
+    }
+    v.push(Shape::rect_stroke(rect, r.round() as u8, Stroke::new(1.0, white(0.13)), StrokeKind::Inside));
     let hl = Rect::from_min_max(pos2(rect.left() + r, rect.top() + 1.0), pos2(rect.right() - r, rect.top() + 2.0));
-    p.rect_filled(hl, CornerRadius::ZERO, white(0.12));
+    v.push(Shape::rect_filled(hl, CornerRadius::ZERO, white(0.12)));
+    Shape::Vec(v)
 }
 
 /// Window background: base colour, two radial washes and three slowly drifting blobs.
