@@ -136,9 +136,27 @@ async function call(channel, arg, opts = {}) {
 
 // ---------------------------------------------------------------- toasts / menu / modal
 function toast(text, kind = 'info', action) {
-  const el = h('div', { class: 'toast ' + kind, role: 'alert' }, h('p', {}, text), action && h('button', { onclick: () => { action.run(); el.remove(); } }, action.label));
-  $('#toasts').append(el);
-  setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 280); }, kind === 'error' ? 9000 : 6000);
+  const ico = { error: 'alert', warn: 'alert', ok: 'check', info: 'info' }[kind] || 'info';
+  let timer = 0;
+  const dismiss = () => { clearTimeout(timer); el.classList.add('leaving'); setTimeout(() => el.remove(), 280); };
+  const arm = () => { clearTimeout(timer); timer = setTimeout(dismiss, kind === 'error' ? 12000 : 6000); };
+  const el = h('div', { class: 'toast ' + kind, role: kind === 'error' || kind === 'warn' ? 'alert' : 'status' },
+    h('span', { class: 't-ico', 'aria-hidden': 'true' }, svg(ico)), h('p', {}, text),
+    action && h('button', { class: 't-act', onclick: () => { action.run(); el.remove(); } }, action.label),
+    h('button', { class: 't-x', 'aria-label': 'Dismiss', title: 'Dismiss', onclick: dismiss }, svg('x')));
+  el.addEventListener('mouseenter', () => clearTimeout(timer));
+  el.addEventListener('mouseleave', arm);
+  const box = $('#toasts');
+  box.append(el);
+  while (box.children.length > 4) box.firstElementChild.remove();
+  arm();
+}
+
+// rail tooltips: hide after a click until the pointer moves to a different item
+{
+  let clicked = null;
+  document.addEventListener('click', (e) => { const n = e.target.closest && e.target.closest('[data-tip]'); if (n) { clicked = n.getAttribute('data-tip'); document.body.classList.add('tip-off'); } });
+  document.addEventListener('mouseover', (e) => { const n = e.target.closest && e.target.closest('[data-tip]'); if (!n || n.getAttribute('data-tip') !== clicked) document.body.classList.remove('tip-off'); });
 }
 
 let openMenuEl = null;
@@ -232,7 +250,7 @@ function dropdown({ items, value, onChange, placeholder = 'Select…', disabled 
 
 function rangeControl({ min, max, step, value, onInput, format }) {
   const out = h('span', {}, format(value));
-  const input = h('input', { type: 'range', min, max, step, value });
+  const input = h('input', { type: 'range', min, max, step, value, 'aria-label': 'Memory (RAM)' });
   const paint = () => input.style.setProperty('--p', ((input.value - min) / (max - min)) * 100 + '%');
   input.addEventListener('input', () => { out.textContent = format(Number(input.value)); paint(); onInput(Number(input.value)); });
   paint();
@@ -514,7 +532,7 @@ function viewInstance() {
       h('h1', {}, inst.name),
       h('div', { class: 'chips' }, inst.group ? chip(inst.group, 'diamond') : null, chip(inst.mcVersion, 'accent'), chip(loaderLabel(inst), inst.loader ? 'diamond' : ''), chip(ORIGINS[inst.origin] || 'CurseForge'),
         inst.packVersion && inst.origin !== 'custom' ? chip(inst.packVersion) : null),
-      h('p', { class: 'played' }, relTime(inst.lastPlayed) + (inst.playSeconds ? ` · ${fmtPlay(inst.playSeconds)} played in total` : ''))),
+      h('p', { class: 'played' }, h('span', {}, relTime(inst.lastPlayed)), inst.playSeconds ? h('span', {}, `· ${fmtPlay(inst.playSeconds)} played in total`) : null)),
     h('div', { class: 'head-actions' }, playButton(inst), more));
   const root = h('div', {}, h('button', { class: 'back', onclick: () => setView('library') }, svg('back'), 'Library'), head, h('div', { id: 'inst-banner' }), h('div', { id: 'inst-tabs' }), h('div', { id: 'inst-pane' }));
   queueMicrotask(renderInstPane);
@@ -538,6 +556,14 @@ function renderInstPane() {
   if (banner) banner.replaceChildren(...[packBanner(inst)].filter(Boolean));
   pane.replaceChildren(S.instTab === 'settings' ? settingsPane(inst) : S.instTab === 'snapshots' ? snapshotsPane(inst) : S.instTab === 'screens' ? screensPane(inst) : contentPane(inst, S.instTab));
   syncBusy();
+  trackStuckTabs();
+}
+function trackStuckTabs() {
+  const v = $('#view'), t = $('#inst-tabs');
+  if (!v || !t) return;
+  if (v._stuckFn) v.removeEventListener('scroll', v._stuckFn);
+  v._stuckFn = () => { const r = t.getBoundingClientRect(), vr = v.getBoundingClientRect(); t.classList.toggle('stuck', v.scrollTop > 0 && r.top <= vr.top + 8); };
+  v.addEventListener('scroll', v._stuckFn, { passive: true });
 }
 
 let paintBulk = () => {};
@@ -658,19 +684,20 @@ function modRow(inst, r) {
 function settingsPane(inst) {
   const max = Math.max(2048, Math.min(S.totalRam, 32768));
   let ram = inst.ram || S.config.ram || 4096;
-  const nameF = h('input', { class: 'field', value: inst.name, maxlength: 60 });
+  const nameF = h('input', { class: 'field', value: inst.name, maxlength: 60, 'aria-label': 'Instance name' });
   const argsF = h('input', { class: 'field', value: inst.javaArgs || '', placeholder: 'Empty = global settings' });
   const rc = rangeControl({ min: 1024, max, step: 512, value: Math.min(ram, max), format: fmtGb, onInput: (v) => { ram = v; } });
+  rc.input.setAttribute('aria-label', 'RAM for this instance');
   const wF = h('input', { class: 'field num', type: 'number', min: '320', max: '7680', placeholder: 'width', value: inst.width || '', 'aria-label': 'Window width' });
   const hF = h('input', { class: 'field num', type: 'number', min: '320', max: '7680', placeholder: 'height', value: inst.height || '', 'aria-label': 'Window height' });
-  const fsT = h('input', { type: 'checkbox', checked: Boolean(inst.fullscreen) });
+  const fsT = h('input', { type: 'checkbox', checked: Boolean(inst.fullscreen), 'aria-label': 'Fullscreen' });
   const javaF = h('input', { class: 'field', value: inst.javaPath || '', placeholder: 'Default: the launcher’s bundled Java', spellcheck: 'false', 'aria-label': 'Path to java.exe' });
   const envF = h('textarea', { class: 'field mono', rows: '3', placeholder: 'e.g. __GL_THREADED_OPTIMIZATIONS=0', spellcheck: 'false', 'aria-label': 'Environment variables' }, inst.env || '');
   const preF = h('input', { class: 'field mono', value: inst.preLaunch || '', maxlength: 600, spellcheck: 'false', 'aria-label': 'Command before launch' });
   const postF = h('input', { class: 'field mono', value: inst.postExit || '', maxlength: 600, spellcheck: 'false', 'aria-label': 'Command after exit' });
   const hint = h('div', { class: 'ram-hint' });
   ramHint(inst, hint, async (mb) => { try { await call('instance:update', { id: inst.id, patch: { ram: mb } }); toast(`Set ${fmtGb(mb)} of RAM.`, 'ok'); if (S.view === 'instance') renderView(); } catch { /* error already shown */ } });
-  return h('div', { class: 'settings narrow' },
+  const rootS = h('div', { class: 'settings narrow' },
     h('section', { class: 'panel glass' },
       h('h2', {}, 'Instance settings'),
       h('div', { class: 'kv' },
@@ -690,9 +717,9 @@ function settingsPane(inst) {
         h('div', {}, h('label', { class: 'lbl' }, 'Environment variables (one per line: NAME=value)'), envF),
         h('div', {}, h('label', { class: 'lbl' }, 'Command before the game starts (max 60 s, a failure aborts the launch)'), preF),
         h('div', {}, h('label', { class: 'lbl' }, 'Command after the game closes (max 120 s)'), postF)),
-      h('div', { class: 'line' }, h('button', { class: 'btn primary', onclick: async () => {
+      h('div', { class: 'line savebar' }, h('button', { class: 'btn primary', onclick: async () => {
         try { await call('instance:update', { id: inst.id, patch: { name: nameF.value, ram, javaArgs: argsF.value, width: wF.value.trim() ? Number(wF.value) : 0, height: hF.value.trim() ? Number(hF.value) : 0, fullscreen: fsT.checked, javaPath: javaF.value, env: envF.value, preLaunch: preF.value, postExit: postF.value } }); toast('Saved.', 'ok'); if (S.view === 'instance') renderView(); } catch {}
-      } }, 'Save changes'), h('button', { class: 'btn', onclick: () => openAppearance(inst) }, svg('gem'), 'Appearance and group'), h('button', { class: 'btn', onclick: () => openDuplicate(inst) }, svg('copy'), 'Duplicate'))),
+      } }, 'Save changes'))),
     h('section', { class: 'panel glass' },
       h('h2', {}, 'Tools'),
       h('p', { class: 'desc' }, 'The check compares all Minecraft, Java, loader and mod files with the originals and downloads whatever is missing. It also runs automatically before every launch.'),
@@ -700,7 +727,18 @@ function settingsPane(inst) {
         h('button', { class: 'btn', 'data-idle': '1', onclick: () => repair(inst) }, svg('wrench'), 'Verify and repair files'),
         h('button', { class: 'btn', onclick: () => call('instance:folder', { id: inst.id }).catch(() => {}) }, svg('folder'), 'Open game folder'),
         h('button', { class: 'btn', onclick: () => openExport(inst) }, svg('arrow-up'), 'Export'),
+        h('button', { class: 'btn', onclick: () => openAppearance(inst) }, svg('gem'), 'Appearance and group'),
+        h('button', { class: 'btn', onclick: () => openDuplicate(inst) }, svg('copy'), 'Duplicate'),
         h('button', { class: 'btn danger', onclick: () => confirmDelete(inst) }, svg('trash'), 'Delete instance'))));
+  // the Save button is only active when something changed
+  const saveBtn = rootS.querySelector('.savebar .btn.primary');
+  if (saveBtn) {
+    const note = h('span', { class: 'dirty-note', hidden: true }, 'Unsaved changes');
+    saveBtn.disabled = true; saveBtn.after(note);
+    const dirty = () => { saveBtn.disabled = false; note.hidden = false; };
+    rootS.addEventListener('input', dirty); rootS.addEventListener('change', dirty);
+  }
+  return rootS;
 }
 
 // ---------------------------------------------------------------- view: discover
@@ -1073,18 +1111,41 @@ function lineClass(l) {
   return '';
 }
 function logNode(l) { return h('span', { class: lineClass(l) }, l + '\n'); }
+const LOGF = { level: 'all', q: '', wrap: true };
+const lineRank = (l) => { const c = lineClass(l); return c === 'ln-err' ? 2 : c === 'ln-warn' ? 1 : 0; };
+function logMatches(l) {
+  if (LOGF.level === 'warn' && lineRank(l) < 1) return false;
+  if (LOGF.level === 'err' && lineRank(l) < 2) return false;
+  return !LOGF.q || l.toLowerCase().includes(LOGF.q.toLowerCase());
+}
 
 function viewConsole() {
-  const pre = h('pre', { id: 'log', tabindex: '0', 'aria-label': 'Launcher log' }, S.logs.map(logNode));
+  const pre = h('pre', { id: 'log', tabindex: '0', 'aria-label': 'Launcher log' });
+  const count = h('span', { class: 'log-count' });
+  const jump = h('button', { class: 'btn small jump', hidden: true, onclick: () => { S.logStick = true; pre.scrollTop = pre.scrollHeight; jump.hidden = true; } }, svg('arrow-down'), 'Jump to latest');
+  const paint = () => {
+    const rows = S.logs.filter(logMatches);
+    pre.classList.toggle('nowrap', !LOGF.wrap);
+    pre.replaceChildren(...rows.map(logNode));
+    count.textContent = LOGF.level !== 'all' || LOGF.q ? `${rows.length} of ${S.logs.length} lines` : `${S.logs.length} ${S.logs.length === 1 ? 'line' : 'lines'}`;
+    if (S.logStick !== false) pre.scrollTop = pre.scrollHeight;
+  };
   S.logStick = true; // follow the newest line until the player scrolls up
-  pre.addEventListener('scroll', () => { S.logStick = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 60; });
-  return h('div', {},
+  pre.addEventListener('scroll', () => { S.logStick = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 60; jump.hidden = S.logStick; });
+  const qF = h('input', { class: 'field', type: 'search', placeholder: 'Filter lines…', 'aria-label': 'Filter log lines', value: LOGF.q });
+  qF.addEventListener('input', () => { LOGF.q = qF.value.trim(); paint(); });
+  const levels = segmented([{ value: 'all', label: 'All' }, { value: 'warn', label: 'Warnings and errors' }, { value: 'err', label: 'Errors' }], LOGF.level, (v) => { LOGF.level = v; paint(); });
+  const wrapT = h('label', { class: 'inline' }, h('input', { type: 'checkbox', checked: LOGF.wrap, onchange: (e) => { LOGF.wrap = e.target.checked; paint(); } }), 'Wrap lines');
+  const root = h('div', {},
     pageHead('Console', 'Installation log and game output. Useful when something goes wrong.',
       h('div', { class: 'actions' },
         h('button', { class: 'btn', onclick: () => call('shell:openLogs').catch(() => {}) }, svg('folder'), 'Logs folder'),
-        h('button', { class: 'btn', onclick: () => { navigator.clipboard.writeText(S.logs.join('\n')); toast('Log copied.', 'ok'); } }, svg('copy'), 'Copy'),
-        h('button', { class: 'btn', onclick: () => { S.logs = []; $('#log')?.replaceChildren(); } }, svg('eraser'), 'Clear'))),
-    h('div', { class: 'console glass' }, pre));
+        h('button', { class: 'btn', title: 'Copies the lines currently shown', onclick: () => { navigator.clipboard.writeText(S.logs.filter(logMatches).join('\n')); toast('Log copied.', 'ok'); } }, svg('copy'), 'Copy'),
+        h('button', { class: 'btn', onclick: () => { S.logs = []; paint(); } }, svg('eraser'), 'Clear'))),
+    h('div', { class: 'log-tools' }, levels, qF, wrapT, count),
+    h('div', { class: 'console glass' }, pre, jump));
+  queueMicrotask(paint);
+  return root;
 }
 function appendLog(line) {
   if (line.includes('[game]')) {
@@ -1097,7 +1158,7 @@ function appendLog(line) {
   if (S.logs.length > 3000) S.logs.splice(0, S.logs.length - 3000);
   const pre = $('#log');
   if (pre && S.view === 'console') {
-    pre.append(logNode(line));
+    if (logMatches(line)) { pre.append(logNode(line)); const c = $('.log-count'); if (c) c.textContent = LOGF.level !== 'all' || LOGF.q ? '' : `${S.logs.length} ${S.logs.length === 1 ? 'line' : 'lines'}`; }
     if (S.logStick !== false) pre.scrollTop = pre.scrollHeight;
   }
 }
@@ -1401,8 +1462,8 @@ function viewSettings() {
   const acc = cfg.account || { type: 'offline', name: 'Player' };
   const isMs = acc.type === 'microsoft';
   const tabs = [
-    { id: 'account', label: 'Account', icon: 'user' }, { id: 'game', label: 'Game', icon: 'sliders' }, { id: 'sync', label: 'Cloud saves', icon: 'cloud-sync' },
-    { id: 'sources', label: 'Pack sources', icon: 'compass' }, { id: 'data', label: 'Data and diagnostics', icon: 'folder' },
+    { id: 'account', label: 'Account', icon: 'user' }, { id: 'game', label: 'Game', icon: 'cube' }, { id: 'sync', label: 'Cloud saves', icon: 'cloud-up' },
+    { id: 'sources', label: 'Pack sources', icon: 'download' }, { id: 'data', label: 'Data and diagnostics', icon: 'folder' },
   ];
   const cur = tabs.some((t) => t.id === S.settingsTab) ? S.settingsTab : 'account';
   const row = (title, desc, control) => h('div', { class: 'srow' }, h('div', {}, h('b', {}, title), desc ? h('p', {}, desc) : null), control);
@@ -1575,7 +1636,11 @@ function renderTask() {
     if (!mode) { el.classList.add('hidden'); return; }
     el.classList.remove('hidden');
     el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
-    if (mode === 'task') { tcard = taskCard(); el.append(tcard.el); }
+    if (mode === 'task') {
+      tcard = taskCard(); el.append(tcard.el);
+      const tg = h('button', { class: 't-toggle', 'aria-label': 'Show details', title: 'Details', 'aria-expanded': String(!taskCompact()), onclick: () => { const c = !taskCompact(); try { localStorage.setItem('taskCompact', c ? '1' : '0'); } catch { /* none */ } applyTaskCompact(); } }, svg('chevron'));
+      el.append(tg);
+    }
     else {
       const inst = instById(S.running);
       el.append(h('div', { class: 't-row' },
@@ -1585,6 +1650,15 @@ function renderTask() {
     }
   }
   if (mode === 'task' && tcard) { tcard.update(S.task); tcard.setQueue(S.queue || []); }
+  applyTaskCompact();
+}
+const taskCompact = () => { try { return localStorage.getItem('taskCompact') !== '0'; } catch { return true; } };
+function applyTaskCompact() {
+  const el = $('#taskbar'); if (!el) return;
+  const c = taskCompact();
+  el.classList.toggle('compact', c);
+  const tg = el.querySelector('.t-toggle'); if (tg) { tg.setAttribute('aria-expanded', String(!c)); tg.title = c ? 'Show details' : 'Hide details'; tg.setAttribute('aria-label', tg.title); }
+  requestAnimationFrame(() => document.documentElement.style.setProperty('--dock-h', el.classList.contains('hidden') ? '0px' : (el.offsetHeight + 12) + 'px'));
 }
 
 // ---------------------------------------------------------------- view: game
@@ -1605,7 +1679,9 @@ function viewGame() {
     logoEl(inst.logo, inst.name),
     h('div', { class: 'grow' }, pill, h('h1', { title: inst.name }, inst.name),
       h('div', { class: 'game-meta' }, chip(inst.mcVersion, 'accent'), chip(loaderLabel(inst), inst.loader ? 'diamond' : ''), h('span', { class: 'player-chip' }, avatarEl(acc.name, 24), h('span', {}, acc.name || 'Player')))),
-    h('div', {}, timeEl, timeSub));
+    h('div', { class: 'game-side' }, h('div', { class: 'game-time' }, timeEl, timeSub), h('div', { class: 'game-actions' }, stop,
+      h('button', { class: 'btn', onclick: () => setView('console') }, svg('console'), 'Full console'),
+      h('button', { class: 'btn', onclick: () => call('instance:folder', { id: inst.id }).catch(() => {}) }, svg('folder'), 'Game folder'))));
   let shown = -1;
   const paint = () => {
     const running = Boolean(S.running);
@@ -1614,12 +1690,11 @@ function viewGame() {
     pill.replaceChildren(h('i'), stage === 3 ? 'You are in the game' : stage === 2 ? 'Minecraft is loading…' : stage === 1 ? 'Starting Java…' : 'Checking and preparing files…');
     timeEl.textContent = running ? fmtElapsed(Date.now() - (S.gameSince || Date.now())) : 'Start';
     timeSub.textContent = running ? 'time since launch' : 'preparing the game';
-    const last = S.gameLines[S.gameLines.length - 1] || '';
     const defs = [
       ['File check', stage > 0 ? 'Java, Minecraft, loader and mods are fine' : (S.task?.label || 'Verifying…')],
       ['Starting Java', stage > 1 ? 'Game process started' : stage === 1 ? 'The game window will appear shortly' : ''],
-      ['Loading Minecraft', stage === 2 ? (last.slice(0, 90) || 'Loading mods and resources – with large modpacks this can take several minutes') : stage > 2 ? 'Resources and mods loaded' : ''],
-      ['Game running', stage === 3 ? 'Have fun! The Minecraft window is open' : ''],
+      ['Loading Minecraft', stage === 2 ? 'Loading mods and resources – with large modpacks this can take several minutes' : stage > 2 ? 'Resources and mods loaded' : ''],
+      ['Game running', stage === 3 ? 'Have fun! The Minecraft window is open' : 'Waiting for the Minecraft window'],
     ];
     stepper.replaceChildren(...defs.map((d, n) => h('div', { class: 'step' + (n < stage || stage === 3 && n === 3 ? ' done' : n === stage ? ' active' : '') },
       h('span', { class: 'dot-s' }, n < stage || (stage === 3 && n === 3) ? svg('check') : null), h('div', { class: 'grow' }, h('span', {}, d[0]), d[1] ? h('small', {}, d[1]) : null))));
@@ -1638,9 +1713,6 @@ function viewGame() {
     h('div', { class: 'game-grid' },
       h('section', { class: 'game-card glass' }, h('h2', {}, 'What is happening'), taskHolder, stepper),
       h('section', { class: 'game-card glass' }, h('h2', {}, 'Game output'), logBox)),
-    h('div', { class: 'game-actions' }, stop,
-      h('button', { class: 'btn', onclick: () => setView('console') }, svg('console'), 'Full console'),
-      h('button', { class: 'btn', onclick: () => call('instance:folder', { id: inst.id }).catch(() => {}) }, svg('folder'), 'Game folder')),
     svConnected() ? h('div', { class: 'tip glass' }, svg('cloud-sync'), h('p', {}, 'When you finish playing, open “Saves” and upload your worlds to the cloud so you can continue on another computer.')) : null);
   paint();
   return root;
@@ -1851,12 +1923,13 @@ function openImport() {
           } }, 'Import')))) : h('div', { class: 'empty small' }, h('div', { class: 'gem' }, svg('download')), h('h3', {}, 'Nothing here yet'), h('p', {}, 'Use “Choose file…” or drag a pack onto the launcher window.')));
     };
     m.append(h('h2', {}, 'Import instance'), body,
-      h('div', { class: 'foot' },
-        h('button', { class: 'btn primary', onclick: () => pickAndImport('file', close) }, svg('download'), 'Choose file…'),
-        h('button', { class: 'btn', onclick: () => pickAndImport('folder', close) }, svg('folder'), 'Choose folder…'),
-        h('button', { class: 'btn', onclick: () => call('transfer:openFolder', { which: 'import' }).catch(() => {}) }, svg('folder'), 'Import folder'),
-        h('button', { class: 'btn', onclick: scan }, svg('refresh'), 'Refresh'),
-        h('button', { class: 'btn ghost', onclick: close }, 'Close')));
+      h('div', { class: 'foot imp-foot' },
+        h('div', { class: 'line wrap' },
+          h('button', { class: 'btn primary', onclick: () => pickAndImport('file', close) }, svg('download'), 'Choose file…'),
+          h('button', { class: 'btn', title: 'A Prism/MultiMC instance folder', onclick: () => pickAndImport('folder', close) }, svg('folder'), 'Choose folder…'),
+          h('button', { class: 'btn', title: 'Files placed here show up in the list above', onclick: () => call('transfer:openFolder', { which: 'import' }).catch(() => {}) }, svg('folder'), 'Open drop folder'),
+          h('button', { class: 'btn icon-btn ghost', title: 'Refresh', 'aria-label': 'Refresh the list', onclick: scan }, svg('refresh'))),
+        h('button', { class: 'btn', onclick: close }, 'Close')));
     scan();
   });
 }
@@ -1900,7 +1973,7 @@ async function ramHint(inst, box, onApply) {
   try { r = await call('ram:recommend', { id: inst.id }, { quiet: true }); } catch { return; }
   const cur = inst.ram || S.config.ram || 4096;
   const text = r.mods ? `For ${r.mods} ${modsWord(r.mods)} and ${fmtGb(r.totalMb)} of system memory we recommend ${fmtGb(r.mb)}.` : `For vanilla we recommend ${fmtGb(r.mb)}.`;
-  box.replaceChildren(svg('info'), h('span', {}, text), cur !== r.mb ? h('button', { class: 'btn', onclick: () => onApply(r.mb) }, 'Apply') : h('b', { class: 'ok' }, 'Already set to this'));
+  box.replaceChildren(svg('info'), h('span', {}, text), cur !== r.mb ? h('button', { class: 'btn', onclick: () => onApply(r.mb) }, 'Apply') : h('b', { class: 'ok' }, 'This is the recommended amount'));
 }
 
 // ---- view: servers
@@ -1932,15 +2005,15 @@ function paintServers() {
         st.online && st.motd ? h('p', { class: 'srv-motd', title: st.motd }, st.motd) : null),
       h('div', { class: 'chips' }, status, st.online && st.version ? chip(st.version) : null),
       h('div', { class: 'line' },
-        h('button', { class: 'btn primary', 'data-idle': 'game', onclick: () => joinServer(s) }, svg('play'), 'Join'),
+        h('button', { class: 'btn ' + (st.online === false && !st.loading ? '' : 'primary'), title: st.online === false && !st.loading ? 'The server looks offline – you can still try to join' : '', 'data-idle': 'game', onclick: () => joinServer(s) }, svg('play'), 'Join'),
         h('button', { class: 'btn icon-btn ghost', title: 'Refresh status', 'aria-label': 'Refresh status', onclick: () => { S.srvStatus[s.id] = { loading: true }; paintServers(); api.invoke('servers:ping', { address: s.address }).then((r) => { S.srvStatus[s.id] = r.ok ? r.data : { online: false, error: r.error }; paintServers(); }); } }, svg('refresh')),
-        h('button', { class: 'btn icon-btn ghost', title: 'Remove from list', 'aria-label': 'Remove from list', onclick: async () => { try { S.servers = await call('servers:remove', { id: s.id }); paintServers(); } catch { /* error already shown */ } } }, svg('trash'))));
+        h('button', { class: 'btn icon-btn ghost', title: 'Remove from list', 'aria-label': 'Remove from list', onclick: () => askModal({ title: `Remove “${s.name}”?`, body: ['The server is only removed from this list. Nothing changes on the server itself.'], confirm: 'Remove', danger: true, onConfirm: async () => { try { S.servers = await call('servers:remove', { id: s.id }); paintServers(); } catch { /* error already shown */ } } }) }, svg('trash'))));
   }));
   syncBusy();
 }
 function viewServers() {
-  const nameF = h('input', { class: 'field', placeholder: 'Name (optional)', maxlength: 40 });
-  const addrF = h('input', { class: 'field', placeholder: 'Address, e.g. mc.example.com or mc.example.com:25566' });
+  const nameF = h('input', { class: 'field', placeholder: 'Name (optional)', maxlength: 40, 'aria-label': 'Server name' });
+  const addrF = h('input', { class: 'field', placeholder: 'Address, e.g. mc.example.com', 'aria-label': 'Server address (optional port, e.g. mc.example.com:25566)', title: 'e.g. mc.example.com or mc.example.com:25566' });
   let instSel = '';
   const ddHost = h('div', { class: 'dd-host' });
   const paintDd = () => ddHost.replaceChildren(dropdown({ items: [{ value: '', label: 'Last played instance' }, ...S.instances.map((i) => ({ value: i.id, label: i.name, sub: `${loaderLabel(i)} · ${i.mcVersion}` }))], value: instSel, onChange: (v) => { instSel = v; paintDd(); } }));
