@@ -345,6 +345,7 @@ const EXTRA: &[(&str, &str)] = &[
     ("Connect GitHub and the launcher creates a private repository for your worlds.", "Połącz GitHuba, a launcher założy prywatne repozytorium na Twoje światy."),
     ("Choose the java executable", "Wybierz plik java.exe"),
     ("Choose the new launcher folder", "Wybierz nowy folder launchera"),
+    ("Account settings", "Ustawienia konta"),
     ("no loader", "bez loadera"),
     ("this one", "ten"),
     ("Update now", "Zaktualizuj"),

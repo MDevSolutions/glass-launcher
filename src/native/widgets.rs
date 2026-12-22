@@ -462,11 +462,19 @@ pub fn dropdown(ui: &mut Ui, id: &str, items: &[(&str, String)], value: &mut Str
     }
     let open_id = ui.id().with(("dd-open", id));
     let mut open: bool = ui.data(|d| d.get_temp(open_id)).unwrap_or(false);
+    // for a moment after opening the list keeps the current choice in view
+    let seek_id = open_id.with("seek");
     if resp.clicked() {
         open = !open;
+        ui.data_mut(|d| d.insert_temp(seek_id, 3u8));
     }
     let mut changed = false;
     if open {
+        let seek: u8 = ui.data(|d| d.get_temp(seek_id)).unwrap_or(0);
+        if seek > 0 {
+            ui.data_mut(|d| d.insert_temp(seek_id, seek - 1));
+            ui.ctx().request_repaint();
+        }
         // opens towards the side with more room and scrolls when the list does not fit
         let screen = ui.ctx().content_rect();
         let list_h = items.iter().map(|(_, l)| if l.split_once('\t').is_some_and(|(_, b)| !b.is_empty()) { 55.0 } else { 40.0 }).sum::<f32>() + 14.0;
@@ -479,12 +487,15 @@ pub fn dropdown(ui: &mut Ui, id: &str, items: &[(&str, String)], value: &mut Str
             ui.painter().add(float_shape(Rect::from_min_size(pos2(rect.left(), top), vec2(width, max_h)), 10.0));
             egui::Frame::new().inner_margin(8i8).show(ui, |ui| {
                 ui.set_width(width - 16.0);
-                egui::ScrollArea::vertical().id_salt(open_id.with("scroll")).max_height(max_h - 16.0).auto_shrink([false, true]).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt(open_id.with("scroll")).min_scrolled_height(max_h - 16.0).max_height(max_h - 16.0).auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for (v, label) in items {
                     let (main, sub) = match label.split_once('\t') { Some((a, b)) if !b.is_empty() => (a, Some(b)), Some((a, _)) => (a, None), None => (label.as_str(), None) };
                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if sub.is_some() { 53.0 } else { 38.0 }), Sense::click());
                     let sel = *v == value.as_str();
+                    if sel && seek > 0 {
+                        ui.scroll_to_rect_animation(r, Some(egui::Align::Center), egui::style::ScrollAnimation::none());
+                    }
                     if sel {
                         ui.painter().rect_filled(r, 7u8, rgba(154, 123, 255, 0.2));
                     } else if resp.hovered() {

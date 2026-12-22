@@ -537,10 +537,50 @@ impl GlassApp {
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        if resp.clicked() {
-            self.view = View::Settings;
-            self.views.settings_tab = "account".into();
+        self.account_popup(ui.ctx(), ar, rect.right() + 10.0, resp.clicked());
+    }
+
+    /// The account menu next to the avatar: switches between the Microsoft account and the offline nicks.
+    fn account_popup(&mut self, ctx: &egui::Context, avatar: Rect, left: f32, toggle: bool) {
+        let id = egui::Id::new("account_popup");
+        let mut open = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+        if toggle {
+            open = !open;
+            self.views.acct_err.clear();
         }
+        if open {
+            let account = self.sh.config["account"].clone();
+            let maxh = (avatar.bottom() - TITLE_H - 90.0).max(120.0);
+            let (mut picked, mut settings) = (false, false);
+            let area = egui::Area::new(id.with("area")).order(egui::Order::Foreground).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(pos2(left, avatar.bottom())).show(ctx, |ui| {
+                let bg = ui.painter().add(egui::Shape::Noop);
+                let r = egui::Frame::new().inner_margin(10i8).show(ui, |ui| {
+                    ui.set_width(280.0);
+                    egui::ScrollArea::vertical().id_salt(id.with("scroll")).min_scrolled_height(maxh).max_height(maxh).auto_shrink([false, true]).show(ui, |ui| {
+                        picked = views::settings::account_body(self, ui, true);
+                    });
+                    ui.add_space(4.0);
+                    settings = btn("Account settings").icon("settings").ghost().show(ui).clicked();
+                });
+                ui.painter().set(bg, float_shape(r.response.rect, 12.0));
+            });
+            if settings {
+                self.view = View::Settings;
+                self.views.on_enter(&View::Settings);
+                self.views.settings_tab = "account".into();
+            }
+            let outside = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten()).is_some_and(|p| !area.response.rect.contains(p) && !avatar.contains(p));
+            // a nick typed into the field closes the menu once it has been accepted; an error keeps it open
+            let switched = ctx.data(|d| d.get_temp::<Value>(id.with("was"))).is_some_and(|w| w != account);
+            ctx.data_mut(|d| d.insert_temp(id.with("was"), account));
+            if picked || settings || outside || switched || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                open = false;
+            }
+        }
+        if !open {
+            ctx.data_mut(|d| d.remove::<Value>(id.with("was")));
+        }
+        ctx.data_mut(|d| d.insert_temp(id, open));
     }
 
     /// `.toasts`: 380px column bottom-right (22px margins, above the task dock), gap 12.

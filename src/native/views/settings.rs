@@ -90,10 +90,12 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
     ui.allocate_rect(Rect::from_min_size(pos2(left, top), vec2(ui.max_rect().width(), used)), Sense::hover());
 }
 
-pub fn account_body(app: &mut GlassApp, ui: &mut Ui, show_ms: bool) {
+/// The list of accounts with the field for a new nick. Returns true when a row was chosen.
+pub fn account_body(app: &mut GlassApp, ui: &mut Ui, show_ms: bool) -> bool {
     let acc = app.sh.config["account"].clone();
     let is_ms = s(&acc, "type") == "microsoft";
     let mut act: Option<(&str, Value)> = None;
+    let mut picked = false;
     let sec = |ui: &mut Ui, label: &str| {
         ui.add_space(10.0 - ui.spacing().item_spacing.y.min(10.0) + ui.spacing().item_spacing.y - ui.spacing().item_spacing.y);
         let g = ui.painter().layout_no_wrap(crate::native::i18n::tr(label).to_uppercase(), bold(11.0), FAINT);
@@ -115,6 +117,7 @@ pub fn account_body(app: &mut GlassApp, ui: &mut Ui, show_ms: bool) {
             sec(ui, "Microsoft account");
             if nick_row(app, ui, s(&p, "name"), "Online play", is_ms, false).0 {
                 act = Some(("auth:useMicrosoft", Value::Null));
+                picked = true;
             }
         }
     }
@@ -130,6 +133,7 @@ pub fn account_body(app: &mut GlassApp, ui: &mut Ui, show_ms: bool) {
         let (clicked, x) = nick_row(app, ui, nick, "Single-player", active, true);
         if clicked {
             act = Some(("auth:offline", json!({"name": nick})));
+            picked = true;
         }
         if x {
             act = Some(("auth:removeNick", json!({"name": nick})));
@@ -154,6 +158,7 @@ pub fn account_body(app: &mut GlassApp, ui: &mut Ui, show_ms: bool) {
         app.views.acct_err.clear();
         app.sh.call("acct", ch, arg);
     }
+    picked
 }
 
 /// Minotar head of `name` in `rect` (letter on the accent gradient while it loads).
