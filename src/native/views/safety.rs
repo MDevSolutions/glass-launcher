@@ -46,11 +46,14 @@ pub fn inst_menu(app: &mut GlassApp, ctx: &egui::Context, menu: egui::Id, anchor
         ("folder", "Open game folder".into(), false),
         ("wrench", "Verify and repair files".into(), false),
         ("history", "Snapshots and rollback".into(), false),
+        ("cloud-up", "Share with friends…".into(), false),
+        ("server", "Create a server from it…".into(), false),
+        ("gamepad", "More FPS…".into(), false),
         ("arrow-up", "Export instance…".into(), false),
         ("trash", "Delete instance".into(), true),
     ];
     if cfg!(windows) {
-        items.insert(8, ("external", "Create desktop shortcut".into(), false));
+        items.insert(11, ("external", "Create desktop shortcut".into(), false));
     }
     let Some(i) = popup_menu(ctx, menu, anchor, &items) else { return };
     let tab = |app: &mut GlassApp, t: &str| {
@@ -65,6 +68,12 @@ pub fn inst_menu(app: &mut GlassApp, ctx: &egui::Context, menu: egui::Id, anchor
         "external" => app.sh.call("sf_shortcut", "shortcut:create", json!({"id": id})),
         "trash" => app.views.confirm_delete = Some(id.to_string()),
         "refresh" => super::modals::open_change(app, id),
+        "cloud-up" => super::friends::open_share(app, id),
+        "gamepad" => super::friends::open_fps(app, id),
+        "server" => {
+            app.sh.goto = Some(View::Servers);
+            super::hosted::open_create(app, id);
+        }
         // numbers used by the dialogs: 1 look, 2 duplicate, 6 export
         "gem" => app.views.pending_menu = Some((1, id.to_string())),
         "copy" => app.views.pending_menu = Some((2, id.to_string())),

@@ -302,6 +302,7 @@ fn content(app: &mut GlassApp, ui: &mut Ui, inst: &Value, kind: &str) {
     if kind == "mod" {
         super::pack_updates::ensure_banner(app, &id);
         super::pack_updates::banner(app, ui, &id);
+        super::friends::banner(app, ui, &id);
     }
     // `.toolbar`: gap 12, field grows, buttons 43
     {
@@ -317,6 +318,9 @@ fn content(app: &mut GlassApp, ui: &mut Ui, inst: &Value, kind: &str) {
         }
         if kind == "mod" && !all.is_empty() && btn("Updates").icon("arrow-up").show(&mut r).clicked() {
             super::pack_updates::open_mods(app, inst);
+        }
+        if kind == "mod" && inst["loader"].is_object() && btn("More FPS").icon("gamepad").show(&mut r).clicked() {
+            super::friends::open_fps(app, &id);
         }
         if !all.is_empty() {
             let fw = r.available_width();

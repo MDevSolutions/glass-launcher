@@ -321,6 +321,7 @@ async fn import_glass(ctx: &Ctx, store: &Store, p: &Path) -> Result<Instance> {
         inst.java_major = rt.java_major;
         inst.created = chrono::Utc::now().timestamp_millis();
         inst.last_played = 0;
+        inst.extra.remove("shared"); // the link belongs to whoever made the export
         let mut failures = 0;
         if tmp.join("pack-lock.json").is_file() {
             let lock: Vec<LockEntry> = serde_json::from_value(rd_json(&tmp.join("pack-lock.json"))?)?;

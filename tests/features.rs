@@ -18,7 +18,7 @@ fn crash_missing_fabric_api() {
     assert!(ids(&r).contains(&"missing-dep".to_string()), "{:?}", ids(&r));
     let f = r.findings.iter().find(|f| f.id == "missing-dep").unwrap();
     assert!(f.detail.contains("Fabric API"));
-    assert_eq!(f.actions[0].kind, "search");
+    assert_eq!((f.actions[0].kind.as_str(), f.actions[1].kind.as_str()), ("addDeps", "search"));
 }
 
 #[test]

@@ -12,7 +12,9 @@ mod console;
 mod discover;
 mod extra_modals;
 mod instance;
+mod friends;
 mod game;
+mod hosted;
 mod library;
 mod modals;
 mod pack_updates;
@@ -68,12 +70,18 @@ pub struct ViewState {
     pub wl: worlds::WorldsState,
     pub ver: version::VersionState,
     pub wel: welcome::Welcome,
+    pub fr: friends::Friends,
+    pub host: hosted::HostedState,
     /// Argument of the last `instance:play` (repeated after a cloud conflict is settled).
     pub last_play: Value,
 }
 
 impl ViewState {
-    pub fn on_event(&mut self, _name: &str, _payload: Value) {}
+    pub fn on_event(&mut self, name: &str, payload: Value) {
+        if name.starts_with("hosted") {
+            self.host.on_event(name, &payload);
+        }
+    }
     pub fn on_enter(&mut self, _v: &View) {}
     /// A game started or ended: the world list is read again.
     pub fn world_changed(&mut self) {
@@ -108,7 +116,14 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui, main: Rect) {
     safety::show(app, ui.ctx());
     version::show(app, ui.ctx());
     welcome::show(app, ui.ctx());
+    friends::show(app, ui.ctx());
+    hosted::show(app, ui.ctx());
     game::dock(app, ui.ctx());
+}
+
+/// Preview of a pack from a `glass://pack/…` link.
+pub fn open_pack_link(app: &mut GlassApp, user: &str, slug: &str) {
+    friends::open_preview(app, &crate::share::link(user, slug));
 }
 
 /// Starts a game (`arg` as for `instance:play`) and opens the game screen. Every "Play" button goes through here, so a
@@ -212,6 +227,8 @@ fn dispatch_replies(app: &mut GlassApp) {
             k if k.starts_with("wl_") => worlds::on_reply(app, k, &v),
             k if k.starts_with("vc_") => version::on_reply(app, k, &v),
             k if k.starts_with("wel_") => welcome::on_reply(app, k, &v),
+            k if k.starts_with("fr_") => friends::on_reply(app, k, &v),
+            k if k.starts_with("hs_") => hosted::on_reply(app, k, &v),
             k if k.starts_with("ins_") => instance::on_reply(app, k, &v),
             k if k.starts_with("mod_") => modals::on_reply(app, k, &v),
             k if k.starts_with("disc_") => discover::on_reply(app, k, &v),

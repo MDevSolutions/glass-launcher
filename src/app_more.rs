@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::app::{s_of, App};
 use crate::error::{Error, Result};
-use crate::{installer, link, localfiles, trash, worlds};
+use crate::{fixes, hosting, installer, link, localfiles, share, trash, worlds};
 
 impl App {
     /// Runs blocking work with a quick context (no progress window).
@@ -143,6 +143,133 @@ impl App {
                 Ok(json!(name.to_string_lossy()))
             }
             "sync:history" => Ok(json!(crate::sync::history(&self.quick_ctx(), &self.store, &s_of(arg, "key")).await?)),
+
+            // ── packs shared with friends
+            "share:publish" => {
+                let inst = self.store.get_instance(&id)?;
+                let (app, note, cfg) = (self.clone(), s_of(arg, "note"), arg["config"].as_bool().unwrap_or(false));
+                let r = self.run_task(format!("Sharing: {}", inst.name), |ctx| async move { share::publish(&ctx, &app.store, &id, &note, cfg).await }).await?;
+                self.emit("instances", self.instances_json());
+                Ok(r)
+            }
+            "share:stop" => {
+                share::unpublish(&self.quick_ctx(), &self.store, &id).await?;
+                self.emit("instances", self.instances_json());
+                Ok(json!(true))
+            }
+            "share:preview" => {
+                let (u, s) = share::parse_ref(&s_of(arg, "link")).ok_or_else(|| Error::msg("This is not a link to a shared pack."))?;
+                Ok(share::preview(&share::fetch(&self.quick_ctx(), &u, &s).await?, &u, &s))
+            }
+            "share:install" => {
+                let (u, s) = share::parse_ref(&s_of(arg, "link")).ok_or_else(|| Error::msg("This is not a link to a shared pack."))?;
+                let app = self.clone();
+                let r = self.run_task(format!("Installing: {}", s_of(arg, "name")), |ctx| async move { share::install(&ctx, &app.store, &u, &s).await }).await?;
+                self.give_options(&r.instance.id);
+                self.emit("instances", self.instances_json());
+                Ok(json!({"instance": r.instance, "failures": r.failures}))
+            }
+            "share:check" => Ok(share::check(&self.quick_ctx(), &self.store.get_instance(&id)?).await?),
+            "share:update" => {
+                let inst = self.store.get_instance(&id)?;
+                self.guard_inst(&id)?;
+                let app = self.clone();
+                let f = self.run_task(format!("Updating: {}", inst.name), |ctx| async move { share::update(&ctx, &app.store, &id).await }).await?;
+                self.emit("instances", self.instances_json());
+                Ok(json!({"failures": f}))
+            }
+
+            // ── one-click help
+            "crash:addDeps" | "fps:apply" => {
+                let inst = self.store.get_instance(&id)?;
+                self.guard_inst(&id)?;
+                let l: Vec<String> = arg[if ch == "fps:apply" { "slugs" } else { "deps" }].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+                let (app, fps) = (self.clone(), ch == "fps:apply");
+                let r = self
+                    .run_task(format!("Adding mods: {}", inst.name), |ctx| async move { if fps { fixes::fps_apply(&ctx, &app.store, &id, &l).await } else { fixes::add_missing(&ctx, &app.store, &id, &l).await } })
+                    .await?;
+                self.emit("instances", self.instances_json());
+                Ok(json!({"added": r.added, "unknown": r.unknown, "failures": r.failures}))
+            }
+            "fps:plan" => Ok(json!(fixes::fps_plan(&self.quick_ctx(), &self.store, &id).await?)),
+            "crash:text" => {
+                let inst = self.store.get_instance(&id)?;
+                let c = self.store.load_config();
+                let code = arg["code"].as_i64().map(|c| c as i32);
+                Ok(json!(self.blocking(move |ctx| fixes::report_text(ctx, &inst, &crate::crash::analyze(ctx, &inst, code, inst.last_played), &c)).await?))
+            }
+
+            // ── own server
+            "hosted:list" => {
+                let ip = hosting::lan_ip();
+                let l: Vec<Value> = hosting::list(&self.paths)
+                    .into_iter()
+                    .map(|h| {
+                        let mut v = json!(h);
+                        v["state"] = self.hosted.state(&h.id);
+                        v["ip"] = json!(ip);
+                        v
+                    })
+                    .collect();
+                Ok(json!(l))
+            }
+            "hosted:create" => {
+                let r = hosting::Req {
+                    name: s_of(arg, "name"),
+                    instance: s_of(arg, "instance"),
+                    world: s_of(arg, "world"),
+                    ram: arg["ram"].as_u64().unwrap_or(3072) as u32,
+                    port: u16::try_from(arg["port"].as_u64().unwrap_or(25565)).ok().filter(|p| *p >= 1024).ok_or_else(|| Error::msg("The port must be a number from 1024 to 65535."))?,
+                    online_mode: arg["onlineMode"].as_bool().unwrap_or(true),
+                    gamemode: s_of(arg, "gamemode"),
+                    difficulty: s_of(arg, "difficulty"),
+                    eula: arg["eula"] == true,
+                };
+                let app = self.clone();
+                let c = self.run_task("Creating a server".into(), |ctx| async move { hosting::create(&ctx, &app.store, &r).await }).await?;
+                Ok(json!({"server": c.server, "skipped": c.skipped}))
+            }
+            "hosted:start" => {
+                let h = hosting::get(&self.paths, &id)?;
+                let major = h.java_major;
+                let exe = self.run_task(format!("Starting the server: {}", h.name), |ctx| async move { Ok(crate::java::verify_java(&ctx, major).await?.0) }).await?;
+                self.hosted.start(&self.paths, &h, &exe, self.emitter()).await?;
+                Ok(json!(true))
+            }
+            "hosted:stop" => {
+                self.hosted.stop(&id)?;
+                Ok(json!(true))
+            }
+            "hosted:command" => {
+                self.hosted.command(&id, &s_of(arg, "command"))?;
+                Ok(json!(true))
+            }
+            "hosted:lines" => Ok(json!(self.hosted.lines(&id))),
+            "hosted:folder" => {
+                hosting::get(&self.paths, &id)?;
+                open::that(hosting::dir(&self.paths, &id)?).map_err(|e| Error::msg(format!("Cannot open the folder: {e}")))?;
+                Ok(json!(true))
+            }
+            "hosted:update" | "hosted:delete" | "hosted:worldOut" => {
+                let h = hosting::get(&self.paths, &id)?;
+                if self.hosted.running(&id) {
+                    return Err(Error::msg("Stop the server first."));
+                }
+                match ch {
+                    "hosted:update" => Ok(json!(hosting::update(&self.paths, &id, arg)?)),
+                    "hosted:delete" => {
+                        let d = hosting::dir(&self.paths, &id)?;
+                        tokio::task::spawn_blocking(move || std::fs::remove_dir_all(d)).await??;
+                        Ok(json!(true))
+                    }
+                    _ => {
+                        self.store.get_instance(&h.instance).map_err(|_| Error::msg("The instance of this server no longer exists."))?;
+                        self.guard_inst(&h.instance)?;
+                        let n = self.run_task(format!("World: {}", h.name), |ctx| async move { tokio::task::spawn_blocking(move || hosting::world_out(&ctx, &h.id, &h.instance)).await? }).await?;
+                        Ok(json!(n))
+                    }
+                }
+            }
 
             // ── shared game settings
             "gameopts:take" => {

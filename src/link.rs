@@ -3,7 +3,8 @@
 //! A link only ever opens a screen of the launcher: any web page can trigger one, so links never start games, install
 //! anything or change settings, and everything that is not on the list below is ignored.
 //! `glass://library`, `discover`, `saves`, `servers`, `settings`, `console`, `instance/<id>` and `github` (open the cloud
-//! saves screen and check right away whether the GitHub sign-in was approved).
+//! saves screen and check right away whether the GitHub sign-in was approved). `glass://pack/<user>/<name>` shows what is
+//! in a pack shared by another player; it is installed only when the player says so.
 use std::path::Path;
 
 pub const SCHEME: &str = "glass";
@@ -20,6 +21,8 @@ pub enum Target {
     Console,
     Instance(String),
     Github,
+    /// Preview of a pack shared by another player.
+    Pack { user: String, slug: String },
     /// Start an instance, optionally straight into a server or a world. Only from a desktop shortcut, never from a link.
     Play { id: String, join: String, world: String },
 }
@@ -62,6 +65,7 @@ pub fn parse(url: &str) -> Option<Target> {
         "settings" => Target::Settings,
         "console" => Target::Console,
         "github" => Target::Github,
+        "pack" => return crate::share::parse_ref(&format!("glass://pack/{tail}")).map(|(user, slug)| Target::Pack { user, slug }),
         "instance" if !tail.is_empty() && !tail.starts_with('.') && tail.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) => return Some(Target::Instance(tail.to_string())),
         _ => return None,
     };
@@ -143,12 +147,13 @@ mod tests {
         assert_eq!(parse("GLASS://Saves/"), Some(Target::Saves));
         assert_eq!(parse("glass:settings?x=1"), Some(Target::Settings));
         assert_eq!(parse("glass://github"), Some(Target::Github));
+        assert_eq!(parse("glass://pack/Some-One/my-pack/"), Some(Target::Pack { user: "Some-One".into(), slug: "my-pack".into() }));
         assert_eq!(parse("glass://instance/my-pack_1.2"), Some(Target::Instance("my-pack_1.2".into())));
     }
 
     #[test]
     fn everything_else_is_ignored() {
-        for bad in ["", "http://library", "glass://run", "glass://instance/", "glass://instance/../x", "glass://instance/..", "glass://instance/a b", "glass://library/x", "glass://instance/a%20b"] {
+        for bad in ["", "http://library", "glass://run", "glass://instance/", "glass://instance/../x", "glass://instance/..", "glass://instance/a b", "glass://library/x", "glass://instance/a%20b", "glass://pack", "glass://pack/a", "glass://pack/a/..", "glass://pack/a/b/c", "glass://pack/a/b%2f"] {
             assert_eq!(parse(bad), None, "{bad}");
         }
         assert_eq!(parse(&format!("glass://instance/{}", "a".repeat(400))), None);

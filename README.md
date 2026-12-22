@@ -43,7 +43,7 @@
 
 ### `glass://` links
 
-The Standard edition opens from links such as `glass://library`, `glass://discover`, `glass://saves`, `glass://servers`, `glass://settings`, `glass://github` and `glass://instance/<id>`. A link only shows a screen of the launcher; it can never install, start or delete anything (only a desktop shortcut you create in the launcher can start a game). When the launcher is already running, its window comes to the front.
+The Standard edition opens from links such as `glass://library`, `glass://discover`, `glass://saves`, `glass://servers`, `glass://settings`, `glass://github`, `glass://instance/<id>` and `glass://pack/<GitHub user>/<pack>` (a pack shared by a friend: the launcher shows what is in it, and you decide). A link only shows a screen of the launcher; it can never install, start or delete anything (only a desktop shortcut you create in the launcher can start a game). When the launcher is already running, its window comes to the front.
 
 > No admin rights are needed: Setup writes only to your own account (`HKEY_CURRENT_USER`). Game data lives in the install folder (`data/` next to the exe); the launcher location can be changed later in Settings → Data & diagnostics → Launcher location (the whole folder is copied and verified first). An exe that is placed next to an existing `data/` folder keeps working as a portable copy.
 
@@ -60,6 +60,9 @@ The Standard edition opens from links such as `glass://library`, `glass://discov
 | 🧩 **Mods** | Add single mods, shaders and resource packs with automatic dependencies, filters by version and loader, drag and drop of your own files, bulk actions, changelogs, updates. |
 | 🛠 **Custom instances** | An empty instance with the Minecraft version and loader you choose (Vanilla / Fabric / Quilt / Forge / NeoForge). |
 | ☁️ **Cloud saves** | Two-way world sync through a **private** GitHub repository with conflict detection, local backups and a history of every world. Optionally automatic: newer worlds are downloaded before a game and uploaded after it. Sign in with one click (GitHub device flow) – no token to copy. |
+| 🤝 **With friends** | Share a pack with a link: friends see what is in it, install it, and later get your changes with one click – their own mods, settings and worlds stay. The list of mods lives in a public `glass-packs` repository on your GitHub; no mod files are uploaded. |
+| 🖥 **Your own server** | A server made from an instance (vanilla, Fabric, Forge, NeoForge) with the mods that work on a server, optionally with a copy of a world. Console, settings and one-click join; you accept Minecraft's EULA yourself. |
+| 🩺 **One-click help** | After a crash: add the missing mod, turn off the suspect, give more memory, go back to a snapshot, or copy a report without personal data. "More FPS" adds well-known performance mods that fit your version. |
 | ⬇ **Downloads** | Progress bar with **download speed (MB/s)**, downloaded size, retries and cancel. |
 | 🔄 **Self-update** | Checks GitHub Releases, verifies SHA-256 and replaces only the program file. Your data stays untouched. |
 | 🧰 **For players** | Launch options (resolution, own Java, env), JVM profile, crash diagnosis, RAM recommendation, favourite servers, desktop shortcuts that start an instance or join a server, playtime, screenshot gallery, task queue. |
@@ -88,6 +91,7 @@ The Standard edition opens from links such as `glass://library`, `glass://discov
 - **Native, no web layer:** the Standard edition contains no browser component at all; CI fails if one gets in. Only the Pocket edition carries a hidden WebView2 view as its network adapter and the legacy web interface (`--web`).
 - **Network traffic** uses the TLS and the certificate store of the system and its proxy settings. In the Pocket edition on Windows it goes through the Chromium engine (WebView2), so it works wherever your browser works.
 - **External content is untrusted:** paths from packs are validated (path traversal), and exported or imported instances never carry a custom Java path, environment variables or pre/post-launch commands.
+- **Shared packs** are treated as coming from a stranger: only Modrinth and CurseForge addresses, a checksum for every file, only the content folders, and no scripts, Java options or commands. A mod is still a program, so install packs only from people you trust.
 - **The updater** downloads only from this repository's releases, requires a matching SHA-256, checks the executable header and rolls back on failure.
 
 > The executable is not code-signed, so Windows SmartScreen may ask for confirmation on first run ("More info → Run anyway").

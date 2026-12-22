@@ -100,6 +100,8 @@ pub struct App {
     hooks: Hooks,
     pub(crate) inner: Arc<Mutex<Inner>>,
     gate: Arc<tokio::sync::Mutex<()>>,
+    /// Servers run by the player on this computer.
+    pub hosted: crate::hosting::Hub,
 }
 
 pub fn total_ram_mb() -> u64 {
@@ -162,7 +164,7 @@ impl App {
         let cfg = store.load_config();
         let proxy = if cfg.proxy.trim().is_empty() { None } else { Some(cfg.proxy.trim().to_string()) };
         let http = Arc::new(Http::new(proxy.as_deref())?);
-        Ok(Arc::new(App { paths, store, http, ep: Arc::new(ep), hooks, inner: Arc::new(Mutex::new(Inner { task: None, cancel: None, game: None, stopped: false, last_emit: Instant::now() - Duration::from_secs(1), queue: vec![], next_qid: 1, mod_counts: Default::default() })), gate: Arc::new(tokio::sync::Mutex::new(())) }))
+        Ok(Arc::new(App { paths, store, http, ep: Arc::new(ep), hooks, inner: Arc::new(Mutex::new(Inner { task: None, cancel: None, game: None, stopped: false, last_emit: Instant::now() - Duration::from_secs(1), queue: vec![], next_qid: 1, mod_counts: Default::default() })), gate: Arc::new(tokio::sync::Mutex::new(())), hosted: Default::default() }))
     }
 
     pub(crate) fn emit(&self, ch: &str, v: Value) {
@@ -784,6 +786,9 @@ impl App {
                 if self.inner.lock().unwrap().game.is_some() {
                     return Err(Error::msg("Close the game first – restarting the launcher would stop it."));
                 }
+                if self.hosted.any() {
+                    return Err(Error::msg("Stop your servers first."));
+                }
                 let exe = crate::selfupdate::installed_exe().map_err(|e| Error::msg(format!("Cannot determine the launcher path: {e}")))?;
                 if !exe.is_file() {
                     return Err(Error::msg(format!("The launcher file {} was not found – start it manually.", exe.display())));
@@ -820,6 +825,9 @@ impl App {
                 use crate::installer as ins;
                 if self.inner.lock().unwrap().game.is_some() {
                     return Err(Error::msg("Close the game before moving the launcher."));
+                }
+                if self.hosted.any() {
+                    return Err(Error::msg("Stop your servers first."));
                 }
                 let env = ins::Env::system();
                 let target = std::path::PathBuf::from(s_of(arg, "dir"));
@@ -889,6 +897,7 @@ impl App {
                     inst.name = name;
                     inst.created = chrono::Utc::now().timestamp_millis();
                     inst.last_played = 0;
+                    inst.extra.remove("shared"); // the link belongs to the original
                     inst.extra.remove("playSeconds");
                     inst.extra.remove("lastSessionSeconds");
                     app.store.save_instance(&inst)?;
@@ -1377,8 +1386,13 @@ impl App {
     }
 
 
+    /// Event channel for work that outlives a call (servers).
+    pub(crate) fn emitter(&self) -> crate::hosting::Emit {
+        self.hooks.emit.clone()
+    }
+
     /// Shared game settings for a new instance.
-    fn give_options(&self, id: &str) {
+    pub(crate) fn give_options(&self, id: &str) {
         if self.store.load_config().extra.get("sharedOptions").and_then(Value::as_bool) == Some(true) {
             match crate::gameopts::give(&self.quick_ctx(), id) {
                 Ok(true) => linfo!("Your game settings were added to the new instance."),
@@ -1469,9 +1483,16 @@ impl App {
 
     /// On window close: kill the running game.
     pub fn shutdown(&self) {
-        if let Some((_, pid)) = self.inner.lock().unwrap().game.clone() {
+        let game = self.inner.lock().unwrap().game.clone();
+        if let Some((_, pid)) = game {
             crate::proc::kill_tree(pid);
         }
+        self.stop_servers();
+    }
+
+    /// Lets the player's servers save their worlds and end (when the launcher closes).
+    pub fn stop_servers(&self) {
+        self.hosted.stop_all(Duration::from_secs(60));
     }
 }
 

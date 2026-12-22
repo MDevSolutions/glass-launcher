@@ -1,6 +1,6 @@
 [package]
 name = "glass-launcher"
-version = "3.7.0"
+version = "4.0.0"
 edition = "2021"
 description = "Minecraft launcher with CurseForge and Modrinth modpacks"
 
@@ -54,6 +54,10 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 egui = { version ="0.38.1", default-features = false }
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "clipboard", "links"] }
 egui_extras = { version = "0.38.1", features = ["svg", "image"] }
+
+[[test]]
+name = "hosted"
+harness = false
 
 [dev-dependencies]
 tempfile = "3.27.0"

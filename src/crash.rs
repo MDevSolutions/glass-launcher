@@ -120,15 +120,21 @@ pub fn analyze_text(log: &str, report: &str, code: Option<i32>, env: &Env) -> Re
     if !missing.is_empty() {
         let mut acts = vec![];
         let mut names = vec![];
+        let mut deps: Vec<String> = vec![];
         for (by, dep) in missing.iter().take(6) {
             if dep.is_empty() || matches!(dep.as_str(), "minecraft" | "java" | "fabricloader" | "forge" | "neoforge" | "fabric-loader") {
                 continue;
             }
             let label = if dep == "fabric-api" || dep == "fabric" { "Fabric API".to_string() } else { dep.clone() };
             names.push(if by.is_empty() { label.clone() } else { format!("{label} (required by: {by})") });
-            acts.push(act("search", &format!("Find “{label}”"), json!({"query": label})));
+            if !deps.contains(dep) {
+                deps.push(dep.clone());
+                acts.push(act("search", &format!("Find “{label}”"), json!({"query": label})));
+            }
         }
         if !names.is_empty() {
+            acts.truncate(2);
+            acts.insert(0, act("addDeps", if deps.len() == 1 { "Add the missing mod" } else { "Add the missing mods" }, json!({"deps": deps})));
             f.push(find("missing-dep", "A required mod is missing", &format!("One of your mods needs additional mods that are not in the instance: {}.", names.join(", ")), "error", acts));
         }
     }
@@ -298,6 +304,12 @@ pub fn analyze(ctx: &Ctx, inst: &Instance, code: Option<i32>, since_ms: i64) -> 
         custom_java_args: !inst.java_args.trim().is_empty(),
     };
     let mut r = analyze_text(&log_tail.join("\n"), &report_text, code, &env);
+    // going back to the last working set of mods helps when nothing more precise is known
+    if let Some(s) = crate::snapshot::list(ctx, &inst.id).first() {
+        for f in r.findings.iter_mut().filter(|f| ["unknown", "suspects", "incompatible", "mixin"].contains(&f.id.as_str()) && f.actions.len() < 4) {
+            f.actions.push(act("restore", "Go back to the last snapshot", json!({"snapshot": s.id})));
+        }
+    }
     r.report_file = report_file;
     let n = log_tail.len();
     r.tail = log_tail[n.saturating_sub(40)..].to_vec();

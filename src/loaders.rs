@@ -226,6 +226,20 @@ async fn install_forge_like(ctx: &Ctx, v: &Arc<Verifier>, ty: &str, mc: &str, ve
     Ok(id)
 }
 
+/// Installs a Forge / NeoForge server into `dir`.
+pub async fn install_server(ctx: &Ctx, ty: &str, mc: &str, version: &str, java: &Path, dir: &Path) -> Result<()> {
+    let installer = ctx.paths.cache.join(format!("{ty}-{mc}-{version}-server-installer.jar"));
+    let c2 = ctx.clone();
+    let dl = DlOpts { retries: 3, on_progress: Some(Arc::new(move |d, t| c2.report(if t > 0 { d as f64 / t as f64 * 0.2 } else { 0.1 }, "Downloading the loader installer…"))), ..Default::default() };
+    ctx.http.download_any(ctx, &installer_urls(ctx, ty, mc, version), &installer, &dl).await?;
+    ctx.check()?;
+    ctx.report(0.2, "Installing the server (this may take a few minutes)…");
+    let args = vec!["-jar".to_string(), installer.to_string_lossy().to_string(), "--installServer".to_string(), dir.to_string_lossy().to_string()];
+    let r = run_installer(&ctx.sub(0.2, 1.0), java, &args, dir).await;
+    let _ = tokio::fs::remove_file(&installer).await;
+    r
+}
+
 /// Returns the version id to launch (e.g. "fabric-loader-0.15.11-1.20.1").
 pub async fn install_loader(ctx: &Ctx, v: &Arc<Verifier>, ty: &str, version: &str, mc: &str, java: &Path, force: bool) -> Result<String> {
     if ty == "fabric" || ty == "quilt" {

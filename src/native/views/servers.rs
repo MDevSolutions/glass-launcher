@@ -86,7 +86,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
     let imp_items: Vec<(&str, String, bool)> = app.sh.instances.iter().map(|i| ("cube", s(i, "name").to_string(), false)).collect();
     let imp_id = ui.id().with("srv_import_menu");
     let mut imp_anchor = Rect::NOTHING;
-    page_head(ui, "Servers", "Favourite servers with a status preview and one-click join.", |ui| {
+    page_head(ui, "Servers", "Your own server for friends, and favourite servers with one-click join.", |ui| {
         let r = btn("Import from game").icon("download").show(ui);
         imp_anchor = r.rect;
         if r.clicked() {
@@ -105,6 +105,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
         Some(id) => app.sh.call("srv_imp", "servers:importDat", json!({"id": id})),
         None => {}
     }
+    super::hosted::section(app, ui);
     let mut add = false;
     // `.srv-add`: panel (padding 22) with a grid 1fr 1.6fr 1fr auto, gap 12
     panel(ui, 24.0, |ui| {

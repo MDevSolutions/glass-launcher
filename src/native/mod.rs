@@ -411,6 +411,10 @@ impl GlassApp {
             T::Servers => View::Servers,
             T::Settings => View::Settings,
             T::Console => View::Console,
+            T::Pack { user, slug } => {
+                views::open_pack_link(self, &user, &slug);
+                View::Library
+            }
             T::Play { id, join, world } => {
                 if self.sh.running.is_some() {
                     self.sh.toast("The game is already running.", "warn");
@@ -870,9 +874,13 @@ pub fn run(paths: Arc<Paths>, rt: tokio::runtime::Runtime, link: Option<crate::l
             a.sync_reminder(false).await;
         });
     }
+    let servers = app.clone();
     let core = Core { app, rt: rt.handle().clone(), tx, ctx: ctx_slot };
     let mut opts = window_options("Glass Launcher", [1200.0, 780.0]);
     opts.viewport = opts.viewport.with_min_inner_size([940.0, 620.0]);
     let _guard = rt.enter();
-    eframe::run_native("Glass Launcher", opts, Box::new(move |cc| Ok(Box::new(GlassApp::new(cc, core, rx, link))))).map_err(|e| e.to_string())
+    let r = eframe::run_native("Glass Launcher", opts, Box::new(move |cc| Ok(Box::new(GlassApp::new(cc, core, rx, link))))).map_err(|e| e.to_string());
+    // the window is gone; the player's servers still have to save their worlds
+    servers.stop_servers();
+    r
 }

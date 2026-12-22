@@ -87,6 +87,16 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
                 x.upd_status = err;
             }
         }
+        "xm_report" => {
+            if let Some(t) = v["data"].as_str().filter(|_| ok) {
+                if let Some(c) = app.sh.core.ctx.lock().unwrap().as_ref() {
+                    c.copy_text(t.to_string());
+                }
+                app.sh.toast("Report copied. Your names, folders and addresses were removed from it.", "ok");
+            } else {
+                app.sh.toast(err, "error");
+            }
+        }
         "xm_crash_do" => {
             if ok {
                 app.sh.toast(v["data"].as_str().unwrap_or("Done.").to_string(), "ok");
@@ -161,6 +171,9 @@ fn import(app: &mut GlassApp, ctx: &egui::Context) {
         h2(ui, "Import instance", 24.0);
         // `.imp-body`: column, gap 14
         ui.spacing_mut().item_spacing.y = 14.0;
+        if super::friends::link_row(app, ui) {
+            act = Some(("close", String::new()));
+        }
         match &i.list {
             None => {
                 ui.horizontal(|ui| {
@@ -343,8 +356,11 @@ fn crash(app: &mut GlassApp, ctx: &egui::Context) {
             if btn("Close").ghost().show(ui).clicked() {
                 close = true;
             }
-            if btn("Roll back changes (snapshots)").icon("history").show(ui).clicked() {
+            if btn("Snapshots").icon("history").show(ui).clicked() {
                 go_snap = true;
+            }
+            if btn("Copy report").icon("copy").show(ui).clicked() {
+                doit = Some(json!({"kind": "copyReport"}));
             }
             if rep["findings"].as_array().map(|a| a.iter().any(|f| s(f, "id") == "report")).unwrap_or(false) && btn("Crash report").icon("folder").show(ui).clicked() {
                 doit = Some(json!({"kind": "openCrash"}));
@@ -363,6 +379,15 @@ fn crash(app: &mut GlassApp, ctx: &egui::Context) {
                 app.sh.call(&format!("sf_repair:{id}"), "instance:repair", json!({"id": id}));
                 close = true;
             }
+            "addDeps" => {
+                app.sh.call(&format!("fr_add:{id}"), "crash:addDeps", json!({"id": id, "deps": arg["deps"]}));
+                close = true;
+            }
+            "restore" => {
+                app.sh.call("xm_crash_do", "snapshot:restore", json!({"id": id, "snapshot": arg["snapshot"]}));
+                close = true;
+            }
+            "copyReport" => app.sh.call("xm_report", "crash:text", json!({"id": id, "code": rep["code"]})),
             "search" => {
                 app.views.disc.kind = "mod".into();
                 app.views.disc.query = s(arg, "query").to_string();

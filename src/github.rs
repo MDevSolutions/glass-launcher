@@ -174,6 +174,30 @@ impl Gh {
         Ok(sha)
     }
 
+    /// Checksum of one file on the main branch (needed to replace it). None = no such file.
+    pub async fn file_sha(&self, ctx: &Ctx, path: &str) -> Result<Option<String>> {
+        match self.call(ctx, Method::GET, &self.rp(&format!("/contents/{path}")), None).await {
+            Ok(r) => Ok(r["sha"].as_str().map(String::from)),
+            Err(Error::Http { status: 404, .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Creates or replaces one file.
+    pub async fn file_put(&self, ctx: &Ctx, path: &str, data: &[u8], msg: &str, sha: Option<&str>) -> Result<()> {
+        let mut b = json!({"message": msg, "content": base64::engine::general_purpose::STANDARD.encode(data)});
+        if let Some(s) = sha {
+            b["sha"] = json!(s);
+        }
+        self.call(ctx, Method::PUT, &self.rp(&format!("/contents/{path}")), Some(&b)).await?;
+        Ok(())
+    }
+
+    pub async fn file_delete(&self, ctx: &Ctx, path: &str, msg: &str, sha: &str) -> Result<()> {
+        self.call(ctx, Method::DELETE, &self.rp(&format!("/contents/{path}")), Some(&json!({"message": msg, "sha": sha}))).await?;
+        Ok(())
+    }
+
     /// `entries`: (path, Some(sha) | None = delete, Some(content) for small text files)
     pub async fn tree_create(&self, ctx: &Ctx, base: &str, entries: &[Value]) -> Result<String> {
         let r = self.call(ctx, Method::POST, &self.rp("/git/trees"), Some(&json!({"base_tree": base, "tree": entries}))).await?;

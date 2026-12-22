@@ -52,3 +52,46 @@ async fn real_create_add_verify() {
     let rows = mods::list(&ctx, &res.instance.id);
     println!("files: {}; example: {:?}", rows.len(), rows.iter().take(3).map(|r| &r.name).collect::<Vec<_>>());
 }
+
+/// One real server of each kind is prepared and started. The EULA is for the player to accept, so its file is removed
+/// before starting: the server has to get as far as asking for it. `GLASS_KIND` picks one kind.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn real_servers_start() {
+    use glass_launcher::hosting::{self, Hub, Req};
+    use glass_launcher::store::{Instance, LoaderRef};
+    let root = std::env::var("GLASS_REAL_ROOT").unwrap_or_else(|_| "/tmp/glreal".into());
+    let paths = Arc::new(Paths::new(std::path::Path::new(&root)));
+    paths.ensure().unwrap();
+    let store = Store::new(paths.clone());
+    let ctx = Ctx::new(paths.clone(), Arc::new(Http::new(None).unwrap()), Arc::new(Endpoints::default()), Progress::noop(), CancellationToken::new());
+    let kind = std::env::var("GLASS_KIND").unwrap_or_default();
+    let all = [("vanilla", "1.21.4"), ("fabric", "1.21.4"), ("neoforge", "1.21.1"), ("forge", "1.20.1"), ("old", "1.12.2"), ("oldforge", "1.12.2")];
+    for (i, (k, mc)) in all.into_iter().enumerate().filter(|(_, x)| kind.is_empty() || x.0 == kind) {
+        let ty = k.trim_start_matches("old");
+        let loader = if ty.is_empty() || ty == "vanilla" {
+            None
+        } else {
+            let l = meta::loader_versions(&ctx, ty, mc).await.unwrap();
+            let v = l.iter().find(|v| v.recommended).unwrap_or(&l[0]);
+            Some(LoaderRef { kind: ty.into(), version: v.version.clone() })
+        };
+        std::fs::create_dir_all(paths.game_dir(k)).unwrap();
+        store.save_instance(&Instance { id: k.into(), name: k.into(), mc_version: mc.into(), loader, ..Default::default() }).unwrap();
+        let port = 25700 + i as u16;
+        let c = hosting::create(&ctx, &store, &Req { instance: k.into(), ram: 1536, port, eula: true, ..Default::default() }).await.unwrap_or_else(|e| panic!("{k}: {}", e.detail()));
+        std::fs::remove_file(hosting::dir(&paths, &c.server.id).unwrap().join("eula.txt")).unwrap();
+        let (exe, _) = glass_launcher::java::verify_java(&ctx, c.server.java_major).await.unwrap();
+        let (hub, seen) = (Hub::default(), Arc::new(std::sync::Mutex::new(vec![])));
+        let s2 = seen.clone();
+        hub.start(&paths, &c.server, &exe, Arc::new(move |n, v| if n == "hosted:line" { s2.lock().unwrap().push(v["line"].as_str().unwrap_or("").to_string()) })).await.unwrap();
+        let t = std::time::Instant::now();
+        while hub.any() && t.elapsed().as_secs() < 120 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        hub.stop_all(std::time::Duration::from_secs(1));
+        let l = seen.lock().unwrap().join("\n");
+        assert!(l.to_lowercase().contains("eula"), "{k}: {l}");
+        println!("{k} {mc} {:?} run={} jvm={:?}: asks for the EULA", c.server.loader.map(|l| l.version), c.server.run, c.server.jvm);
+    }
+}
