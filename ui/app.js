@@ -417,7 +417,7 @@ async function repair(inst) {
 function confirmDelete(inst) {
   openModal((m, close) => m.append(
     h('h2', {}, 'Delete this instance?'),
-    h('p', {}, `“${inst.name}” will be deleted together with its worlds, mods and configuration. This cannot be undone.`),
+    h('p', {}, `“${inst.name}” goes to the trash with its worlds, mods and configuration. It is kept there for 30 days, then removed for good.`),
     h('div', { class: 'foot' },
       h('button', { class: 'btn', onclick: close }, 'Cancel'),
       h('button', { class: 'btn danger', onclick: async () => { close(); try { await call('instance:delete', { id: inst.id }); toast('Instance deleted.', 'ok'); if (S.view === 'instance') setView('library'); } catch {} } }, svg('trash'), 'Delete'))));

@@ -95,6 +95,15 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
     }
 }
 
+/// Loads the list of Minecraft versions once.
+pub fn ask_mc_list(app: &mut GlassApp) {
+    let m = &mut app.views.modals;
+    if m.mc_list.is_none() && !m.mc_loading && !m.mc_error {
+        m.mc_loading = true;
+        app.sh.call("mod_mc", "meta:mcVersions", json!({}));
+    }
+}
+
 fn ask_loaders(app: &mut GlassApp, mc: &str) {
     for t in ["fabric", "quilt", "forge", "neoforge"] {
         let k = format!("{t}|{mc}");
@@ -139,11 +148,8 @@ pub fn show(app: &mut GlassApp, ctx: &egui::Context) {
     if app.views.open_create && app.views.modals.create.is_none() {
         app.views.open_create = false;
         app.views.modals.create = Some(Create { loader: "fabric".into(), ..Default::default() });
-        if app.views.modals.mc_list.is_none() && !app.views.modals.mc_loading {
-            app.views.modals.mc_loading = true;
-            app.views.modals.mc_error = false;
-            app.sh.call("mod_mc", "meta:mcVersions", json!({}));
-        }
+        app.views.modals.mc_error = false;
+        ask_mc_list(app);
     }
     if let Some((i, id)) = app.views.pending_menu.take() {
         let inst = app.sh.instances.iter().find(|x| s(x, "id") == id).cloned();
@@ -353,11 +359,11 @@ impl Color32Danger {
 fn delete(app: &mut GlassApp, ctx: &egui::Context) {
     let Some(id) = app.views.confirm_delete.clone() else { return };
     let name = app.sh.instances.iter().find(|i| s(i, "id") == id).map(|i| s(i, "name").to_string()).unwrap_or_default();
-    let body = format!("“{name}” will be deleted together with its worlds, mods and configuration. This cannot be undone.");
+    let body = format!("“{name}” goes to the trash with its worlds, mods and configuration. You can restore it for 30 days, then it is removed for good.");
     match ask_modal(ctx, "m_delete", "Delete this instance?", &[body], "Delete", true, Some("trash"), None, false) {
         Some(true) => {
             app.views.confirm_delete = None;
-            app.sh.call("mod_ok", "instance:delete", json!({"id": id}));
+            app.sh.call("sf_del", "instance:delete", json!({"id": id}));
         }
         Some(false) => app.views.confirm_delete = None,
         None => {}

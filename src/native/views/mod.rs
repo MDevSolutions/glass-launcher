@@ -18,6 +18,7 @@ mod modals;
 mod pack_updates;
 mod placeholder;
 mod saves;
+pub mod safety;
 mod servers;
 pub mod settings;
 
@@ -60,6 +61,7 @@ pub struct ViewState {
     pub pu: pack_updates::PuState,
     pub ms: Option<saves::GhFlow>,
     pub game_since: Option<std::time::Instant>,
+    pub safe: safety::Safety,
 }
 
 impl ViewState {
@@ -91,6 +93,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui, main: Rect) {
     modals::show(app, ui.ctx());
     extra_modals::show(app, ui.ctx());
     pack_updates::show(app, ui.ctx());
+    safety::show(app, ui.ctx());
     game::dock(app, ui.ctx());
 }
 
@@ -170,6 +173,7 @@ fn dispatch_replies(app: &mut GlassApp) {
             k if k.starts_with("loc_") => settings::loc_on_reply(app, k, &v),
             k if k.starts_with("pu_") => pack_updates::on_reply(app, k, &v),
             k if k.starts_with("xm_") => extra_modals::on_reply(app, k, &v),
+            k if k.starts_with("sf_") => safety::on_reply(app, k, &v),
             k if k.starts_with("ins_") => instance::on_reply(app, k, &v),
             k if k.starts_with("mod_") => modals::on_reply(app, k, &v),
             k if k.starts_with("disc_") => discover::on_reply(app, k, &v),

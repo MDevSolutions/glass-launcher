@@ -115,6 +115,7 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
                 let f = v["data"]["failures"].as_array().map(|a| a.len()).unwrap_or(0);
                 app.sh.toast(if n > 0 { format!("Updated {n} mod(s).") } else { "Nothing was updated.".into() }, if f > 0 { "warn" } else { "ok" });
                 let cur = app.views.inst.id.clone();
+                super::safety::offer_missing(app, &cur, &v["data"]["failures"]);
                 app.sh.call(&format!("ins_mods:{cur}"), "mods:list", json!({"id": cur}));
             } else {
                 app.sh.toast(err, "error");
@@ -150,6 +151,7 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
             pu.banner.remove(&pid);
             if ok {
                 app.sh.toast(format!("Modpack updated to {}.", s(&v["data"], "versionName")), "ok");
+                super::safety::offer_missing(app, &pid, &v["data"]["failures"]);
                 let cur = app.views.inst.id.clone();
                 app.sh.call(&format!("ins_mods:{cur}"), "mods:list", json!({"id": cur}));
             } else {

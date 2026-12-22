@@ -157,8 +157,11 @@ jobs:
         run: |
           set -euo pipefail
           ls -la artifacts
+          # the list of changes = the body of the released commit's message
+          CHANGES="$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq .commit.message | tail -n +2)"
+          NL=$'\n\n'
           gh release create "v$VERSION" artifacts/* \
             --target "$GITHUB_SHA" \
             --title "Glass Launcher $VERSION" \
             --generate-notes \
-            --notes "**Windows:** download \`GlassLauncher-Setup.exe\` and run it - it installs for your account only, no admin rights. \`GlassLauncher-Pocket.exe\` is the portable edition: no installation, everything next to the exe. (\`GlassLauncher.exe\` is the same file as Setup, used by the updater.) **Linux / macOS (experimental):** download the \`.tar.gz\` for your system, extract it and run \`./GlassLauncher\` (on macOS run \`xattr -cr GlassLauncher\` once because the file is not notarized). SHA-256 sums are attached. (\`GlassLauncher-win-x64.zip\` exists only so that launchers older than 2.7 can still self-update.)"
+            --notes "${CHANGES}${NL}**Windows:** download \`GlassLauncher-Setup.exe\` and run it - it installs for your account only, no admin rights. \`GlassLauncher-Pocket.exe\` is the portable edition: no installation, everything next to the exe. (\`GlassLauncher.exe\` is the same file as Setup, used by the updater.) **Linux / macOS (experimental):** download the \`.tar.gz\` for your system, extract it and run \`./GlassLauncher\` (on macOS run \`xattr -cr GlassLauncher\` once because the file is not notarized). SHA-256 sums are attached. (\`GlassLauncher-win-x64.zip\` exists only so that launchers older than 2.7 can still self-update.)"

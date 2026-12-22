@@ -95,6 +95,7 @@ fn toolbar(app: &mut GlassApp, ui: &mut Ui) {
         field_ex(ui, &mut app.views.lib_q, "Search instances…", 420.0, false, Some("search"));
         let items: Vec<(&str, String)> = SORTS.iter().map(|(v, l)| (*v, l.to_string())).collect();
         dropdown(ui, "lib-sort", &items, &mut app.views.lib_sort, 210.0);
+        super::safety::trash_button(app, ui);
     });
     ui.add_space(20.0 - ui.spacing().item_spacing.y);
 }
@@ -353,25 +354,7 @@ fn tile(app: &mut GlassApp, ui: &mut Ui, rect: Rect, inst: &Value) {
             menu_open(ui.ctx(), menu_id, true);
         }
     }
-    let items: Vec<(&str, String, bool)> = vec![
-        ("sliders", "Instance settings".into(), false),
-        ("gem", "Appearance and group…".into(), false),
-        ("copy", "Duplicate…".into(), false),
-        ("folder", "Open game folder".into(), false),
-        ("wrench", "Verify and repair files".into(), false),
-        ("history", "Snapshots and rollback".into(), false),
-        ("arrow-up", "Export instance…".into(), false),
-        ("trash", "Delete instance".into(), true),
-    ];
-    if let Some(i) = popup_menu(ui.ctx(), menu_id, more, &items) {
-        match i {
-            0 => app.sh.goto = Some(View::Instance(id.clone())),
-            3 => app.sh.call("noop", "instance:folder", json!({"id": id})),
-            4 => app.sh.call("repair", "instance:repair", json!({"id": id})),
-            7 => app.views.confirm_delete = Some(id.clone()),
-            _ => app.views.pending_menu = Some((i, id.clone())),
-        }
-    }
+    super::safety::inst_menu(app, ui.ctx(), menu_id, more, &id);
     // stats
     let stats = stats_of(&app.sh.running, inst);
     let sy = r.top() + 19.0 + 58.0 + 16.0;

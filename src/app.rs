@@ -66,10 +66,17 @@ impl TaskState {
     }
 }
 
-struct Inner {
+/// Where the game goes right after it starts.
+#[derive(Default, Clone, Debug)]
+pub struct Quick {
+    pub join: Option<String>,
+    pub world: Option<String>,
+}
+
+pub(crate) struct Inner {
     task: Option<TaskState>,
     cancel: Option<CancellationToken>,
-    game: Option<(String, u32)>,
+    pub(crate) game: Option<(String, u32)>,
     stopped: bool,
     last_emit: Instant,
     queue: Vec<(u64, String, CancellationToken)>,
@@ -83,7 +90,7 @@ pub struct App {
     pub http: Arc<Http>,
     pub ep: Arc<Endpoints>,
     hooks: Hooks,
-    inner: Arc<Mutex<Inner>>,
+    pub(crate) inner: Arc<Mutex<Inner>>,
     gate: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -108,7 +115,7 @@ pub fn total_ram_mb() -> u64 {
     }
 }
 
-fn dir_size(p: &Path) -> u64 {
+pub(crate) fn dir_size(p: &Path) -> u64 {
     let mut total = 0;
     if let Ok(rd) = std::fs::read_dir(p) {
         for e in rd.flatten() {
@@ -134,10 +141,10 @@ fn mask(v: &Value) -> Value {
     }
 }
 
-fn s_of(v: &Value, k: &str) -> String {
+pub(crate) fn s_of(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or("").to_string()
 }
-fn u_of(v: &Value, k: &str) -> u64 {
+pub(crate) fn u_of(v: &Value, k: &str) -> u64 {
     v[k].as_u64().or_else(|| v[k].as_str().and_then(|s| s.parse().ok())).unwrap_or(0)
 }
 
@@ -150,16 +157,16 @@ impl App {
         Ok(Arc::new(App { paths, store, http, ep: Arc::new(ep), hooks, inner: Arc::new(Mutex::new(Inner { task: None, cancel: None, game: None, stopped: false, last_emit: Instant::now() - Duration::from_secs(1), queue: vec![], next_qid: 1, mod_counts: Default::default() })), gate: Arc::new(tokio::sync::Mutex::new(())) }))
     }
 
-    fn emit(&self, ch: &str, v: Value) {
+    pub(crate) fn emit(&self, ch: &str, v: Value) {
         (self.hooks.emit)(ch, v);
     }
 
-    fn quick_ctx(&self) -> Ctx {
+    pub(crate) fn quick_ctx(&self) -> Ctx {
         Ctx::new(self.paths.clone(), self.http.clone(), self.ep.clone(), Progress::noop(), CancellationToken::new())
     }
 
     /// Instance list for the UI (with the mod count).
-    fn instances_json(&self) -> Value {
+    pub(crate) fn instances_json(&self) -> Value {
         let ctx = self.quick_ctx();
         let list: Vec<Value> = self
             .store
@@ -195,7 +202,7 @@ impl App {
         Value::Array(list)
     }
 
-    fn public_config(&self) -> Value {
+    pub(crate) fn public_config(&self) -> Value {
         let c = self.store.load_config();
         let signed = !c.ms_session.is_empty();
         let mut v = serde_json::to_value(&c).unwrap_or(json!({}));
@@ -211,7 +218,7 @@ impl App {
         v
     }
 
-    fn guard_inst(&self, id: &str) -> Result<()> {
+    pub(crate) fn guard_inst(&self, id: &str) -> Result<()> {
         if self.inner.lock().unwrap().game.as_ref().map(|g| g.0 == id).unwrap_or(false) {
             return Err(Error::msg("Close the game first – changing files while it runs can break something."));
         }
@@ -245,7 +252,7 @@ impl App {
     }
 
     /// Runs a background task with a progress bar and the ability to cancel. Only one at a time.
-    async fn run_task<T, F, Fut>(self: &Arc<Self>, title: String, f: F) -> Result<T>
+    pub(crate) async fn run_task<T, F, Fut>(self: &Arc<Self>, title: String, f: F) -> Result<T>
     where
         F: FnOnce(Ctx) -> Fut,
         Fut: Future<Output = Result<T>>,
@@ -518,7 +525,10 @@ impl App {
                 }
                 Ok(json!(true))
             }
-            "instance:play" => self.play(&s_of(arg, "id"), arg["join"].as_str().map(String::from)).await,
+            "instance:play" => {
+                let opt = |k: &str| arg[k].as_str().filter(|x| !x.is_empty()).map(String::from);
+                self.play(&s_of(arg, "id"), Quick { join: opt("join"), world: opt("world") }).await
+            }
             "instance:stop" => {
                 let pid = self.inner.lock().unwrap().game.as_ref().map(|g| g.1);
                 if let Some(pid) = pid {
@@ -548,10 +558,10 @@ impl App {
                 if self.inner.lock().unwrap().game.as_ref().map(|g| g.0 == id).unwrap_or(false) {
                     return Err(Error::msg("Close the game first."));
                 }
-                self.store.get_instance(&id)?;
-                tokio::fs::remove_dir_all(self.paths.instance_dir(&id)).await?;
+                let inst = self.store.get_instance(&id)?;
+                let item = crate::trash::put(&self.paths, &id, &inst.name)?;
                 self.emit("instances", self.instances_json());
-                Ok(json!(true))
+                Ok(json!(item))
             }
             "snapshot:list" => {
                 let id = s_of(arg, "id");
@@ -1125,7 +1135,7 @@ impl App {
                 let p = self.paths.clone();
                 Ok(tokio::task::spawn_blocking(move || json!({"total": dir_size(&p.data), "instances": dir_size(&p.instances), "runtime": dir_size(&p.runtime), "minecraft": dir_size(&p.minecraft)})).await?)
             }
-            other => Err(Error::msg(format!("Unknown channel: {other}"))),
+            other => self.dispatch_more(other, arg).await,
         }
     }
 
@@ -1149,11 +1159,18 @@ impl App {
                 Ok(GameAccount { microsoft: true, name: s.name, uuid: s.uuid, access_token: s.mc_token, xuid: s.xuid })
             }
             Err(e) if e.is_cancelled() => Err(e),
+            // no internet, or the Microsoft / Minecraft service is down: the remembered account can still play offline
+            // (same UUID, so worlds keep the inventory); a rejected sign-in is a different matter
+            Err(e) if account_unreachable(&e) && !cfg.account.name.is_empty() && cfg.account.uuid.as_deref().map(|u| !u.is_empty()).unwrap_or(false) => {
+                lwarn!("The Microsoft account cannot be reached – starting offline as {}. {}", cfg.account.name, e.detail());
+                self.emit("toast", json!({"kind": "warn", "text": format!("No connection to the Microsoft account – starting offline as {}. Online servers will not let you in.", cfg.account.name)}));
+                Ok(GameAccount { microsoft: false, uuid: cfg.account.uuid.unwrap_or_default(), name: cfg.account.name, access_token: "0".into(), xuid: String::new() })
+            }
             Err(e) => Err(Error::msg(format!("Could not refresh the Microsoft sign-in (sign in again in Settings). {e}"))),
         }
     }
 
-    async fn play(self: &Arc<Self>, id: &str, join: Option<String>) -> Result<Value> {
+    pub(crate) async fn play(self: &Arc<Self>, id: &str, quick: Quick) -> Result<Value> {
         if self.inner.lock().unwrap().game.is_some() {
             return Err(Error::msg("The game is already running."));
         }
@@ -1176,7 +1193,7 @@ impl App {
             self.emit("toast", json!({"kind": "ok", "text": format!("Files repaired before launch: {}.", out.repaired)}));
         }
         if !out.failures.is_empty() {
-            self.emit("toast", json!({"kind": "warn", "text": format!("{} {} could not be downloaded – the game may not work properly (list in the Console).", out.failures.len(), if out.failures.len() == 1 { "file" } else { "files" }), "view": "console"}));
+            self.emit("toast", json!({"kind": "warn", "text": format!("{} {} could not be downloaded – the game may not work properly.", out.failures.len(), if out.failures.len() == 1 { "file" } else { "files" }), "missing": id}));
         }
         let mut inst: Instance = out.instance.clone();
         let mut java_exe = out.java_exe.clone();
@@ -1199,7 +1216,15 @@ impl App {
         linfo!("▶ Launching {} as {} ({})", inst.name, account.name, if account.microsoft { "Microsoft account" } else { "offline" });
         let game_dir = self.paths.game_dir(id);
         let mut cmd = launch::build_command(&self.paths, &out.prepared, &inst, &account, &cfg, &java_exe, &game_dir);
-        if let Some((host, port)) = join.as_deref().and_then(servers::parse_addr) {
+        if let Some(w) = quick.world.as_deref() {
+            crate::worlds::world_dir(&self.quick_ctx(), id, w)?;
+            if servers::quick_play(&inst.mc_version) {
+                linfo!("Opening the world “{w}”");
+                cmd.args.extend(["--quickPlaySingleplayer".to_string(), w.to_string()]);
+            } else {
+                self.emit("toast", json!({"kind": "info", "text": "Starting straight into a world works from Minecraft 1.20 – pick the world in the game menu."}));
+            }
+        } else if let Some((host, port)) = quick.join.as_deref().and_then(servers::parse_addr) {
             linfo!("Joining server {host}:{port}");
             cmd.args.extend(servers::join_args(&inst.mc_version, &host, port));
         }
@@ -1369,6 +1394,15 @@ impl App {
         if let Some((_, pid)) = self.inner.lock().unwrap().game.clone() {
             crate::proc::kill_tree(pid);
         }
+    }
+}
+
+/// Failed because of the network or the service – as opposed to a sign-in that was rejected.
+pub fn account_unreachable(e: &Error) -> bool {
+    match e {
+        Error::Net { .. } => true,
+        Error::Http { status, .. } => *status >= 500 || *status == 429,
+        _ => false,
     }
 }
 

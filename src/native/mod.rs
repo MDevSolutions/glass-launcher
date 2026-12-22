@@ -136,11 +136,22 @@ pub enum View {
     Game,
 }
 
+/// What the button on a notification does.
+#[derive(Clone)]
+pub enum ToastAct {
+    Go(View),
+    /// reply key, channel, argument
+    Call(String, String, Value),
+    /// Opens the window with files to download by hand (instance id).
+    Missing(String),
+}
+
 pub struct Toast {
     pub text: String,
     pub kind: String,
     pub born: Instant,
     pub id: u64,
+    pub act: Option<(String, ToastAct)>,
 }
 
 pub struct Shared {
@@ -165,8 +176,13 @@ pub struct Shared {
 
 impl Shared {
     pub fn toast(&mut self, text: impl Into<String>, kind: &str) {
+        let act = (kind == "error").then(|| ("Details".to_string(), ToastAct::Go(View::Console)));
+        self.toast_act(text, kind, act);
+    }
+    /// A notification with a button (label, action).
+    pub fn toast_act(&mut self, text: impl Into<String>, kind: &str, act: Option<(String, ToastAct)>) {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        self.toasts.push(Toast { text: i18n::tr(&text.into()).into_owned(), kind: kind.into(), born: Instant::now(), id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) });
+        self.toasts.push(Toast { text: i18n::tr(&text.into()).into_owned(), kind: kind.into(), born: Instant::now(), id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), act });
         while self.toasts.len() > 4 {
             self.toasts.remove(0);
         }
@@ -342,9 +358,20 @@ impl GlassApp {
                     "toast" => {
                         let text = p["text"].as_str().unwrap_or("").to_string();
                         let kind = p["kind"].as_str().unwrap_or("info").to_string();
-                        self.sh.toast(text, &kind);
+                        let act = if let Some(id) = p["missing"].as_str() {
+                            Some(("Files".to_string(), ToastAct::Missing(id.into())))
+                        } else if kind == "error" || p["view"].as_str() == Some("console") {
+                            Some(("Details".to_string(), ToastAct::Go(View::Console)))
+                        } else {
+                            None
+                        };
+                        self.sh.toast_act(text, &kind, act);
                     }
                     "crash" | "app:update" => views::extra_on_event(self, &name, p),
+                    "sync:hint" => {
+                        let text = p["text"].as_str().unwrap_or("").to_string();
+                        self.sh.toast_act(text, "info", Some(("Saves".into(), ToastAct::Go(View::Saves))));
+                    }
                     other => self.views.on_event(other, p),
                 },
                 Msg::Image(url, pixelated, img) => {
@@ -383,6 +410,20 @@ impl GlassApp {
             T::Servers => View::Servers,
             T::Settings => View::Settings,
             T::Console => View::Console,
+            T::Play { id, join, world } => {
+                if self.sh.running.is_some() {
+                    self.sh.toast("The game is already running.", "warn");
+                    View::Game
+                } else if self.sh.instances.iter().any(|i| i["id"].as_str() == Some(&id)) {
+                    self.sh.launching = Some(id.clone());
+                    self.views.game_ready = false;
+                    self.sh.call("play", "instance:play", json!({"id": id, "join": join, "world": world}));
+                    View::Game
+                } else {
+                    self.sh.toast("This shortcut points to an instance that does not exist here.", "warn");
+                    View::Library
+                }
+            }
             T::Instance(id) if self.sh.instances.iter().any(|i| i["id"].as_str() == Some(&id)) => View::Instance(id),
             T::Instance(_) => {
                 self.sh.toast("This link points to an instance that does not exist here.", "warn");
@@ -599,12 +640,12 @@ impl GlassApp {
         // the web UI pauses the timer while the pointer is over a toast
         let ptr = ui.input(|i| i.pointer.hover_pos());
         let hovered: Option<u64> = ui.ctx().data(|d| d.get_temp(egui::Id::new("toast_hover")));
-        self.sh.toasts.retain(|t| Some(t.id) == hovered || now.duration_since(t.born) < Duration::from_secs(if t.kind == "error" { 12 } else { 6 }));
+        self.sh.toasts.retain(|t| Some(t.id) == hovered || now.duration_since(t.born) < Duration::from_secs(if t.act.is_some() { 12 } else { 6 }));
         let dock_h: f32 = ui.ctx().data(|d| d.get_temp(egui::Id::new("dock_h"))).unwrap_or(0.0);
         let width = 380.0f32.min(full.width() - 130.0);
         let mut y = full.bottom() - 22.0 - dock_h;
         let mut dismiss: Option<u64> = None;
-        let mut goto_console = false;
+        let mut run: Option<ToastAct> = None;
         let mut new_hover: Option<u64> = None;
         for t in self.sh.toasts.iter().rev() {
             let (ico, col, bg, bd) = match t.kind.as_str() {
@@ -613,8 +654,9 @@ impl GlassApp {
                 "warn" => ("alert", Color32::from_rgb(0xff, 0xc0, 0x8f), rgba(255, 161, 97, 0.18), rgba(255, 161, 97, 0.55)),
                 _ => ("info", DIAMOND, rgba(77, 227, 208, 0.16), Color32::TRANSPARENT),
             };
-            let act = t.kind == "error";
-            let act_w = if act { 8.0 + ui.painter().layout_no_wrap(i18n::tr("Details").into_owned(), bold(14.0), DIAMOND).size().x + 8.0 + 12.0 } else { 0.0 };
+            let label = t.act.as_ref().map(|a| i18n::tr(&a.0).into_owned()).unwrap_or_default();
+            let act = t.act.is_some();
+            let act_w = if act { 8.0 + ui.painter().layout_no_wrap(label.clone(), bold(14.0), DIAMOND).size().x + 8.0 + 12.0 } else { 0.0 };
             let text_w = width - 2.0 - 14.0 - 24.0 - 12.0 - act_w - 12.0 - 26.0 - 10.0;
             let mut job = egui::text::LayoutJob::single_section(t.text.clone(), egui::TextFormat { font_id: body(14.0), color: TEXT, line_height: Some(21.0), ..Default::default() });
             job.wrap.max_width = text_w;
@@ -640,7 +682,7 @@ impl GlassApp {
                 dismiss = Some(t.id);
             }
             if act {
-                let g = ui.painter().layout_no_wrap(i18n::tr("Details").into_owned(), bold(14.0), DIAMOND);
+                let g = ui.painter().layout_no_wrap(label, bold(14.0), DIAMOND);
                 let ar = Rect::from_min_size(pos2(xr.left() - 12.0 - g.size().x - 16.0, cy - 14.0), vec2(g.size().x + 16.0, 28.0));
                 let arsp = ui.interact(ar, ui.id().with(("toast_a", t.id)), Sense::click());
                 if arsp.hovered() {
@@ -650,7 +692,8 @@ impl GlassApp {
                 ui.painter().galley(pos2(ar.left() + 8.0, cy - g.size().y / 2.0), g, DIAMOND);
                 if arsp.clicked() {
                     dismiss = Some(t.id);
-                    goto_console = true;
+                    run = t.act.as_ref().map(|a| a.1.clone());
+                    dismiss = Some(t.id);
                 }
             }
             if ptr.map(|q| r.contains(q)).unwrap_or(false) {
@@ -667,8 +710,11 @@ impl GlassApp {
         if let Some(id) = dismiss {
             self.sh.toasts.retain(|t| t.id != id);
         }
-        if goto_console {
-            self.sh.goto = Some(View::Console);
+        match run {
+            Some(ToastAct::Go(v)) => self.sh.goto = Some(v),
+            Some(ToastAct::Call(key, ch, arg)) => self.sh.call(&key, &ch, arg),
+            Some(ToastAct::Missing(id)) => views::safety::ask_missing(self, &id),
+            None => {}
         }
         if !self.sh.toasts.is_empty() {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
@@ -680,6 +726,11 @@ impl eframe::App for GlassApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.pump(&ctx);
+        // closing the window would end the play-time counter and the crash check of a running game
+        if self.sh.running.is_some() && !self.views.safe.quit && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.views.safe.close_ask = true;
+        }
         #[cfg(feature = "pocket")]
         if let Some(n) = &self.net {
             n.pump();
@@ -804,6 +855,10 @@ pub fn run(paths: Arc<Paths>, rt: tokio::runtime::Runtime, link: Option<crate::l
         });
     }
     let app = App::new(paths, Endpoints::default(), hooks).map_err(|e| e.to_string())?;
+    {
+        let a = app.clone();
+        rt.spawn_blocking(move || crate::trash::purge(&a.paths));
+    }
     crate::logger::set_ui_debug(app.store.load_config().verbose_log);
     {
         let a = app.clone();

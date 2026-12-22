@@ -20,6 +20,29 @@ pub enum Target {
     Console,
     Instance(String),
     Github,
+    /// Start an instance, optionally straight into a server or a world. Only from a desktop shortcut, never from a link.
+    Play { id: String, join: String, world: String },
+}
+
+const PLAY: &str = "play:";
+
+/// Command-line switches of a desktop shortcut.
+pub fn play_args(id: &str, join: &str, world: &str) -> Vec<String> {
+    let mut v = vec!["--play".to_string(), id.to_string()];
+    for (k, x) in [("--join", join), ("--world", world)] {
+        if !x.is_empty() {
+            v.extend([k.to_string(), x.to_string()]);
+        }
+    }
+    v
+}
+
+/// A message from another start of the launcher: a link, or a play request from a shortcut.
+pub fn parse_msg(msg: &str) -> Option<Target> {
+    let Some(j) = msg.strip_prefix(PLAY) else { return parse(msg) };
+    let v: serde_json::Value = serde_json::from_str(j).ok()?;
+    let g = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    Some(Target::Play { id: g("id"), join: g("join"), world: g("world") }).filter(|_| !g("id").is_empty())
 }
 
 pub fn parse(url: &str) -> Option<Target> {
@@ -48,7 +71,16 @@ pub fn parse(url: &str) -> Option<Target> {
 /// The link passed by Windows (`GlassLauncher.exe --url "glass://…"`). It only counts as the FIRST argument, and the caller
 /// must then ignore all others: a crafted link could otherwise smuggle in further command-line switches.
 pub fn from_args(args: &[String]) -> Option<String> {
-    (args.get(1).map(String::as_str) == Some("--url")).then(|| args.get(2).cloned().unwrap_or_default())
+    match args.get(1).map(String::as_str) {
+        // whatever a web page put after `glass:` can never become a play request
+        Some("--url") => Some(args.get(2).filter(|u| !u.starts_with(PLAY)).cloned().unwrap_or_default()),
+        Some("--play") => {
+            let rest = args.get(3..).unwrap_or(&[]);
+            let after = |k: &str| rest.chunks(2).find(|c| c[0] == k).and_then(|c| c.get(1).cloned()).unwrap_or_default();
+            Some(format!("{PLAY}{}", serde_json::json!({"id": args.get(2).cloned().unwrap_or_default(), "join": after("--join"), "world": after("--world")})))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(windows)]
@@ -86,11 +118,11 @@ pub async fn listen(data: std::path::PathBuf, on: impl Fn(Target) + Send + 'stat
         server.connect().await?;
         let mut client = std::mem::replace(&mut server, ServerOptions::new().access_outbound(false).create(&name)?);
         let mut buf = Vec::new();
-        let read = async { (&mut client).take(512).read_to_end(&mut buf).await };
+        let read = async { (&mut client).take(4096).read_to_end(&mut buf).await };
         // a broken pipe is what a finished writer looks like; whatever arrived before it is complete
         let _ = tokio::time::timeout(std::time::Duration::from_secs(2), read).await;
         // an unknown link still means that the user wants to see the launcher
-        if let Some(t) = std::str::from_utf8(&buf).ok().filter(|m| !m.is_empty()).map(|m| parse(m).unwrap_or(Target::Focus)) {
+        if let Some(t) = std::str::from_utf8(&buf).ok().filter(|m| !m.is_empty()).map(|m| parse_msg(m).unwrap_or(Target::Focus)) {
             on(t);
         }
     }
@@ -127,6 +159,18 @@ mod tests {
         let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(from_args(&a(&["x.exe", "--url", "glass://saves", "--uninstall"])).as_deref(), Some("glass://saves"));
         assert_eq!(from_args(&a(&["x.exe", "--uninstall", "--url", "glass://saves"])), None);
+    }
+
+    #[test]
+    fn only_shortcuts_can_start_a_game() {
+        let mut a = vec!["x.exe".to_string()];
+        a.extend(play_args("my-pack", "", "New World (1)"));
+        let want = Target::Play { id: "my-pack".into(), join: String::new(), world: "New World (1)".into() };
+        assert_eq!(parse_msg(&from_args(&a).unwrap()), Some(want));
+        let evil = "play:{\"id\":\"my-pack\"}".to_string();
+        assert_eq!(from_args(&["x.exe".into(), "--url".into(), evil.clone()]).as_deref(), Some(""));
+        assert_eq!(parse(&evil), None);
+        assert_eq!(parse("glass:play:{\"id\":\"my-pack\"}"), None);
     }
 
     #[cfg(windows)]

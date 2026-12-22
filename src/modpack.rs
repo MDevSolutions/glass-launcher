@@ -88,11 +88,22 @@ pub fn safe_rel(p: &str) -> bool {
     !p.is_empty() && !p.starts_with('/') && !p.starts_with('\\') && !p.contains(':') && !p.split(['/', '\\']).any(|c| c == "..")
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct PackFailure {
     pub name: String,
     pub reason: String,
     pub url: Option<String>,
+    /// What to look for when the player downloads the file by hand (empty when the source no longer says).
+    pub file_name: String,
+    pub folder: String,
+    pub size: u64,
+    pub sha1: Option<String>,
+}
+
+/// The page where a file can be downloaded by hand.
+pub fn file_page(e: &LockEntry) -> Option<String> {
+    e.site.as_ref().map(|s| if (e.source == "curseforge" || e.source.is_empty()) && e.file_id > 0 { format!("{s}/files/{}", e.file_id) } else { s.clone() })
 }
 
 pub fn verifier(ctx: &Ctx) -> Arc<Verifier> {
@@ -139,7 +150,7 @@ pub async fn resolve_pack(ctx: &Ctx, cf: &CurseForge, pack: &[(u64, u64)]) -> Re
         let site = proj.and_then(|j| j["links"]["websiteUrl"].as_str()).map(String::from);
         let pname = proj.and_then(|j| j["name"].as_str()).map(String::from);
         let Some(fi) = info.get(f) else {
-            failures.push(PackFailure { name: pname.unwrap_or_else(|| format!("project {p}")), reason: "the file was removed from CurseForge".into(), url: site });
+            failures.push(PackFailure { name: pname.unwrap_or_else(|| format!("project {p}")), reason: "the file was removed from CurseForge".into(), url: site, ..Default::default() });
             continue;
         };
         lock.push(LockEntry {
@@ -217,7 +228,11 @@ pub async fn sync_pack(ctx: &Ctx, v: &Arc<Verifier>, lock: &[LockEntry], game_di
             PackFailure {
                 name: e.map(|e| e.name.clone()).unwrap_or_else(|| f.name.clone()),
                 reason: f.reason.clone(),
-                url: e.and_then(|e| e.site.as_ref().map(|s| if e.source == "curseforge" || e.source.is_empty() { format!("{s}/files/{}", e.file_id) } else { s.clone() })),
+                url: e.and_then(|e| file_page(e)),
+                file_name: e.map(|e| e.file_name.clone()).unwrap_or_default(),
+                folder: e.map(|e| e.folder.clone()).unwrap_or_default(),
+                size: e.map(|e| e.size).unwrap_or(0),
+                sha1: e.and_then(|e| e.sha1.clone()),
             }
         })
         .collect();

@@ -280,6 +280,8 @@ pub struct PackDiff {
     pub applied: bool,
     pub failures: Vec<PackFailure>,
     pub snapshot: Option<String>,
+    /// How many worlds were copied before the update.
+    pub worlds: u32,
 }
 
 struct NewPack {
@@ -477,8 +479,13 @@ async fn update_inner(ctx: &Ctx, store: &Store, mut inst: Instance, version_id: 
     }
 
     ctx.report(0.42, "Saving a snapshot before updating…");
-    let snap = crate::snapshot::create_blocking(&ctx.sub(0.42, 0.55), &id, &format!("Before pack update to {}", np.name), false)?;
+    let snap = crate::snapshot::create_blocking(&ctx.sub(0.42, 0.5), &id, &format!("Before pack update to {}", np.name), false)?;
     diff.snapshot = Some(snap.id);
+    // snapshots leave worlds out, but a new pack version can damage them (removed mods, a newer Minecraft)
+    {
+        let (c, i, why) = (ctx.sub(0.5, 0.55), id.clone(), format!("Before pack update to {}", np.name));
+        diff.worlds = tokio::task::spawn_blocking(move || crate::worlds::backup_all(&c, &i, &why)).await?? as u32;
+    }
 
     // environment (when Minecraft/loader changed)
     let v = modpack::verifier(ctx);

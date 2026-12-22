@@ -111,8 +111,8 @@ pub fn show(app: &mut GlassApp, ctx: &egui::Context) {
     }
     // files dropped on the window
     let dropped: Vec<String> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().display().to_string()).collect());
-    if let Some(p) = dropped.first() {
-        app.sh.call("xm_import", "transfer:import", json!({"path": p}));
+    if !dropped.is_empty() {
+        super::safety::dropped(app, dropped);
     }
     export(app, ctx);
     import(app, ctx);
@@ -360,7 +360,7 @@ fn crash(app: &mut GlassApp, ctx: &egui::Context) {
                 close = true;
             }
             "repair" => {
-                app.sh.call("repair", "instance:repair", json!({"id": id}));
+                app.sh.call(&format!("sf_repair:{id}"), "instance:repair", json!({"id": id}));
                 close = true;
             }
             "search" => {

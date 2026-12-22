@@ -126,7 +126,7 @@ fn main() {
             locked = f.try_lock().is_ok();
         }
         if !locked {
-            if !link::send(&paths.data, url.as_deref().unwrap_or("glass://")) {
+            if !link::send(&paths.data, url.as_deref().filter(|u| !u.is_empty()).unwrap_or("glass://")) {
                 error_box("Glass Launcher", "The launcher is already running.");
             }
             return;
@@ -166,7 +166,7 @@ fn main() {
         web::run(paths, rt);
         return;
     }
-    if let Err(e) = native::run(paths, rt, url.as_deref().and_then(link::parse)) {
+    if let Err(e) = native::run(paths, rt, url.as_deref().and_then(link::parse_msg)) {
         crash_log(&format!("native interface: {e}"));
         error_box("Glass Launcher", &e);
     }

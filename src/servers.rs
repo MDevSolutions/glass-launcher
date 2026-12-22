@@ -42,14 +42,18 @@ pub fn parse_addr(a: &str) -> Option<(String, u16)> {
     Some((a.to_string(), 25565))
 }
 
-/// Game arguments for joining a server (new versions: quick play; older: --server/--port).
-pub fn join_args(mc: &str, host: &str, port: u16) -> Vec<String> {
+/// Does this Minecraft version have quick play (start straight into a world or server)?
+pub fn quick_play(mc: &str) -> bool {
     let minor = mc.strip_prefix("1.").and_then(|r| r.split(['.', '-']).next()).and_then(|m| m.parse::<u32>().ok());
-    let modern = match minor {
+    match minor {
         Some(m) => m >= 20,
         None => !mc.starts_with("1."), // snapshots like "24w14a" and versions like "26.1"
-    };
-    if modern {
+    }
+}
+
+/// Game arguments for joining a server (new versions: quick play; older: --server/--port).
+pub fn join_args(mc: &str, host: &str, port: u16) -> Vec<String> {
+    if quick_play(mc) {
         vec!["--quickPlayMultiplayer".into(), format!("{host}:{port}")]
     } else {
         vec!["--server".into(), host.into(), "--port".into(), port.to_string()]

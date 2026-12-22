@@ -30,6 +30,8 @@ pub struct InstSettings {
 pub struct InstState {
     pub id: String,
     pub tab: String,
+    /// Tab to open on the next frame (set by menus elsewhere).
+    pub want_tab: Option<String>,
     pub filter: String,
     pub mods: HashMap<String, Vec<Value>>,
     pub snaps: HashMap<String, Vec<Value>>,
@@ -110,18 +112,27 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
     }
 }
 
-fn load_mods(app: &mut GlassApp, id: &str) {
+pub fn load_mods(app: &mut GlassApp, id: &str) {
+    if app.views.inst.id != id {
+        return;
+    }
     app.sh.call(&format!("ins_mods:{id}"), "mods:list", json!({"id": id}));
 }
 
 pub fn show(app: &mut GlassApp, ui: &mut Ui, id: &str) {
     let Some(inst) = app.sh.instances.iter().find(|i| s(i, "id") == id).cloned() else {
-        app.sh.goto = Some(View::Library);
+        if app.sh.loaded {
+            app.sh.goto = Some(View::Library);
+        }
         return;
     };
+    let want = app.views.inst.want_tab.take();
     if app.views.inst.id != id {
         app.views.inst = InstState { id: id.to_string(), tab: std::env::var("GLASS_TAB").unwrap_or_else(|_| "mod".into()), ..Default::default() };
         load_mods(app, id);
+    }
+    if let Some(t) = want {
+        app.views.inst.tab = t;
     }
     let tab_now = app.views.inst.tab.clone();
     if tab_now == "snapshots" && !app.views.inst.snaps.contains_key(id) && !app.views.inst.snap_req.contains(id) {
@@ -212,28 +223,7 @@ fn head(app: &mut GlassApp, ui: &mut Ui, inst: &Value) {
         app.sh.goto = Some(View::Game);
         app.sh.call("play", "instance:play", json!({"id": id}));
     }
-    let items: Vec<(&str, String, bool)> = vec![
-        ("sliders", "Instance settings".into(), false),
-        ("gem", "Appearance and group…".into(), false),
-        ("copy", "Duplicate…".into(), false),
-        ("folder", "Open game folder".into(), false),
-        ("wrench", "Verify and repair files".into(), false),
-        ("history", "Snapshots and rollback".into(), false),
-        ("arrow-up", "Export instance…".into(), false),
-        ("trash", "Delete instance".into(), true),
-    ];
-    if let Some(i) = popup_menu(ui.ctx(), ui.id().with("inst_more"), more.rect, &items) {
-        match i {
-            0 => app.views.inst.tab = "settings".into(),
-            3 => app.sh.call("noop", "instance:folder", json!({"id": id})),
-            4 => app.sh.call("repair", "instance:repair", json!({"id": id})),
-            5 => {
-                app.views.inst.tab = "snapshots".into();
-            }
-            7 => app.views.confirm_delete = Some(id.clone()),
-            _ => app.views.pending_menu = Some((i, id.clone())),
-        }
-    }
+    super::safety::inst_menu(app, ui.ctx(), ui.id().with("inst_more"), more.rect, &id);
 }
 
 fn tabs(app: &mut GlassApp, ui: &mut Ui, inst: &Value) {
@@ -332,9 +322,18 @@ fn content(app: &mut GlassApp, ui: &mut Ui, inst: &Value, kind: &str) {
         }
     }
     if browse {
-        app.views.disc.kind = kind.to_string();
-        app.views.disc.key.clear();
-        app.sh.goto = Some(View::Discover);
+        super::discover::open_for(app, inst, kind);
+    }
+    let miss = all.iter().filter(|r| b(r, "missing") && b(r, "enabled")).count();
+    if miss > 0 {
+        ui.add_space(18.0);
+        ui.horizontal(|ui| {
+            text(ui, format!("Files missing from this instance: {miss}."), 14.0, EMBER);
+            ui.add_space(10.0);
+            if btn("Show files").icon("download").small().show(ui).clicked() {
+                super::safety::ask_missing(app, &id);
+            }
+        });
     }
     let mut gap: f32 = 16.0;
     if kind == "mod" && inst.get("loader").map(|l| !l.is_object()).unwrap_or(true) {
@@ -360,9 +359,7 @@ fn content(app: &mut GlassApp, ui: &mut Ui, inst: &Value, kind: &str) {
         ui.add_space(34.0);
         let (title, icon) = match kind { "mod" => ("No mods yet", "cube"), "shader" => ("No shaders", "gem"), _ => ("No resource packs", "gem") };
         if empty_small(ui, false, icon, title, "You can search for them on CurseForge or Modrinth – the launcher picks versions that match this instance and adds required dependencies.", Some(("compass", "Browse"))) {
-            app.views.disc.kind = kind.to_string();
-            app.views.disc.key.clear();
-            app.sh.goto = Some(View::Discover);
+            super::discover::open_for(app, inst, kind);
         }
         return;
     }
@@ -1015,7 +1012,7 @@ fn tools_panel(app: &mut GlassApp, ui: &mut Ui, id: &str) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
             if btn("Verify and repair files").icon("wrench").show(ui).clicked() {
-                app.sh.call("repair", "instance:repair", json!({"id": id}));
+                app.sh.call(&format!("sf_repair:{id}"), "instance:repair", json!({"id": id}));
             }
             if btn("Open game folder").icon("folder").show(ui).clicked() {
                 app.sh.call("noop", "instance:folder", json!({"id": id}));

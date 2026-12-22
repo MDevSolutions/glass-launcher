@@ -187,6 +187,13 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
         if btn("").icon("refresh").ghost().show(&mut bui).clicked() {
             ping(app, &id, s(srv, "address"));
         }
+        if cfg!(windows) && btn("").icon("external").ghost().show(&mut bui).on_hover_text(crate::native::i18n::tr("Create desktop shortcut")).clicked() {
+            let inst = if s(srv, "instance").is_empty() { app.sh.instances.iter().max_by_key(|i| n(i, "lastPlayed")).map(|i| s(i, "id").to_string()) } else { Some(s(srv, "instance").to_string()) };
+            match inst {
+                Some(i) => app.sh.call("sf_shortcut", "shortcut:create", json!({"id": i, "join": s(srv, "address"), "name": s(srv, "name")})),
+                None => app.sh.toast("First create an instance for me to launch.", "warn"),
+            }
+        }
         let mut b_ = btn("Join").icon("play").enabled(!blocked);
         if !(st.get("online").is_some() && !online && !loading) {
             b_ = b_.primary();

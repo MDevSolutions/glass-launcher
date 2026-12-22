@@ -242,7 +242,7 @@ mod win {
 
     use windows::core::{Interface, GUID, HSTRING};
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
-    pub use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Programs};
+    pub use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Downloads, FOLDERID_Programs};
     use windows::Win32::UI::Shell::{IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT};
     use windows_sys::Win32::System::Registry::*;
 
@@ -257,8 +257,8 @@ mod win {
     }
 
     /// Writes a `.lnk`. Runs on its own thread so the COM apartment of the caller does not matter.
-    pub fn write_link(lnk: &Path, exe: &Path) -> Result<(), String> {
-        let (lnk, exe) = (lnk.to_path_buf(), exe.to_path_buf());
+    pub fn write_link(lnk: &Path, exe: &Path, args: &str, desc: &str) -> Result<(), String> {
+        let (lnk, exe, args, desc) = (lnk.to_path_buf(), exe.to_path_buf(), args.to_string(), desc.to_string());
         std::thread::spawn(move || {
             let make = || -> windows::core::Result<()> {
                 // SAFETY: plain COM calls on interfaces created here; all strings outlive the calls
@@ -268,7 +268,10 @@ mod win {
                     l.SetPath(&HSTRING::from(exe.as_path()))?;
                     l.SetWorkingDirectory(&HSTRING::from(exe.parent().unwrap_or(Path::new(""))))?;
                     l.SetIconLocation(&HSTRING::from(exe.as_path()), 0)?;
-                    l.SetDescription(&HSTRING::from("Glass Launcher"))?;
+                    if !args.is_empty() {
+                        l.SetArguments(&HSTRING::from(args.as_str()))?;
+                    }
+                    l.SetDescription(&HSTRING::from(desc.as_str()))?;
                     l.cast::<IPersistFile>()?.Save(&HSTRING::from(lnk.as_path()), true)
                 }
             };
@@ -408,11 +411,44 @@ pub fn create_shortcut(folder: &Path, exe: &Path) -> Result<()> {
     #[cfg(windows)]
     {
         let _ = std::fs::create_dir_all(folder);
-        win::write_link(&folder.join(SHORTCUT_NAME), exe).map_err(|e| Error::msg(format!("Could not create the shortcut: {e}")))?;
+        win::write_link(&folder.join(SHORTCUT_NAME), exe, "", "Glass Launcher").map_err(|e| Error::msg(format!("Could not create the shortcut: {e}")))?;
     }
     #[cfg(not(windows))]
     let _ = (folder, exe);
     Ok(())
+}
+
+pub fn downloads_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return win::known_folder(&win::FOLDERID_Downloads);
+    #[cfg(not(windows))]
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Downloads"))
+}
+
+pub fn desktop_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return win::known_folder(&win::FOLDERID_Desktop);
+    #[cfg(not(windows))]
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Desktop"))
+}
+
+/// A shortcut that starts one instance (see `link::play_args`). Returns the created file.
+pub fn create_play_shortcut(folder: &Path, exe: &Path, name: &str, args: &[String]) -> Result<PathBuf> {
+    let clean: String = name.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).take(80).collect();
+    let clean = clean.trim().trim_end_matches('.');
+    // a quote cannot be passed inside quotes and never appears in ids, addresses or world folders on Windows
+    let quoted: Vec<String> = args.iter().map(|a| format!("\"{}\"", a.replace('"', "").trim_end_matches('\\'))).collect();
+    #[cfg(windows)]
+    {
+        let f = folder.join(format!("{clean}.lnk"));
+        win::write_link(&f, exe, &quoted.join(" "), &format!("Minecraft – {name}")).map_err(|e| Error::msg(format!("Could not create the shortcut: {e}")))?;
+        Ok(f)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (folder, exe, clean, quoted);
+        Err(Error::msg("Shortcuts are only available on Windows."))
+    }
 }
 
 #[derive(Serialize, Clone, Debug)]

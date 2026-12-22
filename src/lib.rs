@@ -14,7 +14,10 @@ pub mod dialog;
 pub mod servers;
 pub mod crash;
 pub mod transfer;
+pub mod trash;
+pub mod worlds;
 pub mod app;
+mod app_more;
 #[cfg(feature = "pocket")]
 pub mod browser;
 pub mod auth;
@@ -22,6 +25,7 @@ pub mod installer;
 pub mod java;
 pub mod launch;
 pub mod link;
+pub mod localfiles;
 pub mod logger;
 pub mod loaders;
 pub mod meta;

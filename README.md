@@ -43,7 +43,7 @@
 
 ### `glass://` links
 
-The Standard edition opens from links such as `glass://library`, `glass://discover`, `glass://saves`, `glass://servers`, `glass://settings`, `glass://github` and `glass://instance/<id>`. A link only shows a screen of the launcher; it can never install, start or delete anything. When the launcher is already running, its window comes to the front.
+The Standard edition opens from links such as `glass://library`, `glass://discover`, `glass://saves`, `glass://servers`, `glass://settings`, `glass://github` and `glass://instance/<id>`. A link only shows a screen of the launcher; it can never install, start or delete anything (only a desktop shortcut you create in the launcher can start a game). When the launcher is already running, its window comes to the front.
 
 > No admin rights are needed: Setup writes only to your own account (`HKEY_CURRENT_USER`). Game data lives in the install folder (`data/` next to the exe); the launcher location can be changed later in Settings → Data & diagnostics → Launcher location (the whole folder is copied and verified first). An exe that is placed next to an existing `data/` folder keeps working as a portable copy.
 
@@ -51,14 +51,15 @@ The Standard edition opens from links such as `glass://library`, `glass://discov
 
 | | |
 |---|---|
-| 📦 **Modpacks** | CurseForge and Modrinth (`.mrpack`), version picker, file verification before every launch, pack updates with an automatic safety snapshot. |
-| 🧩 **Mods** | Add single mods, shaders and resource packs with automatic dependencies, bulk actions, changelogs, updates. |
+| 📦 **Modpacks** | CurseForge and Modrinth (`.mrpack`), version picker, file verification before every launch, pack updates with an automatic safety snapshot and copies of your worlds. |
+| 🛟 **Nothing gets lost** | Deleted instances wait 30 days in a trash with one-click undo, a Microsoft account also works without internet, files that must be downloaded by hand are picked up from your Downloads folder, and closing the launcher during a game asks first. |
+| 🧩 **Mods** | Add single mods, shaders and resource packs with automatic dependencies, filters by version and loader, drag and drop of your own files, bulk actions, changelogs, updates. |
 | 🛠 **Custom instances** | An empty instance with the Minecraft version and loader you choose (Vanilla / Fabric / Quilt / Forge / NeoForge). |
 | ☁️ **Cloud saves** | Two-way world sync through a **private** GitHub repository with conflict detection and local backups. Sign in with one click (GitHub device flow) – no token to copy. |
 | ⬇ **Downloads** | Progress bar with **download speed (MB/s)**, downloaded size, retries and cancel. |
 | 🔄 **Self-update** | Checks GitHub Releases, verifies SHA-256 and replaces only the program file. Your data stays untouched. |
-| 🧰 **For players** | Launch options (resolution, own Java, env), JVM profile, crash diagnosis, RAM recommendation, favourite servers, playtime, screenshot gallery, task queue. |
-| 🌍 **Language & a11y** | English and Polish UI, high contrast, keyboard navigation, reduced motion. |
+| 🧰 **For players** | Launch options (resolution, own Java, env), JVM profile, crash diagnosis, RAM recommendation, favourite servers, desktop shortcuts that start an instance or join a server, playtime, screenshot gallery, task queue. |
+| 🌍 **Language & a11y** | English and Polish UI. |
 
 <table>
 <tr>

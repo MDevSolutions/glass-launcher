@@ -109,7 +109,26 @@ fn pats() -> &'static Vec<(Regex, fn(&regex::Captures) -> String)> {
         p!(r"^(.+)   · beta version$", |c| format!("{}   · wersja beta", g(c, 1)));
         p!(r"^(.+) does not support Minecraft (.+)$", |c| format!("{} nie obsługuje Minecrafta {}", g(c, 1), g(c, 2)));
         p!(r"^Newer version from (.+?) · (\d+) files? \((.+)\)$", |c| format!("Nowsza wersja z {} · {} {} ({})", if g(c, 1) == "the cloud" { "chmury" } else { g(c, 1) }, n(c, 2), pl(n(c, 2), "plik", "pliki", "plików"), g(c, 3)));
-        p!(r"^Installed “(.*)”, but (\d+) file\(s\) need to be downloaded manually \(see the Console\)\.$", |c| format!("Zainstalowano „{}”, ale {} plik(ów) trzeba pobrać ręcznie (zobacz Konsolę).", g(c, 1), g(c, 2)));
+        p!(r"^Installed “(.*)”, but (\d+) file\(s\) need to be downloaded manually\.$", |c| format!("Zainstalowano „{}”, ale {} {} trzeba pobrać ręcznie.", g(c, 1), n(c, 2), pl(n(c, 2), "plik", "pliki", "plików")));
+        // 3.5
+        p!(r"^“(.*)” goes to the trash with its worlds.*$", |c| format!("„{}” trafi do kosza razem ze światami, modami i konfiguracją. Przez 30 dni możesz ją przywrócić, potem znika na dobre.", g(c, 1)));
+        p!(r"^“(.*)” is in the trash for 30 days\.$", |c| format!("„{}” leży w koszu przez 30 dni.", g(c, 1)));
+        p!(r"^Could not move the instance to the trash – .* \((.*)\)$", |c| format!("Nie udało się przenieść instancji do kosza – pewnie jakiś plik jest otwarty w innym programie. Nic nie usunięto. ({})", g(c, 1)));
+        p!(r"^Shortcut “(.*)” is on the desktop\.$", |c| format!("Skrót „{}” jest na pulpicie.", g(c, 1)));
+        p!(r"^Could not create the shortcut: (.*)$", |c| format!("Nie udało się utworzyć skrótu: {}", g(c, 1)));
+        p!(r"^Found in Downloads and added: (\d+) files?\.$", |c| format!("Znaleziono w Pobranych i dodano: {} {}.", n(c, 1), pl(n(c, 1), "plik", "pliki", "plików")));
+        p!(r"^Repaired files: (\d+)\. Everything is in order now\.$", |c| format!("Naprawione pliki: {}. Teraz wszystko jest w porządku.", g(c, 1)));
+        p!(r"^Files added: (\d+)\.$", |c| format!("Dodane pliki: {}.", g(c, 1)));
+        p!(r"^Files missing from this instance: (\d+)\.$", |c| format!("Brakujące pliki w tej instancji: {}.", g(c, 1)));
+        p!(r"^Not a mod, shader or resource pack: (.*)$", |c| format!("To nie jest mod, shader ani paczka zasobów: {}", g(c, 1)));
+        p!(r"^The authors of these files do not allow .* put it into “(.*)” by itself\.$", |c| format!("Autorzy tych plików nie pozwalają innym programom ich pobierać. Otwórz stronę, kliknij Download, a launcher sam znajdzie plik w folderze Pobrane i włoży go do „{}”.", g(c, 1)));
+        p!(r"^(\d+) files? could not be downloaded – the game may not work properly\.$", |c| format!("Nie udało się pobrać: {} {} – gra może nie działać poprawnie.", n(c, 1), pl(n(c, 1), "plik", "pliki", "plików")));
+        p!(r"^No connection to the Microsoft account – starting offline as (.*)\. Online servers will not let you in\.$", |c| format!("Brak połączenia z kontem Microsoft – uruchamiam offline jako {}. Serwery online cię nie wpuszczą.", g(c, 1)));
+        p!(r"^days left: (\d+)$", |c| format!("zostało dni: {}", g(c, 1)));
+        p!(r"^(\d+) worlds?$", |c| format!("{} {}", n(c, 1), pl(n(c, 1), "świat", "światy", "światów")));
+        p!(r"^Trash \((\d+)\)$", |c| format!("Kosz ({})", g(c, 1)));
+        p!(r"^Adding files: (.*)$", |c| format!("Dodawanie plików: {}", g(c, 1)));
+        p!(r"^World not found: (.*)$", |c| format!("Nie znaleziono świata: {}", g(c, 1)));
         v
     })
 }
@@ -405,6 +424,45 @@ const EXTRA: &[(&str, &str)] = &[
     ("Let’s get playing", "Zaczynamy grę"),
     ("Pick a ready-made modpack from CurseForge or Modrinth, or build your own instance from scratch. The launcher downloads Minecraft, Java and everything else for you.", "Wybierz gotowy modpack z CurseForge lub Modrinth albo zbuduj własną instancję od zera. Launcher sam pobierze Minecrafta, Javę i całą resztę."),
     ("Worlds go to a PRIVATE repository on your account. The launcher refuses to work with a public repository. The token is stored only in the launcher folder (encrypted with your Windows account).", "Światy trafiają do PRYWATNEGO repozytorium na Twoim koncie. Launcher odmawia pracy z publicznym repozytorium. Token jest zapisany tylko w folderze launchera (zaszyfrowany Twoim kontem Windows)."),
+    // 3.5
+    ("Files", "Pliki"),
+    ("Undo", "Cofnij"),
+    ("Trash", "Kosz"),
+    ("Restore", "Przywróć"),
+    ("Delete permanently", "Usuń na stałe"),
+    ("Delete permanently?", "Usunąć na stałe?"),
+    ("Deleted instances stay here for 30 days with everything they had, worlds included. After that they are removed for good.", "Usunięte instancje leżą tu przez 30 dni ze wszystkim, co miały, także ze światami. Potem znikają na dobre."),
+    ("The instance is back in your library.", "Instancja wróciła do biblioteki."),
+    ("This instance is no longer in the trash.", "Tej instancji nie ma już w koszu."),
+    ("Create desktop shortcut", "Utwórz skrót na pulpicie"),
+    ("Desktop folder not found.", "Nie znaleziono folderu pulpitu."),
+    ("Could not create the shortcut: the program file was not found.", "Nie udało się utworzyć skrótu: nie znaleziono pliku programu."),
+    ("This shortcut points to an instance that does not exist here.", "Ten skrót prowadzi do instancji, której tu nie ma."),
+    ("Files to download by hand", "Pliki do pobrania ręcznie"),
+    ("Watching the Downloads folder…", "Obserwuję folder Pobrane…"),
+    ("Done", "Gotowe"),
+    ("Show files", "Pokaż pliki"),
+    ("All files are in place.", "Wszystkie pliki są na miejscu."),
+    ("the file was removed from CurseForge", "plik usunięto z CurseForge"),
+    ("Everything is in order – no file needed repairing.", "Wszystko w porządku – żaden plik nie wymagał naprawy."),
+    ("Some files have to be downloaded manually.", "Część plików trzeba pobrać ręcznie."),
+    ("The game is still running", "Gra wciąż działa"),
+    ("The launcher counts your play time, finds the cause when the game crashes and reminds you about unsent saves. If you close it now, this session is not counted. The game itself keeps running either way.", "Launcher liczy czas gry, szuka przyczyny, gdy gra się wysypie, i przypomina o niewysłanych zapisach. Jeśli teraz go zamkniesz, ta sesja nie zostanie policzona. Sama gra działa dalej tak czy inaczej."),
+    ("Minimise", "Zminimalizuj"),
+    ("Close anyway", "Zamknij mimo to"),
+    ("Add files to an instance", "Dodaj pliki do instancji"),
+    ("Starting straight into a world works from Minecraft 1.20 – pick the world in the game menu.", "Start prosto w świat działa od Minecrafta 1.20 – wybierz świat w menu gry."),
+    ("Any Minecraft version", "Każda wersja Minecrafta"),
+    ("Any loader", "Każdy loader"),
+    ("Clear filters", "Wyczyść filtry"),
+    ("Try a different phrase, other filters or the other source.", "Spróbuj innego hasła, innych filtrów albo drugiego źródła."),
+    ("Adding to:", "Dodajesz do:"),
+    ("Stop adding to this instance", "Przestań dodawać do tej instancji"),
+    ("Back to the instance", "Wróć do instancji"),
+    ("Installed", "Zainstalowane"),
+    ("Copying files…", "Kopiowanie plików…"),
+    ("Copying the world…", "Kopiowanie świata…"),
+    ("Recognising mods…", "Rozpoznawanie modów…"),
 ];
 
 #[cfg(test)]

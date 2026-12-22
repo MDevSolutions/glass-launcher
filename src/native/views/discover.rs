@@ -37,6 +37,57 @@ pub struct DiscState {
     pub key: String,
     pub typed_at: Option<std::time::Instant>,
     pub detail: Option<Detail>,
+    /// The instance things are being added to ("" = none chosen, just browsing).
+    pub target: String,
+    /// Filters ("" = any).
+    pub mc: String,
+    pub loader: String,
+    /// `source|project` of everything the target already has.
+    pub have: std::collections::HashSet<String>,
+    /// Instance of the running `mods:add`.
+    adding: String,
+}
+
+fn cur_key(d: &DiscState) -> String {
+    format!("{}|{}|{}|{}|{}|{}", d.source, d.kind, d.query.trim(), d.sort, d.mc, if by_loader(&d.kind) { d.loader.as_str() } else { "" })
+}
+
+/// Shaders and resource packs work with any loader.
+fn by_loader(kind: &str) -> bool {
+    matches!(kind, "mod" | "modpack")
+}
+
+/// Opens Discover for adding things to one instance: its version and loader become the filters.
+pub fn open_for(app: &mut GlassApp, inst: &Value, kind: &str) {
+    init(app);
+    let d = &mut app.views.disc;
+    d.kind = kind.to_string();
+    d.target = s(inst, "id").to_string();
+    d.mc = s(inst, "mcVersion").to_string();
+    d.loader = inst.get("loader").filter(|l| l.is_object()).map(|l| s(l, "type").to_string()).unwrap_or_default();
+    d.query.clear();
+    d.key.clear();
+    d.have.clear();
+    load_have(app);
+    app.sh.goto = Some(View::Discover);
+}
+
+fn load_have(app: &mut GlassApp) {
+    let id = app.views.disc.target.clone();
+    if !id.is_empty() {
+        app.sh.call("disc_have", "mods:list", json!({"id": id}));
+    }
+}
+
+fn init(app: &mut GlassApp) {
+    if !app.views.disc.init {
+        let has_key = !s(&app.sh.config, "curseforgeApiKey").is_empty();
+        let d = &mut app.views.disc;
+        d.init = true;
+        d.source = if has_key { "curseforge".into() } else { "modrinth".into() };
+        d.kind = "modpack".into();
+        d.sort = "popular".into();
+    }
 }
 
 const KINDS: [(&str, &str); 4] = [("modpack", "Modpacks"), ("mod", "Mods"), ("shader", "Shaders"), ("resourcepack", "Resource packs")];
@@ -79,7 +130,7 @@ fn cmp_versions(a: &str, b: &str) -> std::cmp::Ordering {
 fn search(app: &mut GlassApp, reset: bool) {
     let d = &mut app.views.disc;
     d.req += 1;
-    d.key = format!("{}|{}|{}|{}", d.source, d.kind, d.query.trim(), d.sort);
+    d.key = cur_key(d);
     if reset {
         d.results.clear();
         d.total = 0;
@@ -90,7 +141,7 @@ fn search(app: &mut GlassApp, reset: bool) {
         return;
     }
     d.loading = true;
-    let arg = json!({"source": d.source, "kind": d.kind, "query": d.query.trim(), "offset": if reset { 0 } else { d.results.len() }, "limit": 24, "sort": d.sort, "mc": "", "loader": ""});
+    let arg = json!({"source": d.source, "kind": d.kind, "query": d.query.trim(), "offset": if reset { 0 } else { d.results.len() }, "limit": 24, "sort": d.sort, "mc": d.mc, "loader": if by_loader(&d.kind) { d.loader.as_str() } else { "" }});
     let key = format!("disc_search:{}:{}", d.req, reset as u8);
     app.sh.call(&key, "discover:search", arg);
 }
@@ -101,7 +152,10 @@ fn open_detail(app: &mut GlassApp, card: Value, version: Option<String>) {
     let inst = if is_pack {
         String::new()
     } else {
-        app.sh.instances.iter().find(|i| s(&card, "kind") != "mod" || i.get("loader").map(|l| l.is_object()).unwrap_or(false)).map(|i| s(i, "id").to_string()).unwrap_or_default()
+        let fits = |i: &&Value| s(&card, "kind") != "mod" || i.get("loader").map(|l| l.is_object()).unwrap_or(false);
+        // the instance the player came from, otherwise the one played last
+        let list = &app.sh.instances;
+        list.iter().find(|i| s(i, "id") == d.target).filter(fits).or_else(|| list.iter().filter(fits).max_by_key(|i| n(i, "lastPlayed"))).map(|i| s(i, "id").to_string()).unwrap_or_default()
     };
     let name = s(&card, "name").to_string();
     d.detail = Some(Detail { card, loading: true, inst, name, ver: version.unwrap_or_default(), ..Default::default() });
@@ -195,12 +249,22 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
             }
             let failures = v["data"]["failures"].as_array().map(|a| a.len()).unwrap_or(0);
             if let Some(name) = v["data"]["instance"]["name"].as_str() {
-                let msg = if failures > 0 { format!("Installed “{name}”, but {failures} file(s) need to be downloaded manually (see the Console).") } else { format!("Done! “{name}” is waiting in your library.") };
+                let msg = if failures > 0 { format!("Installed “{name}”, but {failures} file(s) need to be downloaded manually.") } else { format!("Done! “{name}” is waiting in your library.") };
                 app.sh.toast(msg, if failures > 0 { "warn" } else { "ok" });
+                let id = s(&v["data"]["instance"], "id").to_string();
+                super::safety::offer_missing(app, &id, &v["data"]["failures"]);
                 app.sh.goto = Some(View::Library);
             } else {
-                app.sh.toast(if failures > 0 { "Added, but some files could not be downloaded (see the Console)." } else { "Added to the instance." }, if failures > 0 { "warn" } else { "ok" });
-                app.views.disc.key.clear();
+                app.sh.toast(if failures > 0 { "Some files have to be downloaded manually." } else { "Added to the instance." }, if failures > 0 { "warn" } else { "ok" });
+                let id = std::mem::take(&mut app.views.disc.adding);
+                super::safety::offer_missing(app, &id, &v["data"]["failures"]);
+                super::instance::load_mods(app, &id);
+                load_have(app);
+            }
+        }
+        "disc_have" => {
+            if ok {
+                app.views.disc.have = v["data"].as_array().map(|a| a.iter().filter(|r| !s(r, "projectId").is_empty()).map(|r| format!("{}|{}", s(r, "source"), s(r, "projectId"))).collect()).unwrap_or_default();
             }
         }
         _ => {}
@@ -224,16 +288,18 @@ fn logo_ex(app: &mut GlassApp, ui: &mut Ui, rect: Rect, url: &str, name: &str, o
 }
 
 pub fn show(app: &mut GlassApp, ui: &mut Ui) {
-    if !app.views.disc.init {
-        let has_key = !s(&app.sh.config, "curseforgeApiKey").is_empty();
-        let d = &mut app.views.disc;
-        d.init = true;
-        d.source = if has_key { "curseforge".into() } else { "modrinth".into() };
-        d.kind = "modpack".into();
-        d.sort = "popular".into();
+    init(app);
+    super::modals::ask_mc_list(app);
+    // GLASS_TARGET=<instance id>: as if the player pressed "Add mods" there (for screenshots)
+    if app.views.disc.target.is_empty() {
+        if let Some(i) = std::env::var("GLASS_TARGET").ok().and_then(|t| app.sh.instances.iter().find(|i| s(i, "id") == t).cloned()) {
+            std::env::remove_var("GLASS_TARGET");
+            open_for(app, &i, "mod");
+        }
     }
     page_head(ui, "Discover", "Ready-made modpacks, mods, shaders and resource packs from CurseForge and Modrinth.", |_| {});
     let mut changed = false;
+    target_bar(app, ui);
     {
         let w = ui.available_width();
         let (row, _) = ui.allocate_exact_size(vec2(w, 49.0), Sense::hover());
@@ -261,6 +327,26 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
             let items = [("popular", "Popular".to_string()), ("downloads", "Most downloaded".to_string()), ("updated", "Recently updated".to_string())];
             changed |= dropdown(ui, "disc_sort", &items, &mut app.views.disc.sort, 230.0);
         });
+        ui.horizontal(|ui| {
+            let mut mcs: Vec<(&str, String)> = vec![("", "Any Minecraft version".to_string())];
+            let list = app.views.modals.mc_list.clone().unwrap_or_default();
+            mcs.extend(list.iter().filter(|x| s(x, "type") == "release").map(|x| (s(x, "id"), format!("Minecraft {}", s(x, "id")))));
+            let cur = app.views.disc.mc.clone();
+            if !cur.is_empty() && !mcs.iter().any(|m| m.0 == cur) {
+                mcs.insert(1, (cur.as_str(), format!("Minecraft {cur}")));
+            }
+            changed |= dropdown(ui, "disc_fmc", &mcs, &mut app.views.disc.mc, 250.0);
+            if by_loader(&app.views.disc.kind) {
+                let ls = [("", "Any loader".to_string()), ("fabric", "Fabric".to_string()), ("neoforge", "NeoForge".to_string()), ("forge", "Forge".to_string()), ("quilt", "Quilt".to_string())];
+                changed |= dropdown(ui, "disc_fld", &ls, &mut app.views.disc.loader, 180.0);
+            }
+            let d = &app.views.disc;
+            if (!d.mc.is_empty() || !d.loader.is_empty()) && btn("Clear filters").icon("x").ghost().show(ui).clicked() {
+                app.views.disc.mc.clear();
+                app.views.disc.loader.clear();
+                changed = true;
+            }
+        });
     });
     ui.add_space(18.0 - ui.spacing().item_spacing.y);
     if let Some(t) = app.views.disc.typed_at {
@@ -276,7 +362,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
-    let key = format!("{}|{}|{}|{}", app.views.disc.source, app.views.disc.kind, app.views.disc.query.trim(), app.views.disc.sort);
+    let key = cur_key(&app.views.disc);
     if changed || enter || app.views.disc.key != key && !app.views.disc.loading && app.views.disc.error.is_empty() {
         search(app, true);
     }
@@ -314,7 +400,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
         panel(ui, 30.0, |ui| {
             ui.vertical_centered(|ui| {
                 h2(ui, "Nothing found", 18.0);
-                text(ui, "Try a different phrase or switch the source.", 13.5, MUTED);
+                text(ui, "Try a different phrase, other filters or the other source.", 13.5, MUTED);
             });
         });
     } else {
@@ -326,6 +412,45 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
         open_detail(app, c, None);
     }
     detail(app, ui.ctx());
+}
+
+/// "Adding to: …" – shown after "Add mods" in an instance.
+fn target_bar(app: &mut GlassApp, ui: &mut Ui) {
+    let id = app.views.disc.target.clone();
+    if id.is_empty() {
+        return;
+    }
+    let Some(inst) = app.sh.instances.iter().find(|i| s(i, "id") == id).cloned() else {
+        app.views.disc.target.clear();
+        app.views.disc.have.clear();
+        return;
+    };
+    if app.views.disc.kind == "modpack" {
+        return;
+    }
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
+    ui.painter().rect_filled(r, 12u8, rgba(77, 227, 208, 0.10));
+    ui.painter().rect_stroke(r, 12u8, egui::Stroke::new(1.0, rgba(77, 227, 208, 0.45)), egui::StrokeKind::Inside);
+    let mut l = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(vec2(16.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    l.spacing_mut().item_spacing.x = 10.0;
+    text(&mut l, "Adding to:", 14.0, MUTED);
+    let g = one_line(l.painter(), s(&inst, "name"), bold(15.0), TEXT, 420.0);
+    let (nr, _) = l.allocate_exact_size(g.size(), Sense::hover());
+    l.painter().galley(nr.min, g, TEXT);
+    chip(&mut l, &format!("{} · {}", s(&inst, "mcVersion"), loader_label(&inst)), ChipKind::Diamond);
+    let mut rr = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(vec2(10.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    if icon_btn(&mut rr, "x", 34.0).on_hover_text(super::super::i18n::tr("Stop adding to this instance")).clicked() {
+        let d = &mut app.views.disc;
+        d.target.clear();
+        d.have.clear();
+        d.mc.clear();
+        d.loader.clear();
+        d.key.clear();
+    }
+    if btn("Back to the instance").icon("back").small().show(&mut rr).clicked() {
+        app.sh.goto = Some(View::Instance(id));
+    }
+    ui.add_space(6.0);
 }
 
 struct Color32Ext;
@@ -387,6 +512,10 @@ fn grid(app: &mut GlassApp, ui: &mut Ui) {
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(cx, cy), vec2(tw, 26.0))));
             let r = chip(&mut cui, l, ChipKind::Plain);
             cx = r.rect.right() + 6.0;
+        }
+        if app.views.disc.have.contains(&format!("{}|{}", s(c, "source"), s(c, "id"))) {
+            let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(cx, cy), vec2(tw, 26.0))));
+            chip(&mut cui, "Installed", ChipKind::Ok);
         }
         if resp.clicked() {
             clicked = Some(c.clone());
@@ -633,6 +762,7 @@ fn detail(app: &mut GlassApp, ctx: &egui::Context) {
         }
     }
     if let Some((ch, arg)) = install {
+        app.views.disc.adding = s(&arg, "id").to_string();
         app.sh.call("disc_inst", ch, arg);
     }
 }
