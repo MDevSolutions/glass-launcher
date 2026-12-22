@@ -53,6 +53,8 @@ The Standard edition opens from links such as `glass://library`, `glass://discov
 |---|---|
 | 📦 **Modpacks** | CurseForge and Modrinth (`.mrpack`), version picker, file verification before every launch, pack updates with an automatic safety snapshot and copies of your worlds. |
 | 🛟 **Nothing gets lost** | Deleted instances wait 30 days in a trash with one-click undo, a Microsoft account also works without internet, files that must be downloaded by hand are picked up from your Downloads folder, and closing the launcher during a game asks first. |
+| 🚚 **Easy to move in** | A short first-run guide, import from CurseForge App, Modrinth App, Prism, MultiMC, GDLauncher and `.minecraft` (copied, never changed), game settings (keys, sound, language) shared with every new instance. |
+| 👤 **Accounts** | Several Microsoft accounts and offline nicks, switching with one click, skin and cape change. |
 | 🌍 **Worlds** | Every instance has a Worlds tab: one-click play straight into a world (1.20+), copies with history, restoring deleted worlds, moving between instances, data packs. |
 | 🔁 **Version change** | Move an instance to another Minecraft or loader version: first a list of what supports it, then a snapshot, world copies and the update. |
 | 🧩 **Mods** | Add single mods, shaders and resource packs with automatic dependencies, filters by version and loader, drag and drop of your own files, bulk actions, changelogs, updates. |

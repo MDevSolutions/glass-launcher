@@ -8,8 +8,12 @@ mod win {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    pub fn open_file(title: &str, exe: bool) -> Option<String> {
-        let f = if exe { "Java (java.exe;javaw.exe)\0java.exe;javaw.exe\0All files\0*.*\0\0" } else { "Instances and packs (*.zip;*.mrpack)\0*.zip;*.mrpack\0All files\0*.*\0\0" };
+    pub fn open_file(title: &str, kind: &str) -> Option<String> {
+        let f = match kind {
+            "exe" => "Java (java.exe;javaw.exe)\0java.exe;javaw.exe\0All files\0*.*\0\0",
+            "png" => "PNG (*.png)\0*.png\0\0",
+            _ => "Instances and packs (*.zip;*.mrpack)\0*.zip;*.mrpack\0All files\0*.*\0\0",
+        };
         let filter: Vec<u16> = f.encode_utf16().collect();
         let mut buf = [0u16; 2048];
         let t = wide(title);
@@ -62,7 +66,7 @@ pub fn pick(kind: &str, title: &str) -> Option<String> {
         if kind == "folder" {
             win::open_folder(title)
         } else {
-            win::open_file(title, kind == "exe")
+            win::open_file(title, kind)
         }
     }
     #[cfg(not(windows))]
@@ -85,6 +89,7 @@ pub async fn pick_async(kind: &'static str, title: String) -> Option<String> {
         let d = match kind {
             "folder" => return d.pick_folder().await.map(|h| h.path().to_string_lossy().to_string()),
             "exe" => d,
+        "png" => d.add_filter("PNG", &["png"]),
             _ => d.add_filter("Instances and packs", &["zip", "mrpack"]),
         };
         d.pick_file().await.map(|h| h.path().to_string_lossy().to_string())

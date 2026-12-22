@@ -66,8 +66,11 @@ impl TaskState {
     }
 }
 
+/// Modrinth packs proposed on the first run: light, for everyone; a popular theme; a big adventure.
+pub(crate) const STARTER_PACKS: [&str; 3] = ["fabulously-optimized", "cobblemon-fabric", "prominence-2-fabric"];
+
 /// On/off settings without a field of their own.
-pub(crate) const BOOL_SETTINGS: [&str; 1] = ["autoCloud"];
+pub(crate) const BOOL_SETTINGS: [&str; 3] = ["autoCloud", "sharedOptions", "welcomeDone"];
 
 /// Where the game goes right after it starts.
 #[derive(Default, Clone, Debug)]
@@ -214,6 +217,8 @@ impl App {
         if let Some(o) = v.as_object_mut() {
             o.remove("msSession");
             o.remove("githubToken");
+            o.insert(crate::accounts::KEY.into(), crate::accounts::public(&c));
+            o.insert("sharedOptionsSaved".into(), json!(crate::gameopts::saved(&self.quick_ctx())));
             let ms = if !c.ms_profile.name.is_empty() { Some(c.ms_profile.clone()) } else if c.account.kind == "microsoft" { Some(c.account.clone()) } else { None };
             o.insert("msProfile".into(), if signed { serde_json::to_value(ms).unwrap_or(Value::Null) } else { Value::Null });
             o.insert("githubConnected".into(), json!(!c.github_token.is_empty() && !c.github_user.is_empty()));
@@ -445,6 +450,7 @@ impl App {
                 let req = modpack::PackReq { source, project_id, version_id, name: arg["name"].as_str().map(String::from) };
                 let app = self.clone();
                 let res = self.run_task(format!("Installing: {title}"), |ctx| async move { modpack::install_pack(&ctx, &app.store, req).await }).await?;
+                self.give_options(&res.instance.id);
                 self.emit("instances", self.instances_json());
                 if !res.failures.is_empty() {
                     lwarn!("⚠ {} file(s) could not be downloaded automatically:", res.failures.len());
@@ -463,6 +469,7 @@ impl App {
                 let app = self.clone();
                 let title = format!("Creating instance: {name}");
                 let inst = self.run_task(title, |ctx| async move { modpack::create_instance(&ctx, &app.store, &name, &mc, loader, ram).await }).await?;
+                self.give_options(&inst.id);
                 self.emit("instances", self.instances_json());
                 linfo!("✓ Created instance: {}", inst.name);
                 Ok(json!({"instance": inst}))
@@ -1048,12 +1055,7 @@ impl App {
                     Error::Msg(m) if m.contains("Java Edition") || m.contains("Xbox") || m.contains("Microsoft") => Error::Msg(m),
                     e => Error::msg(format!("Microsoft sign-in failed: {}", e)),
                 })?;
-                let (name, uuid, seal) = (s.name.clone(), s.uuid.clone(), auth::seal(&s.refresh_token));
-                self.store.update_config(|c| {
-                    c.account = crate::store::Account { kind: "microsoft".into(), name: name.clone(), uuid: Some(uuid.clone()) };
-                    c.ms_profile = c.account.clone();
-                    c.ms_session = seal;
-                })?;
+                self.store.update_config(|c| crate::accounts::signed_in(c, &s.name, &s.uuid, auth::seal(&s.refresh_token)))?;
                 linfo!("Signed in as {}.", s.name);
                 Ok(json!({"name": s.name, "config": self.public_config()}))
             }
@@ -1066,12 +1068,7 @@ impl App {
                     auth::DevicePoll::Expired => Ok(json!({"status": "expired"})),
                     auth::DevicePoll::Denied => Ok(json!({"status": "denied"})),
                     auth::DevicePoll::Done(s) => {
-                        let (name, uuid, seal) = (s.name.clone(), s.uuid.clone(), auth::seal(&s.refresh_token));
-                        self.store.update_config(|c| {
-                            c.account = crate::store::Account { kind: "microsoft".into(), name: name.clone(), uuid: Some(uuid.clone()) };
-                            c.ms_profile = c.account.clone();
-                            c.ms_session = seal;
-                        })?;
+                        self.store.update_config(|c| crate::accounts::signed_in(c, &s.name, &s.uuid, auth::seal(&s.refresh_token)))?;
                         linfo!("Signed in as {}.", s.name);
                         Ok(json!({"status": "ok", "name": s.name, "config": self.public_config()}))
                     }
@@ -1096,24 +1093,15 @@ impl App {
                 Ok(self.public_config())
             }
             "auth:useMicrosoft" => {
-                let c = self.store.load_config();
-                if c.ms_session.is_empty() {
+                let mut ok = false;
+                self.store.update_config(|c| ok = crate::accounts::switch(c, arg["uuid"].as_str()))?;
+                if !ok {
                     return Err(Error::msg("You are not signed in with Microsoft."));
                 }
-                let prof = if !c.ms_profile.name.is_empty() { c.ms_profile.clone() } else { c.account.clone() };
-                self.store.update_config(|c| {
-                    c.ms_profile = prof.clone();
-                    c.account = prof;
-                })?;
                 Ok(self.public_config())
             }
             "auth:logout" => {
-                self.store.update_config(|c| {
-                    let name = if c.account.kind == "microsoft" || c.account.name.is_empty() { c.nicks.first().cloned().unwrap_or_else(|| "Player".to_string()) } else { c.account.name.clone() };
-                    c.account = crate::store::Account { kind: "offline".into(), name, uuid: None };
-                    c.ms_session = String::new();
-                    c.ms_profile = crate::store::Account { kind: "microsoft".into(), name: String::new(), uuid: None };
-                })?;
+                self.store.update_config(|c| crate::accounts::sign_out(c, arg["uuid"].as_str()))?;
                 Ok(self.public_config())
             }
             "ui:log" => {
@@ -1162,11 +1150,7 @@ impl App {
         }
         match auth::refresh(ctx, &refresh).await {
             Ok(s) => {
-                let (n, u, sealed) = (s.name.clone(), s.uuid.clone(), auth::seal(&s.refresh_token));
-                let _ = self.store.update_config(|c| {
-                    c.ms_session = sealed;
-                    c.account = crate::store::Account { kind: "microsoft".into(), name: n, uuid: Some(u) };
-                });
+                let _ = self.store.update_config(|c| crate::accounts::refreshed(c, &s.name, &s.uuid, auth::seal(&s.refresh_token)));
                 Ok(GameAccount { microsoft: true, name: s.name, uuid: s.uuid, access_token: s.mc_token, xuid: s.xuid })
             }
             Err(e) if e.is_cancelled() => Err(e),
@@ -1392,6 +1376,36 @@ impl App {
         Ok(json!(true))
     }
 
+
+    /// Shared game settings for a new instance.
+    fn give_options(&self, id: &str) {
+        if self.store.load_config().extra.get("sharedOptions").and_then(Value::as_bool) == Some(true) {
+            match crate::gameopts::give(&self.quick_ctx(), id) {
+                Ok(true) => linfo!("Your game settings were added to the new instance."),
+                Ok(false) => {}
+                Err(e) => lwarn!("Could not add the shared game settings: {}", e.detail()),
+            }
+        }
+    }
+
+    /// A Minecraft token of the chosen Microsoft account (for the skin); kept for 20 minutes.
+    pub(crate) async fn mc_token(&self) -> Result<String> {
+        static LAST: std::sync::Mutex<Option<(String, String, std::time::Instant)>> = std::sync::Mutex::new(None);
+        let c = self.store.load_config();
+        let uuid = c.ms_profile.uuid.clone().or(c.account.uuid.clone()).unwrap_or_default();
+        if c.ms_session.is_empty() {
+            return Err(Error::msg("You are not signed in with Microsoft."));
+        }
+        if let Some((u, t, at)) = LAST.lock().unwrap().as_ref() {
+            if *u == uuid && at.elapsed() < Duration::from_secs(1200) {
+                return Ok(t.clone());
+            }
+        }
+        let s = auth::refresh(&self.quick_ctx(), &auth::unseal(&c.ms_session)).await?;
+        self.store.update_config(|c| crate::accounts::refreshed(c, &s.name, &s.uuid, auth::seal(&s.refresh_token)))?;
+        *LAST.lock().unwrap() = Some((s.uuid.clone(), s.mc_token.clone(), std::time::Instant::now()));
+        Ok(s.mc_token)
+    }
 
     /// Uploads the worlds of an instance after a game (automatic cloud).
     async fn cloud_after(self: &Arc<Self>, id: &str) {

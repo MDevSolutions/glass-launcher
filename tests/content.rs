@@ -389,7 +389,9 @@ async fn export_and_import_roundtrip() {
     assert!(!names.iter().any(|n| n.ends_with("sodiumx.jar")), "the light export contains no downloadable mods");
     assert!(!names.iter().any(|n| n.contains("saves/")), "no worlds unless requested");
 
-    let cands = transfer::scan(&e.ctx);
+    // only the launcher's own folder: other launchers may really be installed on this computer
+    let scan = || transfer::scan_in(&[transfer::import_dir(&e.ctx)], &[]);
+    let cands = scan();
     assert!(cands.is_empty(), "an export does not land in the import folder");
     let imported = transfer::import(&e.ctx, &e.store, &ex.path).await.expect("import");
     assert_ne!(imported.id, inst.id);
@@ -420,7 +422,7 @@ async fn export_and_import_roundtrip() {
     std::fs::write(pr.join("minecraft/mods/packmod.jar"), PACKMOD).unwrap();
     std::fs::write(pr.join("instance.cfg"), "name=My Prism\n").unwrap();
     std::fs::write(pr.join("mmc-pack.json"), json!({"components": [{"uid": "net.minecraft", "version": "1.20.1"}, {"uid": "net.fabricmc.fabric-loader", "version": "0.15.0"}], "formatVersion": 1}).to_string()).unwrap();
-    let cands = transfer::scan(&e.ctx);
+    let cands = scan();
     assert_eq!(cands.len(), 1);
     assert_eq!((cands[0].kind.as_str(), cands[0].name.as_str()), ("prism", "My Prism"));
     let p = transfer::import(&e.ctx, &e.store, &cands[0].path).await.expect("import prism");

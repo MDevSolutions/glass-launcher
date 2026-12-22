@@ -20,6 +20,7 @@ pub mod app;
 mod app_more;
 #[cfg(feature = "pocket")]
 pub mod browser;
+pub mod accounts;
 pub mod auth;
 pub mod autocloud;
 pub mod installer;
@@ -32,7 +33,10 @@ pub mod loaders;
 pub mod meta;
 pub mod modrinth;
 pub mod mods;
+pub mod foreign;
+pub mod gameopts;
 pub mod providers;
+pub mod skin;
 pub mod retarget;
 pub mod modpack;
 pub mod mojang;

@@ -22,6 +22,7 @@ pub mod safety;
 mod servers;
 pub mod settings;
 mod version;
+mod welcome;
 mod worlds;
 
 pub use common::*;
@@ -66,6 +67,7 @@ pub struct ViewState {
     pub safe: safety::Safety,
     pub wl: worlds::WorldsState,
     pub ver: version::VersionState,
+    pub wel: welcome::Welcome,
     /// Argument of the last `instance:play` (repeated after a cloud conflict is settled).
     pub last_play: Value,
 }
@@ -105,6 +107,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui, main: Rect) {
     pack_updates::show(app, ui.ctx());
     safety::show(app, ui.ctx());
     version::show(app, ui.ctx());
+    welcome::show(app, ui.ctx());
     game::dock(app, ui.ctx());
 }
 
@@ -208,6 +211,7 @@ fn dispatch_replies(app: &mut GlassApp) {
             k if k.starts_with("sf_") => safety::on_reply(app, k, &v),
             k if k.starts_with("wl_") => worlds::on_reply(app, k, &v),
             k if k.starts_with("vc_") => version::on_reply(app, k, &v),
+            k if k.starts_with("wel_") => welcome::on_reply(app, k, &v),
             k if k.starts_with("ins_") => instance::on_reply(app, k, &v),
             k if k.starts_with("mod_") => modals::on_reply(app, k, &v),
             k if k.starts_with("disc_") => discover::on_reply(app, k, &v),

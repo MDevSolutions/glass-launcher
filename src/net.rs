@@ -113,6 +113,8 @@ pub enum Body<'a> {
     /// Ready-made JSON text (large payloads, e.g. GitHub blobs – no re-serialization).
     Raw(&'a str),
     Form(&'a [(&'a str, &'a str)]),
+    /// Anything else, with its content type (e.g. a file upload).
+    Bytes { kind: &'a str, data: &'a [u8] },
 }
 
 #[derive(Default, Clone)]
@@ -281,6 +283,7 @@ impl Http {
                 hdrs.push(("Content-Type".into(), "application/x-www-form-urlencoded".into()));
                 Some(url::form_urlencoded::Serializer::new(String::new()).extend_pairs(f.iter()).finish())
             }
+            Body::Bytes { .. } => return Err(Error::msg("Binary data does not go through the browser.")),
         };
         let mut t = b.start(method.as_str(), url, hdrs, text);
         let t0 = std::time::Instant::now();
@@ -391,7 +394,7 @@ impl Http {
             let r: Result<Value> = async {
                 #[cfg(feature = "pocket")]
                 {
-                if let Some(b) = self.bridge() {
+                if let Some(b) = self.bridge().filter(|_| !matches!(body, Body::Bytes { .. })) {
                     match self.bridge_json(ctx, &b, &method, url, headers, &body).await {
                         Err(Error::Net { detail, .. }) => {
                             self.bridge_result(false);
@@ -415,6 +418,7 @@ impl Http {
                             Body::Json(j) => rb.json(j),
                             Body::Raw(t) => rb.header("Content-Type", "application/json").body(t.to_string()),
                             Body::Form(f) => rb.form(f),
+                            Body::Bytes { kind, data } => rb.header("Content-Type", *kind).body(data.to_vec()),
                         }
                     })
                     .await?;

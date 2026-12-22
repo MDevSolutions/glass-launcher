@@ -110,6 +110,13 @@ fn pats() -> &'static Vec<(Regex, fn(&regex::Captures) -> String)> {
         p!(r"^(.+) does not support Minecraft (.+)$", |c| format!("{} nie obsługuje Minecrafta {}", g(c, 1), g(c, 2)));
         p!(r"^Newer version from (.+?) · (\d+) files? \((.+)\)$", |c| format!("Nowsza wersja z {} · {} {} ({})", if g(c, 1) == "the cloud" { "chmury" } else { g(c, 1) }, n(c, 2), pl(n(c, 2), "plik", "pliki", "plików"), g(c, 3)));
         p!(r"^Installed “(.*)”, but (\d+) file\(s\) need to be downloaded manually\.$", |c| format!("Zainstalowano „{}”, ale {} {} trzeba pobrać ręcznie.", g(c, 1), n(c, 2), pl(n(c, 2), "plik", "pliki", "plików")));
+        // 3.7
+        p!(r"^(\d+)\. (Account|Memory|Import|First pack)$", |c| format!("{}. {}", g(c, 1), g(c, 2)));
+        p!(r"^Signed in as (.*)\.$", |c| format!("Zalogowano jako {}.", g(c, 1)));
+        p!(r"^This computer has (.*) of memory\.$", |c| format!("Ten komputer ma {} pamięci.", g(c, 1)));
+        p!(r"^(\d+) worlds?$", |c| format!("{} {}", n(c, 1), pl(n(c, 1), "świat", "światy", "światów")));
+        p!(r"^“(.*)” is ready to play\.$", |c| format!("„{}” jest gotowe do gry.", g(c, 1)));
+        p!(r"^Remembered (\d+) settings\. Every new instance will start with them\.$", |c| format!("Zapamiętane ustawienia: {}. Każda nowa instancja zacznie z nimi.", g(c, 1)));
         // 3.6
         p!(r"^(\d+) (?:copy|copies)$", |c| format!("{} {}", n(c, 1), pl(n(c, 1), "kopia", "kopie", "kopii")));
         p!(r"^last copy: (.*)$", |c| format!("ostatnia kopia: {}", g(c, 1)));
@@ -485,6 +492,61 @@ const EXTRA: &[(&str, &str)] = &[
     ("Copying files…", "Kopiowanie plików…"),
     ("Copying the world…", "Kopiowanie świata…"),
     ("Recognising mods…", "Rozpoznawanie modów…"),
+    // 3.7
+    ("Choose a file (a Glass export .zip, .mrpack, a CurseForge pack .zip) or an instance folder of another launcher – or simply drag it onto the launcher window. Instances found automatically (CurseForge App, Modrinth App, Prism, MultiMC, GDLauncher, .minecraft) appear below. They are copied, the originals stay untouched.", "Wybierz plik (eksport Glass .zip, .mrpack, paczkę CurseForge .zip) albo folder instancji z innego launchera – lub po prostu przeciągnij go na okno. Poniżej są instancje znalezione automatycznie (CurseForge App, Modrinth App, Prism, MultiMC, GDLauncher, .minecraft). Launcher je kopiuje, oryginały zostają nietknięte."),
+    ("Account", "Konto"),
+    ("Memory", "Pamięć"),
+    ("First pack", "Pierwsza paczka"),
+    ("Import and continue", "Importuj i dalej"),
+    ("Install and finish", "Zainstaluj i zakończ"),
+    ("Finish", "Zakończ"),
+    ("Next", "Dalej"),
+    ("Back", "Wstecz"),
+    ("Skip all", "Pomiń wszystko"),
+    ("Welcome!", "Witaj!"),
+    ("A few short questions and you can play. Everything can be changed later in Settings.", "Kilka krótkich pytań i możesz grać. Wszystko zmienisz później w Ustawieniach."),
+    ("or play offline (single-player) under a nick:", "albo graj offline (jeden gracz) pod nickiem:"),
+    ("Nick (3–16 characters)", "Nick (3–16 znaków)"),
+    ("Memory for the game", "Pamięć dla gry"),
+    ("The launcher has already chosen a good value for this computer. Too much is as bad as too little: the system needs memory as well.", "Launcher wybrał już dobrą wartość dla tego komputera. Za dużo jest tak samo złe jak za mało: system też potrzebuje pamięci."),
+    ("Bring your worlds and mods", "Zabierz swoje światy i mody"),
+    ("Instances found in other launchers. They are copied – the originals stay where they are and keep working.", "Instancje znalezione w innych launcherach. Zostaną skopiowane – oryginały zostają na miejscu i dalej działają."),
+    ("Nothing to import", "Nie ma czego importować"),
+    ("No other launcher was found on this computer. You can also import later from the Library.", "Na tym komputerze nie ma innego launchera. Importować możesz też później z Biblioteki."),
+    ("What would you like to play?", "W co chcesz zagrać?"),
+    ("Three packs that are good to start with. Thousands more wait in Discover.", "Trzy paczki dobre na początek. Tysiące kolejnych czekają w Odkrywaj."),
+    ("The recommended packs could not be loaded. You will find them in Discover when the connection is back.", "Nie udało się wczytać polecanych paczek. Znajdziesz je w Odkrywaj, gdy wróci połączenie."),
+    ("Ordinary Minecraft, but faster and prettier. Works on weak computers too.", "Zwykły Minecraft, tylko szybszy i ładniejszy. Działa też na słabych komputerach."),
+    ("Minecraft with Pokémon: catch, train and battle.", "Minecraft z Pokémonami: łap, trenuj i walcz."),
+    ("A big RPG adventure: bosses, classes, magic and a story. Needs a strong computer.", "Wielka przygoda RPG: bossowie, klasy, magia i fabuła. Wymaga mocnego komputera."),
+    ("Reading the instance…", "Czytanie instancji…"),
+    ("Copying files…", "Kopiowanie plików…"),
+    ("Could not tell which Minecraft version this is. Start the instance once in the Modrinth App and try again.", "Nie wiadomo, jaka to wersja Minecrafta. Uruchom tę instancję raz w Modrinth App i spróbuj ponownie."),
+    ("Microsoft accounts", "Konta Microsoft"),
+    ("Click to switch", "Kliknij, aby przełączyć"),
+    ("Add another account", "Dodaj kolejne konto"),
+    ("Skin and cape", "Skórka i peleryna"),
+    ("Changes the look of your Microsoft account everywhere you play.", "Zmienia wygląd twojego konta Microsoft wszędzie, gdzie grasz."),
+    ("Show my skin", "Pokaż moją skórkę"),
+    ("Arms", "Ręce"),
+    ("Classic", "Zwykłe"),
+    ("Slim", "Wąskie"),
+    ("Upload a skin…", "Wgraj skórkę…"),
+    ("Choose a skin (.png)", "Wybierz skórkę (.png)"),
+    ("No cape", "Bez peleryny"),
+    ("This is not a Minecraft skin. It must be a PNG picture of 64×64 (or 64×32) pixels.", "To nie jest skórka Minecrafta. Musi to być obrazek PNG 64×64 (lub 64×32) pikseli."),
+    ("Minecraft limits how often the skin can be changed. Try again in a few minutes.", "Minecraft ogranicza, jak często można zmieniać skórkę. Spróbuj za kilka minut."),
+    ("Minecraft rejected this skin file.", "Minecraft odrzucił ten plik skórki."),
+    ("Shared game settings", "Wspólne ustawienia gry"),
+    ("Keys, volume, field of view, mouse and language. Set them once in the game, take them from that instance, and every new one starts with them.", "Klawisze, głośność, pole widzenia, mysz i język. Ustaw je raz w grze, pobierz z tej instancji, a każda nowa zacznie z nimi."),
+    ("First install or create an instance.", "Najpierw zainstaluj lub utwórz instancję."),
+    ("Take settings from it", "Pobierz z niej ustawienia"),
+    ("Give it my settings", "Daj jej moje ustawienia"),
+    ("Use in new instances", "Używaj w nowych instancjach"),
+    ("In a modpack only your habits (keys, sound, mouse, language) replace the settings of the pack.", "W paczce modów tylko twoje przyzwyczajenia (klawisze, dźwięk, mysz, język) zastępują jej ustawienia."),
+    ("The instance has your game settings now.", "Instancja ma teraz twoje ustawienia gry."),
+    ("This instance has no game settings yet. Start it once and set everything in the game.", "Ta instancja nie ma jeszcze ustawień gry. Uruchom ją raz i ustaw wszystko w grze."),
+    ("First choose the instance to take the settings from.", "Najpierw wybierz instancję, z której pobrać ustawienia."),
     // 3.6
     ("Worlds", "Światy"),
     ("Loading worlds…", "Wczytywanie światów…"),

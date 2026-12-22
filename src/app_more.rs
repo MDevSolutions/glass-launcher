@@ -144,6 +144,64 @@ impl App {
             }
             "sync:history" => Ok(json!(crate::sync::history(&self.quick_ctx(), &self.store, &s_of(arg, "key")).await?)),
 
+            // ── shared game settings
+            "gameopts:take" => {
+                self.store.get_instance(&id)?;
+                let n = crate::gameopts::take(&self.quick_ctx(), &id)?;
+                self.store.update_config(|c| {
+                    c.extra.insert("sharedOptions".into(), json!(true));
+                })?;
+                Ok(json!({"count": n, "config": self.public_config()}))
+            }
+            "gameopts:give" => {
+                self.store.get_instance(&id)?;
+                self.guard_inst(&id)?;
+                if !crate::gameopts::give(&self.quick_ctx(), &id)? {
+                    return Err(Error::msg("First choose the instance to take the settings from."));
+                }
+                Ok(json!({"config": self.public_config()}))
+            }
+
+            // ── skin
+            "skin:get" => Ok(crate::skin::get(&self.quick_ctx(), &self.mc_token().await?).await?),
+            "skin:upload" => {
+                let slim = arg["slim"].as_bool().unwrap_or(false);
+                let path = match arg["path"].as_str() {
+                    Some(p) => p.to_string(),
+                    None => crate::dialog::pick_async("png", "Choose a skin (.png)".into()).await.ok_or(Error::Cancelled)?,
+                };
+                crate::skin::check(&std::fs::read(&path)?)?;
+                Ok(crate::skin::upload(&self.quick_ctx(), &self.mc_token().await?, &PathBuf::from(path), slim).await?)
+            }
+            "skin:cape" => Ok(crate::skin::cape(&self.quick_ctx(), &self.mc_token().await?, &s_of(arg, "cape")).await?),
+
+            // ── first run
+            "welcome:info" => {
+                let ram = crate::app::total_ram_mb();
+                let scan = self.blocking(|c| crate::transfer::scan(c)).await?;
+                // a modpack usually wants 6–8 GB; half of the memory stays for the system
+                let mb = (ram / 2).clamp(2048, 8192) / 512 * 512;
+                let ids = json!(crate::app::STARTER_PACKS).to_string();
+                let q = percent_encoding::utf8_percent_encode(&ids, percent_encoding::NON_ALPHANUMERIC).to_string();
+                let c = self.quick_ctx();
+                // no internet = no recommendations, everything else still works
+                let packs = c.http.get_json(&c, &format!("{}/projects?ids={q}", c.ep.modrinth_api), &[]).await.unwrap_or_default();
+                let order = |p: &Value| crate::app::STARTER_PACKS.iter().position(|s| p["slug"] == *s).unwrap_or(9);
+                let mut packs: Vec<Value> = packs.as_array().into_iter().flatten().map(|p| json!({"id": p["id"], "slug": p["slug"], "name": p["title"], "icon": p["icon_url"], "text": p["description"], "mc": p["game_versions"].as_array().and_then(|a| a.last())})).collect();
+                packs.sort_by_key(order);
+                Ok(json!({"ram": mb, "import": scan, "packs": packs}))
+            }
+            "welcome:pack" => {
+                let pid = s_of(arg, "id");
+                let l = crate::providers::versions(&self.quick_ctx(), "", "modrinth", "modpack", &pid, None, None).await?;
+                let v = crate::providers::pick_best(&l).ok_or_else(|| Error::msg("This pack has no version to install."))?;
+                let r = Box::pin(self.handle("pack:install", json!({"source": "modrinth", "projectId": pid, "versionId": v.id, "title": s_of(arg, "name")}))).await;
+                if r["ok"] != true {
+                    return Err(Error::msg(r["error"].as_str().unwrap_or("Error").to_string()));
+                }
+                Ok(r["data"].clone())
+            }
+
             // ── version change
             "version:plan" | "version:apply" => {
                 let inst = self.store.get_instance(&id)?;

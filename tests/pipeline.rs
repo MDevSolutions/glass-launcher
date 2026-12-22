@@ -305,6 +305,33 @@ async fn changing_the_version_updates_mods_and_keeps_copies() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn curseforge_app_instance_is_copied_with_worlds() {
+    use glass_launcher::transfer;
+    let e = setup(CancellationToken::new());
+    let src = e.root.path().join("other/My CF");
+    for (f, d) in [("mods/alpha-1.0.jar", b"ALPHA-MOD-CONTENT".as_slice()), ("mods/off.jar.disabled", b"OFF"), ("saves/Home/level.dat", b"W"), ("config/a.toml", b"c"), ("options.txt", b"fov:0.5"), ("servers.dat", b"s"), ("logs/latest.log", b"l")] {
+        let p = src.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, d).unwrap();
+    }
+    let meta = json!({"name": "My CF", "gameVersion": "1.20.1", "baseModLoader": {"name": "fabric-0.15.0-1.20.1"}, "installedAddons": [{"addonID": 1, "name": "Alpha", "installedFile": {"id": 11, "fileName": "alpha-1.0.jar"}}]});
+    std::fs::write(src.join("minecraftinstance.json"), meta.to_string()).unwrap();
+    let i = transfer::import(&e.ctx, &e.store, &src.to_string_lossy()).await.unwrap();
+    assert_eq!((i.name.as_str(), i.mc_version.as_str(), i.version_id.as_str()), ("My CF", "1.20.1", "fabric-loader-0.15.0-1.20.1"));
+    let g = e.ctx.paths.game_dir(&i.id);
+    for f in ["mods/alpha-1.0.jar", "mods/off.jar.disabled", "saves/Home/level.dat", "config/a.toml", "options.txt", "servers.dat"] {
+        assert!(g.join(f).is_file(), "{f}");
+        assert!(src.join(f).is_file(), "the original {f} stays");
+    }
+    assert!(!g.join("logs").exists());
+    let lock = modpack::load_lock(&e.ctx, &i.id).unwrap();
+    let a = lock.iter().find(|x| x.file_name == "alpha-1.0.jar").unwrap();
+    assert_eq!((a.project_id, a.file_id, a.name.as_str(), a.source.as_str()), (1, 11, "Alpha", "curseforge"));
+    assert!(lock.iter().any(|x| x.file_name == "off.jar" && x.disabled));
+    assert!(verify::verify_instance(&e.ctx, &e.store, &i.id).await.unwrap().failures.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancel_stops_install_and_cleans_up() {
     let token = CancellationToken::new();
     let e = setup(token.clone());

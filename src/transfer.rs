@@ -17,7 +17,7 @@ use crate::files::Mode;
 use crate::modpack::{self, LockEntry};
 use crate::snapshot::{DIRS, FILES};
 use crate::store::{Instance, LoaderRef, Store};
-use crate::{linfo, loaders, lwarn, modrinth};
+use crate::{foreign, linfo, loaders, lwarn, modrinth};
 
 pub fn export_dir(ctx: &Ctx) -> PathBuf {
     ctx.paths.data.join("exports")
@@ -201,6 +201,8 @@ pub struct Candidate {
     pub kind: String,
     pub label: String,
     pub name: String,
+    /// Worlds inside (instances of other launchers).
+    pub worlds: usize,
 }
 
 fn kind_of(p: &Path) -> Option<(&'static str, String)> {
@@ -210,7 +212,7 @@ fn kind_of(p: &Path) -> Option<(&'static str, String)> {
             let name = fs::read_to_string(&cfg).ok().and_then(|t| t.lines().find_map(|l| l.strip_prefix("name=").map(|n| n.trim().to_string()))).filter(|n| !n.is_empty()).unwrap_or_else(|| p.file_name().map(|n| n.to_string_lossy().into()).unwrap_or_default());
             return Some(("prism", name));
         }
-        return None;
+        return foreign::kind_of(p);
     }
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     if ext != "zip" && ext != "mrpack" {
@@ -237,28 +239,32 @@ fn label(kind: &str) -> &'static str {
         "glass" => "Glass export",
         "mrpack" => "Modrinth pack (.mrpack)",
         "curseforge" => "CurseForge pack (.zip)",
-        _ => "Prism / MultiMC instance",
+        k => foreign::label(k).unwrap_or("Prism / MultiMC instance"),
     }
 }
 
 pub fn scan(ctx: &Ctx) -> Vec<Candidate> {
-    let mut out = vec![];
-    let mut dirs = vec![import_dir(ctx)];
-    if let Ok(ad) = std::env::var("APPDATA") {
-        for n in ["PrismLauncher", "MultiMC", "PolyMC"] {
-            dirs.push(PathBuf::from(&ad).join(n).join("instances"));
-        }
-    }
+    let (mut dirs, single) = foreign::user_places();
+    dirs.insert(0, import_dir(ctx));
     let _ = fs::create_dir_all(import_dir(ctx));
+    scan_in(&dirs, &single)
+}
+
+/// Looks for instances in the subfolders of `dirs` and in the folders `single`.
+pub fn scan_in(dirs: &[PathBuf], single: &[PathBuf]) -> Vec<Candidate> {
+    let mut all: Vec<PathBuf> = vec![];
     for d in dirs {
-        let Ok(rd) = fs::read_dir(&d) else { continue };
-        for e in rd.flatten() {
-            if let Some((k, name)) = kind_of(&e.path()) {
-                out.push(Candidate { path: e.path().to_string_lossy().into(), kind: k.into(), label: label(k).into(), name });
-            }
-        }
+        let mut l: Vec<PathBuf> = fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        l.sort();
+        all.extend(l);
     }
-    out
+    all.extend(single.iter().filter(|p| p.is_dir()).cloned());
+    all.into_iter()
+        .filter_map(|p| {
+            let (k, name) = kind_of(&p)?;
+            Some(Candidate { worlds: if p.is_dir() { foreign::worlds(&p) } else { 0 }, path: p.to_string_lossy().into(), kind: k.into(), label: label(k).into(), name })
+        })
+        .collect()
 }
 
 pub async fn import(ctx: &Ctx, store: &Store, path: &str) -> Result<Instance> {
@@ -271,6 +277,11 @@ pub async fn import(ctx: &Ctx, store: &Store, path: &str) -> Result<Instance> {
     match kind {
         "glass" => import_glass(ctx, store, &p).await,
         "prism" => import_prism(ctx, store, &p, &name).await,
+        k if foreign::label(k).is_some() => {
+            ctx.report(0.01, "Reading the instance…");
+            let f = foreign::read(ctx, &p, k, &name).await?;
+            import_folder(ctx, store, f).await
+        }
         "mrpack" => import_pack_zip(ctx, store, &p, &name, true).await,
         _ => import_pack_zip(ctx, store, &p, &name, false).await,
     }
@@ -413,6 +424,16 @@ async fn import_prism(ctx: &Ctx, store: &Store, p: &Path, name: &str) -> Result<
         return Err(Error::msg("Could not read the Minecraft version from this instance."));
     }
     let src = ["minecraft", ".minecraft"].iter().map(|d| p.join(d)).find(|d| d.is_dir()).ok_or_else(|| Error::msg("Game folder (minecraft) not found in this instance."))?;
+    import_folder(ctx, store, foreign::Foreign { name: name.into(), mc, loader, game: src, ..Default::default() }).await
+}
+
+/// What a player wants to keep besides mods, settings and worlds.
+const MORE: [&str; 9] = ["saves", "servers.dat", "screenshots", "schematics", "XaeroWaypoints", "XaeroWorldMap", "xaero", "journeymap", "optionsof.txt"];
+
+/// Copies an instance of another launcher. The original stays untouched.
+async fn import_folder(ctx: &Ctx, store: &Store, f: foreign::Foreign) -> Result<Instance> {
+    let foreign::Foreign { name, mc, loader, game: src, cf } = f;
+    let name = name.as_str();
     let id = store.unique_instance_id(name, chrono::Utc::now().timestamp() as u64);
     let game = ctx.paths.game_dir(&id);
     let res = async {
@@ -420,9 +441,11 @@ async fn import_prism(ctx: &Ctx, store: &Store, p: &Path, name: &str) -> Result<
         let v = modpack::verifier(ctx);
         let rt = modpack::prepare_runtime(&ctx.sub(0.0, 0.55), &v, &mc, &loader).await?;
         ctx.report(0.55, "Copying files…");
-        let mut names: Vec<&str> = DIRS.to_vec();
-        names.push("saves");
-        for d in names.iter().chain(FILES.iter()) {
+        // without a loader the mods in a plain `.minecraft` are leftovers
+        let names: Vec<&str> = DIRS.iter().filter(|d| loader.is_some() || !["mods", "config", "defaultconfigs", "kubejs", "scripts"].contains(d)).chain(FILES.iter()).chain(MORE.iter()).copied().collect();
+        for (i, d) in names.iter().enumerate() {
+            ctx.check()?;
+            ctx.report(0.55 + 0.3 * i as f64 / names.len() as f64, "Copying files…");
             let s = src.join(d);
             if s.is_dir() {
                 let (s2, d2, c) = (s.clone(), game.join(d), ctx.cancel.clone());
@@ -448,12 +471,21 @@ async fn import_prism(ctx: &Ctx, store: &Store, p: &Path, name: &str) -> Result<
                 }
                 let path = e.path();
                 let sha = tokio::task::spawn_blocking(move || crate::net::sha1_file(&path)).await?.ok();
-                lock.push(LockEntry { name: base.trim_end_matches(".jar").trim_end_matches(".zip").to_string(), size: e.metadata().map(|m| m.len()).unwrap_or(0), file_name: base, folder: (*folder).to_string(), sha1: sha, source: "file".into(), disabled, kind: modpack::kind_for_folder(folder).into(), user: true, ..Default::default() });
+                let mut le = LockEntry { name: base.trim_end_matches(".jar").trim_end_matches(".zip").to_string(), size: e.metadata().map(|m| m.len()).unwrap_or(0), file_name: base, folder: (*folder).to_string(), sha1: sha, source: "file".into(), disabled, kind: modpack::kind_for_folder(folder).into(), user: true, ..Default::default() };
+                if let Some((pid, fid, n)) = cf.get(&le.file_name) {
+                    le.project_id = *pid;
+                    le.file_id = *fid;
+                    le.source = "curseforge".into();
+                    if !n.is_empty() {
+                        le.name = n.clone();
+                    }
+                }
+                lock.push(le);
             }
         }
         crate::mods::enrich_modrinth(&ctx.sub(0.85, 0.97), &mut lock).await;
         for e in lock.iter_mut() {
-            if e.mr_project.is_some() {
+            if e.mr_project.is_some() && e.source == "file" {
                 e.source = "modrinth".into();
             }
         }

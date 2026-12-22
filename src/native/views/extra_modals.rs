@@ -169,7 +169,7 @@ fn import(app: &mut GlassApp, ctx: &egui::Context) {
             }
             Some(l) => {
                 {
-                    let mut job = egui::text::LayoutJob::single_section(crate::native::i18n::tr("Choose a file (a Glass export .zip, .mrpack, a CurseForge pack .zip) or a Prism/MultiMC instance folder – or simply drag it onto the launcher window. Prism/MultiMC instances found automatically appear below.").into_owned(), egui::TextFormat { font_id: body(14.0), color: MUTED, line_height: Some(21.0), ..Default::default() });
+                    let mut job = egui::text::LayoutJob::single_section(crate::native::i18n::tr("Choose a file (a Glass export .zip, .mrpack, a CurseForge pack .zip) or an instance folder of another launcher – or simply drag it onto the launcher window. Instances found automatically (CurseForge App, Modrinth App, Prism, MultiMC, GDLauncher, .minecraft) appear below. They are copied, the originals stay untouched.").into_owned(), egui::TextFormat { font_id: body(14.0), color: MUTED, line_height: Some(21.0), ..Default::default() });
                     job.wrap.max_width = ui.available_width() + 4.0;
                     let g = ui.painter().layout_job(job);
                     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y), Sense::hover());
@@ -196,7 +196,7 @@ fn import(app: &mut GlassApp, ctx: &egui::Context) {
                             job.wrap = egui::text::TextWrapping { max_width: mw, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
                             let g = ui.painter().layout_job(job);
                             ui.painter().galley(pos2(mx, row.top() + 15.1 + (18.0 - g.size().y) / 2.0 + 0.5), g, TEXT);
-                            let mut job = egui::text::LayoutJob::single_section(s(c, "label").to_string(), egui::TextFormat { font_id: body(12.5), color: FAINT, ..Default::default() });
+                            let mut job = egui::text::LayoutJob::single_section(if n(c, "worlds") > 0 { format!("{} · {}", crate::native::i18n::tr(s(c, "label")), crate::native::i18n::tr(&plural(n(c, "worlds"), "world", "worlds"))) } else { crate::native::i18n::tr(s(c, "label")).into_owned() }, egui::TextFormat { font_id: body(12.5), color: FAINT, ..Default::default() });
                             job.wrap = egui::text::TextWrapping { max_width: mw, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
                             let g = ui.painter().layout_job(job);
                             ui.painter().galley(pos2(mx, row.top() + 34.0 + (18.0 - g.size().y) / 2.0), g, FAINT);

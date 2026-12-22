@@ -384,7 +384,7 @@ pub fn run_uninstall(dir: PathBuf) -> Result<(), String> {
     open(Page::Uninstall, PathBuf::new(), dir.to_string_lossy().into_owned())
 }
 
-fn sys_locale_is_polish() -> bool {
+pub(super) fn sys_locale_is_polish() -> bool {
     ["LC_ALL", "LANG", "LANGUAGE"].iter().filter_map(|k| std::env::var(k).ok()).any(|v| v.to_lowercase().starts_with("pl")) || windows_is_polish()
 }
 

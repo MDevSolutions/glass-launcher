@@ -113,10 +113,14 @@ pub fn account_body(app: &mut GlassApp, ui: &mut Ui, show_ms: bool) -> bool {
     };
     ui.spacing_mut().item_spacing.y = 0.0;
     if show_ms {
-        if let Some(p) = app.sh.config.get("msProfile").filter(|p| p.is_object()).cloned() {
-            sec(ui, "Microsoft account");
-            if nick_row(app, ui, s(&p, "name"), "Online play", is_ms, false).0 {
-                act = Some(("auth:useMicrosoft", Value::Null));
+        let list = ms_accounts(app);
+        if !list.is_empty() {
+            sec(ui, if list.len() == 1 { "Microsoft account" } else { "Microsoft accounts" });
+        }
+        for p in &list {
+            let active = is_ms && (list.len() == 1 || s(&acc, "uuid") == s(p, "uuid"));
+            if nick_row(app, ui, s(p, "name"), "Online play", active, false).0 {
+                act = Some(("auth:useMicrosoft", json!({"uuid": s(p, "uuid")})));
                 picked = true;
             }
         }
@@ -159,6 +163,21 @@ pub fn account_body(app: &mut GlassApp, ui: &mut Ui, show_ms: bool) -> bool {
         app.sh.call("acct", ch, arg);
     }
     picked
+}
+
+fn ms_accounts(app: &GlassApp) -> Vec<Value> {
+    let l = app.sh.config["msAccounts"].as_array().cloned().unwrap_or_default();
+    if l.is_empty() {
+        app.sh.config.get("msProfile").filter(|p| p.is_object()).cloned().into_iter().collect()
+    } else {
+        l
+    }
+}
+
+/// Starts signing in with Microsoft (the card with the code).
+pub fn ms_begin(app: &mut GlassApp) {
+    app.views.ms = Some(super::saves::GhFlow { busy: true, status: "Contacting Microsoft…".into(), ..Default::default() });
+    app.sh.call("ms_start", "auth:deviceStart", Value::Null);
 }
 
 /// Minotar head of `name` in `rect` (letter on the accent gradient while it loads).
@@ -227,11 +246,27 @@ fn account(app: &mut GlassApp, ui: &mut Ui) {
                 app.sh.call("acct", "auth:logout", Value::Null);
             }
         } else if btn("Sign in with Microsoft").primary().show(&mut bui).clicked() {
-            app.views.ms = Some(super::saves::GhFlow { busy: true, status: "Contacting Microsoft…".into(), ..Default::default() });
-            app.sh.call("ms_start", "auth:deviceStart", Value::Null);
+            ms_begin(app);
+        }
+        if ms.is_some() {
+            // other accounts of the family: a click switches, x signs out
+            let cur = ms.as_ref().map(|p| s(p, "uuid").to_string()).unwrap_or_default();
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for a in ms_accounts(app).iter().filter(|a| s(a, "uuid") != cur) {
+                let (pick, x) = nick_row(app, ui, s(a, "name"), "Click to switch", false, true);
+                if x {
+                    app.sh.call("acct", "auth:logout", json!({"uuid": s(a, "uuid")}));
+                } else if pick {
+                    app.sh.call("acct", "auth:useMicrosoft", json!({"uuid": s(a, "uuid")}));
+                }
+            }
+            if app.views.ms.is_none() && btn("Add another account").icon("plus").ghost().show(ui).clicked() {
+                ms_begin(app);
+            }
         }
     });
     ms_card(app, ui);
+    super::welcome::skin_panel(app, ui);
     panel(ui, 22.0, |ui| {
         panel_head(ui, "Offline nicks", "Save several nicks and switch between them with one click. The menu under the avatar in the left rail works the same way.");
         account_body(app, ui, false);
@@ -262,6 +297,7 @@ fn game(app: &mut GlassApp, ui: &mut Ui) {
             set_cfg(app, "javaArgs", json!(args));
         }
     });
+    super::welcome::options_panel(app, ui);
     panel(ui, 22.0, |ui| {
         panel_head(ui, "JVM flags", "The optimized set (G1GC) reduces stutter in heavily modded games. If a particular Java does not like it, switch to basic. Your own arguments above take precedence.");
         let mut v = app.sh.config.get("jvmProfile").and_then(|x| x.as_str()).unwrap_or("tuned").to_string();
@@ -579,7 +615,7 @@ pub fn ms_tick(app: &mut GlassApp, ctx: &egui::Context) {
     }
 }
 
-fn ms_card(app: &mut GlassApp, ui: &mut Ui) {
+pub fn ms_card(app: &mut GlassApp, ui: &mut Ui) {
     let Some(f) = app.views.ms.clone() else { return };
     panel(ui, 22.0, |ui| {
         h2(ui, "Sign in with Microsoft", 19.0);
@@ -612,8 +648,7 @@ fn ms_card(app: &mut GlassApp, ui: &mut Ui) {
                 }
             }
             if f.failed && btn("Try again").icon("refresh").show(ui).clicked() {
-                app.views.ms = Some(super::saves::GhFlow { busy: true, status: "Contacting Microsoft…".into(), ..Default::default() });
-                app.sh.call("ms_start", "auth:deviceStart", Value::Null);
+                ms_begin(app);
             }
             if btn(if f.failed { "Close" } else { "Cancel" }).ghost().show(ui).clicked() {
                 app.views.ms = None;
