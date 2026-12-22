@@ -8,7 +8,9 @@
 //! * a newer copy is installed → offer to just start it (or reinstall this older version).
 //!
 //! "Install" = create the folder, copy the exe, write `install.json` next to it, remember the location in a small
-//! pointer file and create/refresh the desktop shortcut. Player data (`data/`) is never touched by install/update/repair.
+//! pointer file, create the shortcuts, register `glass://` links and the entry in Windows' list of installed apps (all per
+//! user, no administrator rights). Player data (`data/`) is never touched by install/update/repair, and the uninstaller only
+//! deletes it when asked to.
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -17,19 +19,23 @@ use serde_json::json;
 use crate::error::{Error, Result};
 use crate::selfupdate::parse_version;
 
-pub const EXE_NAME: &str = "GlassLauncher.exe";
+/// File name of the program in its folder. The Pocket edition has its own name, so both can live side by side.
+pub const EXE_NAME: &str = if cfg!(all(windows, feature = "pocket")) { "GlassLauncher-Pocket.exe" } else { "GlassLauncher.exe" };
 pub const INFO_FILE: &str = "install.json";
 /// Top-level entries that belong to the launcher (everything else in its folder is not ours).
-const OWNED_TOP: [&str; 6] = ["GlassLauncher.exe", "WebView2Loader.dll", "README.txt", "CZYTAJ.txt", "install.json", "data"];
+const OWNED_TOP: [&str; 7] = ["GlassLauncher.exe", "GlassLauncher-Pocket.exe", "WebView2Loader.dll", "README.txt", "CZYTAJ.txt", "install.json", "data"];
 pub const SHORTCUT_NAME: &str = "Glass Launcher.lnk";
 
-/// Where the OS-specific bits live. Injectable so tests do not touch the real profile or desktop.
-#[derive(Clone, Debug)]
+/// Where the OS-specific bits live. Injectable so tests do not touch the real profile, desktop or registry.
+#[derive(Clone, Debug, Default)]
 pub struct Env {
     /// `%LOCALAPPDATA%` – parent of the default install folder and home of the location pointer file.
     pub local_app_data: PathBuf,
-    /// When false the desktop shortcut step is skipped (tests, non-Windows).
-    pub shortcuts: bool,
+    /// The player's desktop and Start menu folders (None = no shortcuts there).
+    pub desktop: Option<PathBuf>,
+    pub start_menu: Option<PathBuf>,
+    /// Key under HKEY_CURRENT_USER that plays the role of `Software` (None = nothing is registered).
+    pub registry: Option<String>,
 }
 
 impl Env {
@@ -38,7 +44,13 @@ impl Env {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))
             .unwrap_or_else(|| PathBuf::from("."));
-        Env { local_app_data: lad, shortcuts: cfg!(windows) }
+        let pocket = cfg!(feature = "pocket");
+        #[cfg(windows)]
+        let (desktop, start_menu) = (win::known_folder(&win::FOLDERID_Desktop), win::known_folder(&win::FOLDERID_Programs));
+        #[cfg(not(windows))]
+        let (desktop, start_menu) = (None, None);
+        // the portable edition leaves no traces outside its folder (except a desktop shortcut after "move the launcher")
+        Env { local_app_data: lad, desktop, start_menu: start_menu.filter(|_| !pocket), registry: (cfg!(windows) && !pocket).then(|| "Software".to_string()) }
     }
     pub fn default_dir(&self) -> PathBuf {
         self.local_app_data.join("GlassLauncher")
@@ -224,26 +236,182 @@ pub fn write_pointer(env: &Env, dir: &Path) {
     }
 }
 
-/// Creates or refreshes the desktop shortcut (Windows only, through the built-in Windows Script Host).
-pub fn create_shortcut(exe: &Path) -> Result<()> {
+#[cfg(windows)]
+mod win {
+    use std::path::{Path, PathBuf};
+
+    use windows::core::{Interface, GUID, HSTRING};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    pub use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Programs};
+    use windows::Win32::UI::Shell::{IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT};
+    use windows_sys::Win32::System::Registry::*;
+
+    pub fn known_folder(id: &GUID) -> Option<PathBuf> {
+        // SAFETY: the returned string is owned by us and freed with CoTaskMemFree, as documented
+        unsafe {
+            let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+            let s = p.to_string().ok();
+            CoTaskMemFree(Some(p.as_ptr() as _));
+            s.map(PathBuf::from)
+        }
+    }
+
+    /// Writes a `.lnk`. Runs on its own thread so the COM apartment of the caller does not matter.
+    pub fn write_link(lnk: &Path, exe: &Path) -> Result<(), String> {
+        let (lnk, exe) = (lnk.to_path_buf(), exe.to_path_buf());
+        std::thread::spawn(move || {
+            let make = || -> windows::core::Result<()> {
+                // SAFETY: plain COM calls on interfaces created here; all strings outlive the calls
+                unsafe {
+                    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                    let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+                    l.SetPath(&HSTRING::from(exe.as_path()))?;
+                    l.SetWorkingDirectory(&HSTRING::from(exe.parent().unwrap_or(Path::new(""))))?;
+                    l.SetIconLocation(&HSTRING::from(exe.as_path()), 0)?;
+                    l.SetDescription(&HSTRING::from("Glass Launcher"))?;
+                    l.cast::<IPersistFile>()?.Save(&HSTRING::from(lnk.as_path()), true)
+                }
+            };
+            make().map_err(|e| e.message().to_string())
+        })
+        .join()
+        .unwrap_or_else(|_| Err("internal error".into()))
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub enum Val<'a> {
+        S(&'a str),
+        D(u32),
+    }
+
+    /// Creates `HKCU\key` and sets its values ("" = the default value).
+    pub fn reg_set(key: &str, values: &[(&str, Val)]) -> Result<(), String> {
+        let err = |c: u32| std::io::Error::from_raw_os_error(c as i32).to_string();
+        // SAFETY: buffers and sizes match; the key handle is closed below
+        unsafe {
+            let mut h: HKEY = std::ptr::null_mut();
+            let r = RegCreateKeyExW(HKEY_CURRENT_USER, wide(key).as_ptr(), 0, std::ptr::null(), REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, std::ptr::null(), &mut h, std::ptr::null_mut());
+            if r != 0 {
+                return Err(err(r));
+            }
+            let mut res = Ok(());
+            for (name, v) in values {
+                let name = wide(name);
+                let r = match v {
+                    Val::S(s) => {
+                        let w = wide(s);
+                        RegSetValueExW(h, name.as_ptr(), 0, REG_SZ, w.as_ptr().cast(), (w.len() * 2) as u32)
+                    }
+                    Val::D(d) => RegSetValueExW(h, name.as_ptr(), 0, REG_DWORD, (d as *const u32).cast(), 4),
+                };
+                if r != 0 {
+                    res = Err(err(r));
+                }
+            }
+            RegCloseKey(h);
+            res
+        }
+    }
+
+    pub fn reg_get(key: &str, name: &str) -> Option<String> {
+        let mut buf = [0u16; 2048];
+        let mut len = std::mem::size_of_val(&buf) as u32;
+        // SAFETY: `len` is the size of `buf` in bytes; RegGetValueW always terminates the string
+        let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut len) };
+        (r == 0).then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]))
+    }
+
+    pub fn reg_delete(key: &str) {
+        // SAFETY: valid NUL-terminated key name
+        unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr()) };
+    }
+}
+
+/// `HKCU` keys of the `glass://` protocol and of the entry in "Installed apps".
+pub fn protocol_key(registry: &str) -> String {
+    format!("{registry}\\Classes\\{}", crate::link::SCHEME)
+}
+pub fn uninstall_key(registry: &str) -> String {
+    format!("{registry}\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\GlassLauncher")
+}
+
+/// Command Windows runs for a `glass://` link.
+fn link_command(exe: &Path) -> String {
+    format!("\"{}\" --url \"%1\"", exe.display())
+}
+
+/// Program that currently handles `glass://` links for this user.
+pub fn registered_exe(env: &Env) -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let script = "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d $env:GL_LNK)); \
-            $s.TargetPath=$env:GL_EXE; $s.WorkingDirectory=(Split-Path $env:GL_EXE); $s.IconLocation=$env:GL_EXE; $s.Description='Glass Launcher'; $s.Save()";
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
-            .env("GL_EXE", exe)
-            .env("GL_LNK", SHORTCUT_NAME)
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-            .output()
-            .map_err(|e| Error::msg(format!("Could not create the desktop shortcut: {e}")))?;
-        if !out.status.success() {
-            return Err(Error::msg(format!("Could not create the desktop shortcut: {}", String::from_utf8_lossy(&out.stderr).trim())));
+        let cmd = win::reg_get(&format!("{}\\shell\\open\\command", protocol_key(env.registry.as_deref()?)), "")?;
+        Some(PathBuf::from(cmd.trim_start().strip_prefix('"')?.split('"').next()?))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = env;
+        None
+    }
+}
+
+/// Registers `glass://` links and the entry in "Installed apps" for the copy in `dir`.
+pub fn register(env: &Env, dir: &Path) -> Result<()> {
+    #[cfg(windows)]
+    if let Some(root) = &env.registry {
+        use win::Val::{D, S};
+        let exe = dir.join(EXE_NAME);
+        let (exe_s, dir_s) = (exe.to_string_lossy(), dir.to_string_lossy());
+        let icon = format!("{exe_s},0");
+        let proto = protocol_key(root);
+        let size_kb = std::fs::metadata(&exe).map(|m| (m.len() / 1024) as u32).unwrap_or(0);
+        let date = chrono::Local::now().format("%Y%m%d").to_string();
+        let steps = [
+            win::reg_set(&proto, &[("", S("URL:Glass Launcher")), ("URL Protocol", S(""))]),
+            win::reg_set(&format!("{proto}\\DefaultIcon"), &[("", S(&icon))]),
+            win::reg_set(&format!("{proto}\\shell\\open\\command"), &[("", S(&link_command(&exe)))]),
+            win::reg_set(
+                &uninstall_key(root),
+                &[
+                    ("DisplayName", S("Glass Launcher")),
+                    ("DisplayVersion", S(env!("CARGO_PKG_VERSION"))),
+                    ("Publisher", S("MDevSolutions")),
+                    ("DisplayIcon", S(&icon)),
+                    ("InstallLocation", S(&dir_s)),
+                    ("InstallDate", S(&date)),
+                    ("UninstallString", S(&format!("\"{exe_s}\" --uninstall"))),
+                    ("QuietUninstallString", S(&format!("\"{exe_s}\" --uninstall --quiet"))),
+                    ("URLInfoAbout", S("https://github.com/MDevSolutions/glass-launcher")),
+                    ("EstimatedSize", D(size_kb)),
+                    ("NoModify", D(1)),
+                    ("NoRepair", D(1)),
+                ],
+            ),
+        ];
+        for s in steps {
+            s.map_err(|e| Error::msg(format!("Could not register the launcher in Windows: {e}")))?;
+        }
+        if root == "Software" {
+            // SAFETY: a documented notification without pointers: Explorer re-reads the protocol handlers
+            unsafe { windows_sys::Win32::UI::Shell::SHChangeNotify(0x0800_0000, 0, std::ptr::null(), std::ptr::null()) };
         }
     }
     #[cfg(not(windows))]
-    let _ = exe;
+    let _ = (env, dir);
+    Ok(())
+}
+
+/// Creates or refreshes a shortcut in `folder` (Windows only).
+pub fn create_shortcut(folder: &Path, exe: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        let _ = std::fs::create_dir_all(folder);
+        win::write_link(&folder.join(SHORTCUT_NAME), exe).map_err(|e| Error::msg(format!("Could not create the shortcut: {e}")))?;
+    }
+    #[cfg(not(windows))]
+    let _ = (folder, exe);
     Ok(())
 }
 
@@ -252,35 +420,153 @@ pub fn create_shortcut(exe: &Path) -> Result<()> {
 pub struct Outcome {
     pub exe: String,
     pub dir: String,
-    /// The shortcut could not be created (the install itself succeeded).
-    pub shortcut_error: Option<String>,
+    /// A shortcut or the registration failed (the install itself succeeded).
+    pub warning: Option<String>,
 }
 
+/// What the player ticked in the installer.
+#[derive(Clone, Copy, Debug)]
+pub struct Choices {
+    pub desktop: bool,
+    pub start_menu: bool,
+}
+
+/// Is the launcher in `dir` open right now? (It holds a lock on `data/.lock` for as long as it runs.)
+pub fn is_running(dir: &Path) -> bool {
+    match std::fs::OpenOptions::new().write(true).open(dir.join("data").join(".lock")) {
+        Ok(f) => matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
+        Err(_) => false,
+    }
+}
+
+const CLOSE_FIRST: &str = "Glass Launcher is running. Close it and try again.";
+
 /// Install / update / repair into `dir` (see the module docs). `src_exe` is the running setup exe.
-pub fn perform(env: &Env, src_exe: &Path, dir: &Path, shortcut: bool) -> Result<Outcome> {
+pub fn perform(env: &Env, src_exe: &Path, dir: &Path, choices: Choices) -> Result<Outcome> {
     validate_dir(dir)?;
     let dir = effective_dir(dir);
+    if is_running(&dir) {
+        return Err(Error::msg(CLOSE_FIRST));
+    }
     std::fs::create_dir_all(&dir).map_err(|e| Error::msg(format!("Cannot create the folder {}: {e}", dir.display())))?;
     let exe = place_exe(src_exe, &dir)?;
     write_info(&dir, env!("CARGO_PKG_VERSION")).map_err(|e| Error::msg(format!("Cannot write {INFO_FILE}: {e}")))?;
     write_pointer(env, &dir);
-    let mut shortcut_error = None;
-    if shortcut && env.shortcuts {
-        if let Err(e) = create_shortcut(&exe) {
-            shortcut_error = Some(e.to_string());
+    let mut warnings = vec![];
+    for folder in [env.desktop.as_ref().filter(|_| choices.desktop), env.start_menu.as_ref().filter(|_| choices.start_menu)].into_iter().flatten() {
+        if let Err(e) = create_shortcut(folder, &exe) {
+            warnings.push(e.to_string());
         }
     }
-    Ok(Outcome { exe: exe.to_string_lossy().into(), dir: dir.to_string_lossy().into(), shortcut_error })
+    if let Err(e) = register(env, &dir) {
+        warnings.push(e.to_string());
+    }
+    Ok(Outcome { exe: exe.to_string_lossy().into(), dir: dir.to_string_lossy().into(), warning: (!warnings.is_empty()).then(|| warnings.join(" ")) })
 }
 
-/// Called by an installed launcher at start: keeps `install.json` and the pointer in sync with reality
-/// (after a self-update, or after the folder was moved by hand).
+/// Called by an installed launcher at start: keeps `install.json`, the pointer and the Windows registration in sync with
+/// reality (after a self-update – also from versions that did not register anything – or after the folder was moved by hand).
 pub fn refresh_install_info(env: &Env, exe: &Path) {
     let Some(dir) = exe.parent() else { return };
-    if let Some(info) = read_info(dir) {
-        if info.version != env!("CARGO_PKG_VERSION") || Path::new(&info.path) != dir {
-            let _ = write_info(dir, env!("CARGO_PKG_VERSION"));
-            write_pointer(env, dir);
+    let Some(info) = read_info(dir) else { return };
+    let changed = info.version != env!("CARGO_PKG_VERSION") || Path::new(&info.path) != dir;
+    if changed {
+        let _ = write_info(dir, env!("CARGO_PKG_VERSION"));
+        write_pointer(env, dir);
+    }
+    // another working copy that handles the links keeps them
+    let handler = registered_exe(env);
+    let foreign = handler.as_ref().is_some_and(|h| h.is_file() && !same_file(h, exe));
+    if env.registry.is_some() && !foreign && (changed || handler.is_none_or(|h| h != dir.join(EXE_NAME))) {
+        let _ = register(env, dir);
+        if let Some(s) = &env.start_menu {
+            let _ = create_shortcut(s, &dir.join(EXE_NAME));
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------- uninstalling
+
+/// Removes the launcher from `dir`: program files, shortcuts, `glass://` and the "Installed apps" entry. The player's `data`
+/// stays unless `delete_data` is set; files that are not the launcher's own are never touched.
+/// Must not run from the exe inside `dir` (Windows cannot delete a running program).
+pub fn uninstall(env: &Env, dir: &Path, delete_data: bool) -> Result<()> {
+    if dir.parent().is_none() || read_info(dir).is_none() {
+        return Err(Error::msg("This folder does not contain an installed Glass Launcher."));
+    }
+    if is_running(dir) {
+        return Err(Error::msg(CLOSE_FIRST));
+    }
+    let exe = dir.join(EXE_NAME);
+    let ours = |p: Option<PathBuf>| p.is_none_or(|h| h == exe);
+    let handler = registered_exe(env);
+    // the process that started the uninstaller needs a moment to let go of its exe
+    for attempt in 0.. {
+        match std::fs::remove_file(&exe) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                if attempt >= 40 {
+                    return Err(Error::msg(format!("Could not delete {}: {e}", exe.display())));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            _ => break,
+        }
+    }
+    if delete_data && dir.join("data").is_dir() {
+        std::fs::remove_dir_all(dir.join("data")).map_err(|e| Error::msg(format!("Could not delete all player data in {}: {e}", dir.join("data").display())))?;
+    }
+    for name in OWNED_TOP.iter().filter(|n| !matches!(**n, "data" | "GlassLauncher-Pocket.exe")) {
+        let _ = std::fs::remove_file(dir.join(name));
+        let _ = std::fs::remove_file(sibling(&dir.join(name), ".old"));
+        let _ = std::fs::remove_file(sibling(&dir.join(name), ".new"));
+    }
+    for folder in [&env.desktop, &env.start_menu].into_iter().flatten() {
+        let _ = std::fs::remove_file(folder.join(SHORTCUT_NAME));
+    }
+    if std::fs::read_to_string(env.pointer()).is_ok_and(|p| Path::new(p.trim()) == dir) {
+        let _ = std::fs::remove_file(env.pointer());
+    }
+    #[cfg(windows)]
+    if let (Some(root), true) = (&env.registry, ours(handler)) {
+        win::reg_delete(&protocol_key(root));
+        win::reg_delete(&uninstall_key(root));
+    }
+    #[cfg(not(windows))]
+    let _ = ours(handler);
+    let _ = std::fs::remove_dir(dir); // succeeds only when empty
+    Ok(())
+}
+
+/// Starts the uninstaller from a temporary copy, because a program cannot delete itself.
+pub fn start_uninstaller(exe: &Path, quiet: bool) -> Result<()> {
+    let dir = exe.parent().ok_or_else(|| Error::msg("Cannot determine the launcher folder."))?;
+    let fail = |e: std::io::Error| Error::msg(format!("Could not start the uninstaller: {e}"));
+    let tmp = std::env::temp_dir().join(format!("GlassLauncher-uninstall-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).map_err(fail)?;
+    let copy = tmp.join("GlassLauncher-Uninstall.exe");
+    std::fs::copy(exe, &copy).map_err(fail)?;
+    let mut cmd = std::process::Command::new(&copy);
+    cmd.arg("--uninstall-from").arg(dir).current_dir(&tmp);
+    if quiet {
+        cmd.arg("--quiet");
+    }
+    cmd.spawn().map_err(fail)?;
+    Ok(())
+}
+
+/// Removes the temporary copy made by [`start_uninstaller`] a few seconds after this process has ended.
+pub fn remove_own_copy_later() {
+    #[cfg(windows)]
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+        let named = dir.file_name().is_some_and(|n| n.to_string_lossy().starts_with("GlassLauncher-uninstall-"));
+        if named && is_inside(&dir, &std::env::temp_dir()) {
+            use std::os::windows::process::CommandExt;
+            let _ = std::process::Command::new("cmd")
+                .raw_arg("/d /c ping -n 4 127.0.0.1 >nul & rd /s /q \"%GLASS_TMP%\"")
+                .env("GLASS_TMP", &dir)
+                .current_dir(std::env::temp_dir())
+                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                .spawn();
         }
     }
 }
@@ -312,11 +598,20 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, u64)>) -> std::io::R
     Ok(())
 }
 
-pub fn is_inside(child: &Path, parent: &Path) -> bool {
-    let (c, p) = (std::fs::canonicalize(child).unwrap_or_else(|_| child.to_path_buf()), std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf()));
-    c.starts_with(&p)
+/// Absolute path without links, also for a folder that does not exist yet (its existing part is resolved). On Windows a
+/// resolved path looks different (`\\?\C:\…`), so comparing it with an unresolved one would never match.
+fn resolve(p: &Path) -> PathBuf {
+    for a in p.ancestors() {
+        if let Ok(c) = std::fs::canonicalize(a) {
+            return p.strip_prefix(a).map(|rest| if rest.as_os_str().is_empty() { c.clone() } else { c.join(rest) }).unwrap_or(c);
+        }
+    }
+    p.to_path_buf()
 }
 
+pub fn is_inside(child: &Path, parent: &Path) -> bool {
+    resolve(child).starts_with(resolve(parent))
+}
 /// Copies the whole launcher folder (exe + data) to `dst` and verifies every file by size.
 /// `progress(done_bytes, total_bytes)` is called while copying; `cancelled()` aborts (the partial copy is removed).
 pub fn copy_launcher_folder(src: &Path, dst: &Path, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn() -> bool) -> Result<usize> {
@@ -390,15 +685,20 @@ pub fn remove_old_folder(old: &Path, new: &Path) -> Result<()> {
     }
 }
 
-/// Finishes a move in the new location: info file, pointer, shortcut.
+/// Finishes a move in the new location: info file, pointer, registration, shortcuts.
 pub fn finish_move(env: &Env, new_dir: &Path) -> Option<String> {
-    let _ = write_info(new_dir, env!("CARGO_PKG_VERSION"));
-    write_pointer(env, new_dir);
-    if env.shortcuts {
-        // refresh only the shortcut that points at the launcher (always created – it is the entry point after a move)
-        if let Err(e) = create_shortcut(&new_dir.join(EXE_NAME)) {
-            return Some(e.to_string());
+    let exe = new_dir.join(EXE_NAME);
+    let mut problem = None;
+    if !cfg!(feature = "pocket") {
+        let _ = write_info(new_dir, env!("CARGO_PKG_VERSION"));
+        write_pointer(env, new_dir);
+        problem = register(env, new_dir).err().map(|e| e.to_string());
+    }
+    // always created – a shortcut is the entry point after a move
+    for folder in [&env.desktop, &env.start_menu].into_iter().flatten() {
+        if let Err(e) = create_shortcut(folder, &exe) {
+            problem = Some(e.to_string());
         }
     }
-    None
+    problem
 }

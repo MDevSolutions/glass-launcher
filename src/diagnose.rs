@@ -109,6 +109,7 @@ pub async fn run_diagnostics(ctx: &Ctx, api_key: &str) -> Value {
     let mut results = vec![];
     let mut failed = 0;
     for t in targets(ctx) {
+        #[cfg(feature = "pocket")]
         if let Some(r) = {
             let hdr: Vec<(&str, &str)> = if t.needs_key && !api_key.is_empty() { vec![("x-api-key", api_key)] } else { vec![] };
             ctx.http.probe_browser(&t.url, &hdr, Duration::from_secs(20)).await

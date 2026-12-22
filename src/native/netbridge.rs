@@ -1,4 +1,4 @@
-//! The only web component left: a hidden Chromium (WebView2) view used as the launcher's network adapter.
+//! Pocket edition only: a hidden Chromium (WebView2) view used as the launcher's network adapter.
 //! The whole interface is native; this view is 1×1 px, placed outside the visible area, and only runs `ui/net.html`.
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
@@ -27,8 +27,26 @@ impl Net {
     }
 }
 
+/// Starts the adapter unless the player switched to regular connections.
+pub fn start(cc: &eframe::CreationContext<'_>, app: &Arc<crate::app::App>, ctx: &Arc<std::sync::Mutex<Option<egui::Context>>>) -> Option<Net> {
+    let mode = app.store.load_config().extra.get("networkMode").and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+    if mode == "native" || !(cfg!(windows) || std::env::var("GLASS_NET").as_deref() == Ok("browser")) {
+        crate::linfo!("Network: regular connections (native mode).");
+        return None;
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let ctx = ctx.clone();
+    let bridge = Bridge::new(Arc::new(move |js: String| {
+        let _ = tx.send(js);
+        if let Some(c) = ctx.lock().unwrap().as_ref() {
+            c.request_repaint();
+        }
+    }));
+    create(cc, &app.paths, app, bridge, rx)
+}
+
 #[cfg(windows)]
-pub fn create(cc: &eframe::CreationContext<'_>, paths: &crate::paths::Paths, app: &Arc<crate::app::App>, bridge: Arc<Bridge>, rx: Receiver<String>) -> Option<Net> {
+fn create(cc: &eframe::CreationContext<'_>, paths: &crate::paths::Paths, app: &Arc<crate::app::App>, bridge: Arc<Bridge>, rx: Receiver<String>) -> Option<Net> {
     use wry::{dpi, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
     let mut ctx = WebContext::new(Some(paths.webview.clone()));
     let app2 = app.clone();
@@ -57,7 +75,7 @@ pub fn create(cc: &eframe::CreationContext<'_>, paths: &crate::paths::Paths, app
 }
 
 #[cfg(not(windows))]
-pub fn create(_cc: &eframe::CreationContext<'_>, _paths: &crate::paths::Paths, _app: &Arc<crate::app::App>, _bridge: Arc<Bridge>, rx: Receiver<String>) -> Option<Net> {
+fn create(_cc: &eframe::CreationContext<'_>, _paths: &crate::paths::Paths, _app: &Arc<crate::app::App>, _bridge: Arc<Bridge>, rx: Receiver<String>) -> Option<Net> {
     // GLASS_NET=browser is only meaningful with the old web interface on non-Windows systems
     Some(Net { rx })
 }

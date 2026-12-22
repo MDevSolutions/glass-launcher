@@ -139,12 +139,14 @@ fn count_dl(n: usize) {
 }
 
 enum Src {
+    #[cfg(feature = "pocket")]
     B(crate::browser::Transfer),
     N(std::pin::Pin<Box<dyn futures_util::Stream<Item = std::result::Result<bytes::Bytes, reqwest::Error>> + Send>>),
 }
 impl Src {
     async fn next(&mut self, url: &str) -> Option<Result<Vec<u8>>> {
         match self {
+            #[cfg(feature = "pocket")]
             Src::B(t) => t.chunk().await,
             Src::N(s) => s.next().await.map(|r| r.map(|b| b.to_vec()).map_err(|e| classify(url, &e))),
         }
@@ -154,7 +156,9 @@ impl Src {
 pub struct Http {
     clients: [reqwest::Client; 3],
     prefer: Mutex<HashMap<String, Family>>,
+    #[cfg(feature = "pocket")]
     bridge: Mutex<Option<Arc<crate::browser::Bridge>>>,
+    #[cfg(feature = "pocket")]
     bridge_fails: std::sync::atomic::AtomicU32,
 }
 
@@ -213,9 +217,15 @@ fn classify(url: &str, e: &reqwest::Error) -> Error {
     Error::Net { msg: explain(url, &detail, e.is_timeout()), detail }
 }
 
-fn timeout_err(url: &str, what: &str) -> Error {
+/// Time allowed for a request: the usual 30 s plus the time a slow line (64 KB/s) needs to send the body.
+/// A fixed limit made every upload of a bigger world file fail, however well the connection worked.
+fn request_timeout(upload: usize) -> Duration {
+    REQUEST_TIMEOUT + Duration::from_secs(upload as u64 / (64 * 1024))
+}
+
+fn timeout_err(url: &str, what: &str, after: Duration) -> Error {
     Error::Net {
-        msg: format!("Server {} did not respond within 30 s ({what}). A firewall, antivirus or proxy may be blocking the connection.", host_of(url)),
+        msg: format!("Server {} did not respond within {} s ({what}). A firewall, antivirus or proxy may be blocking the connection.", host_of(url), after.as_secs()),
         detail: format!("timeout: {what}"),
     }
 }
@@ -225,16 +235,20 @@ impl Http {
         Ok(Http {
             clients: [build_client(Family::Auto, proxy)?, build_client(Family::V4, proxy)?, build_client(Family::V6, proxy)?],
             prefer: Mutex::new(HashMap::new()),
+            #[cfg(feature = "pocket")]
             bridge: Mutex::new(None),
+            #[cfg(feature = "pocket")]
             bridge_fails: std::sync::atomic::AtomicU32::new(0),
         })
     }
 
     /// Enables routing requests through Chromium (the WebView2 window). Bridge errors fall back to the regular network.
+    #[cfg(feature = "pocket")]
     pub fn set_bridge(&self, b: Option<Arc<crate::browser::Bridge>>) {
         *self.bridge.lock().unwrap() = b;
     }
     /// Counts successful/failed requests through Chromium; after a streak of failures the bridge is switched off.
+    #[cfg(feature = "pocket")]
     fn bridge_result(&self, ok: bool) {
         use std::sync::atomic::Ordering::Relaxed;
         if ok {
@@ -244,10 +258,12 @@ impl Http {
             self.set_bridge(None);
         }
     }
+    #[cfg(feature = "pocket")]
     pub fn bridge(&self) -> Option<Arc<crate::browser::Bridge>> {
         self.bridge.lock().unwrap().clone()
     }
 
+    #[cfg(feature = "pocket")]
     async fn bridge_json(&self, ctx: &Ctx, b: &Arc<crate::browser::Bridge>, method: &reqwest::Method, url: &str, headers: &[(&str, &str)], body: &Body<'_>) -> Result<Value> {
         let mut hdrs: Vec<(String, String)> = vec![("Accept".into(), "application/json".into())];
         hdrs.extend(headers.iter().map(|(k, v)| (k.to_string(), v.to_string())));
@@ -274,7 +290,7 @@ impl Http {
         loop {
             let next = tokio::select! { _ = ctx.cancel.cancelled() => return Err(Error::Cancelled), r = tokio::time::timeout(REQUEST_TIMEOUT, t.chunk()) => r };
             match next {
-                Err(_) => return Err(timeout_err(url, "reading the response")),
+                Err(_) => return Err(timeout_err(url, "reading the response", REQUEST_TIMEOUT)),
                 Ok(None) => break,
                 Ok(Some(Err(e))) => return Err(e),
                 Ok(Some(Ok(c))) => {
@@ -292,6 +308,7 @@ impl Http {
     }
 
     /// Opens a download through Chromium: (status, length, transfer).
+    #[cfg(feature = "pocket")]
     async fn bridge_open(&self, ctx: &Ctx, b: &Arc<crate::browser::Bridge>, url: &str) -> Result<(u16, Option<u64>, crate::browser::Transfer)> {
         let mut t = b.start("GET", url, vec![], None);
         let (status, len) = tokio::select! { _ = ctx.cancel.cancelled() => return Err(Error::Cancelled), r = t.head(Duration::from_secs(45)) => r? };
@@ -316,20 +333,22 @@ impl Http {
         v
     }
 
-    /// Sends a request; if the connection itself fails (timeout/connect), tries another address family.
-    async fn send<F>(&self, ctx: &Ctx, url: &str, make: F) -> Result<reqwest::Response>
+    /// Sends a request with `upload` bytes of body; if the connection itself fails (timeout/connect), tries another
+    /// address family. The first failure is reported: a later "IPv6 unreachable" would only hide the real reason.
+    async fn send<F>(&self, ctx: &Ctx, url: &str, upload: usize, make: F) -> Result<reqwest::Response>
     where
         F: Fn(&reqwest::Client) -> reqwest::RequestBuilder,
     {
         let host = host_of(url);
-        let mut last: Option<Error> = None;
+        let limit = request_timeout(upload);
+        let mut first: Option<Error> = None;
         for fam in self.order(&host) {
             ctx.check()?;
             let t0 = std::time::Instant::now();
             let fut = make(self.client(fam)).send();
             let res = tokio::select! {
                 _ = ctx.cancel.cancelled() => return Err(Error::Cancelled),
-                r = tokio::time::timeout(REQUEST_TIMEOUT, fut) => r,
+                r = tokio::time::timeout(limit, fut) => r,
             };
             match res {
                 Ok(Ok(resp)) => {
@@ -342,26 +361,36 @@ impl Http {
                 Ok(Err(e)) => {
                     let connect_class = e.is_connect() || e.is_timeout();
                     lwarn!("Request failed [{}] {} ms  {}  |  {}", fam.name(), t0.elapsed().as_millis(), url, chain(&e));
-                    last = Some(classify(url, &e));
+                    first.get_or_insert(classify(url, &e));
                     if !connect_class {
                         break;
                     }
                 }
                 Err(_) => {
-                    lwarn!("Request failed [{}] exceeded 30 s  {}", fam.name(), url);
-                    last = Some(timeout_err(url, "connection"));
+                    lwarn!("Request failed [{}] exceeded {} s  {}", fam.name(), limit.as_secs(), url);
+                    first.get_or_insert(timeout_err(url, "connection", limit));
+                    if upload > 256 * 1024 {
+                        break; // the body was on its way: sending it again over another family only wastes minutes
+                    }
                 }
             }
         }
-        Err(last.unwrap_or_else(|| Error::msg("Unknown network error")))
+        Err(first.unwrap_or_else(|| Error::msg("Unknown network error")))
     }
 
     pub async fn request_json(&self, ctx: &Ctx, method: reqwest::Method, url: &str, headers: &[(&str, &str)], body: Body<'_>) -> Result<Value> {
+        let upload = match &body {
+            Body::Raw(t) => t.len(),
+            Body::Json(j) => j.to_string().len(),
+            _ => 0,
+        };
         let mut last: Option<Error> = None;
         for attempt in 0..3u32 {
             ctx.check()?;
             ldebug!("→ {} {}{}", method, url, if attempt > 0 { format!("  (attempt {})", attempt + 1) } else { String::new() });
             let r: Result<Value> = async {
+                #[cfg(feature = "pocket")]
+                {
                 if let Some(b) = self.bridge() {
                     match self.bridge_json(ctx, &b, &method, url, headers, &body).await {
                         Err(Error::Net { detail, .. }) => {
@@ -374,8 +403,9 @@ impl Http {
                         }
                     }
                 }
+                }
                 let resp = self
-                    .send(ctx, url, |c| {
+                    .send(ctx, url, upload, |c| {
                         let mut rb = c.request(method.clone(), url).header("Accept", "application/json");
                         for (k, v) in headers {
                             rb = rb.header(*k, *v);
@@ -396,7 +426,7 @@ impl Http {
                 }
                 let text = tokio::select! {
                     _ = ctx.cancel.cancelled() => return Err(Error::Cancelled),
-                    t = tokio::time::timeout(REQUEST_TIMEOUT, resp.text()) => match t { Ok(Ok(t)) => t, Ok(Err(e)) => return Err(classify(url, &e)), Err(_) => return Err(timeout_err(url, "reading the response")) },
+                    t = tokio::time::timeout(REQUEST_TIMEOUT, resp.text()) => match t { Ok(Ok(t)) => t, Ok(Err(e)) => return Err(classify(url, &e)), Err(_) => return Err(timeout_err(url, "reading the response", REQUEST_TIMEOUT)) },
                 };
                 serde_json::from_str(&text).map_err(|e| Error::msg(format!("Server {} returned an invalid response: {e}", host_of(url))))
             }
@@ -437,7 +467,11 @@ impl Http {
         if let Some(dir) = dest.parent() {
             tokio::fs::create_dir_all(dir).await?;
         }
+        #[cfg(not(feature = "pocket"))]
+        let src: Option<(u16, Option<u64>, Src)> = None;
+        #[cfg(feature = "pocket")]
         let mut src: Option<(u16, Option<u64>, Src)> = None;
+        #[cfg(feature = "pocket")]
         if let Some(b) = self.bridge() {
             match self.bridge_open(ctx, &b, url).await {
                 Ok((st, len, t)) => {
@@ -454,7 +488,7 @@ impl Http {
         let (status, clen, mut stream) = match src {
             Some(x) => x,
             None => {
-                let resp = self.send(ctx, url, |c| c.get(url)).await?;
+                let resp = self.send(ctx, url, 0, |c| c.get(url)).await?;
                 (resp.status().as_u16(), resp.content_length(), Src::N(Box::pin(resp.bytes_stream())))
             }
         };
@@ -474,7 +508,7 @@ impl Http {
                     r = tokio::time::timeout(IDLE_TIMEOUT, stream.next(url)) => r,
                 };
                 match next {
-                    Err(_) => return Err(timeout_err(url, "no data received during the download")),
+                    Err(_) => return Err(timeout_err(url, "no data received during the download", IDLE_TIMEOUT)),
                     Ok(None) => break,
                     Ok(Some(Err(e))) => return Err(e),
                     Ok(Some(Ok(chunk))) => {
@@ -555,6 +589,7 @@ impl Http {
     }
 
     /// Diagnostics: a request through Chromium (if the bridge is active).
+    #[cfg(feature = "pocket")]
     pub async fn probe_browser(&self, url: &str, headers: &[(&str, &str)], timeout: Duration) -> Option<std::result::Result<u16, String>> {
         let b = self.bridge()?;
         let mut t = b.start("GET", url, headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), None);

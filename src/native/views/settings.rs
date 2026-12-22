@@ -38,6 +38,8 @@ pub fn flush_cfg(app: &mut GlassApp, force: bool) {
     if due || force {
         let patch = Value::Object(std::mem::take(&mut app.views.cfg_pending));
         app.sh.call("config", "config:set", patch);
+    } else {
+        app.sh.core.wake_after(120);
     }
 }
 
@@ -116,7 +118,9 @@ pub fn account_body(app: &mut GlassApp, ui: &mut Ui, show_ms: bool) {
             }
         }
     }
-    sec(ui, "Offline nicks");
+    if show_ms {
+        sec(ui, "Offline nicks");
+    }
     let mut nicks: Vec<String> = app.sh.config["nicks"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     if !is_ms && !s(&acc, "name").is_empty() && !nicks.iter().any(|n| n == s(&acc, "name")) {
         nicks.insert(0, s(&acc, "name").to_string());
@@ -357,7 +361,8 @@ fn data(app: &mut GlassApp, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             let p = app.views.loc.clone().unwrap_or_else(|| app.sh.core.app.paths.root.display().to_string());
-            path_chip(ui, &p);
+            let button = measure(ui, btn("Change location…").icon("folder"));
+            path_chip(ui, &p, button + 12.0);
             if btn("Change location…").icon("folder").show(ui).clicked() {
                 app.sh.call("loc_pick", "dialog:pick", json!({"kind": "folder", "title": "Choose the new launcher folder"}));
             }
@@ -410,8 +415,9 @@ fn data(app: &mut GlassApp, ui: &mut Ui) {
 }
 
 /// `.path` shrunk to its content (inline).
-fn path_chip(ui: &mut Ui, path: &str) {
-    let g = ui.painter().layout_no_wrap(path.to_string(), egui::FontId::new(12.5, egui::FontFamily::Monospace), Color32::from_rgb(0xb8, 0xbe, 0xe6));
+/// The path in a sunken field; `reserve` = room to leave for what stands next to it.
+fn path_chip(ui: &mut Ui, path: &str, reserve: f32) {
+    let g = one_line(ui.painter(), path, egui::FontId::new(12.5, egui::FontFamily::Monospace), Color32::from_rgb(0xb8, 0xbe, 0xe6), ui.available_width() - reserve - 28.0);
     let (rect, _) = ui.allocate_exact_size(vec2(g.size().x + 28.0, 43.0), Sense::hover());
     sink(ui.painter(), rect, 7.0, FIELD_BG);
     ui.painter().galley(pos2(rect.left() + 14.0, rect.center().y - g.size().y / 2.0), g, Color32::WHITE);

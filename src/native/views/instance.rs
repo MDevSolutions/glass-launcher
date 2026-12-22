@@ -171,10 +171,7 @@ fn head(app: &mut GlassApp, ui: &mut Ui, inst: &Value) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 127.9), Sense::hover());
     let hue = accent_of(inst);
     glass(ui.painter(), rect, 12.0);
-    {
-        let clip = ui.painter().with_clip_rect(rect.shrink(1.0));
-        super::super::theme::ellipse_wash(&clip, pos2(rect.left() + 1.0, rect.top() + 1.0), 520.0 * 0.7, 200.0 * 0.7, hsl(hue, 70.0, 45.0, 0.32));
-    }
+    gradient_rrect(ui.painter(), rect, 12.0, 125.0, &[(0.0, hsl(hue, 75.0, 52.0, 0.26)), (0.5, hsl(hue, 75.0, 52.0, 0.03)), (1.0, Color32::TRANSPARENT)]);
     let lr = Rect::from_min_size(pos2(rect.left() + 23.0, rect.top() + 26.0), vec2(76.0, 76.0));
     super::library::paint_logo_ex(app, ui, lr, inst, hue, 11.0, 5.0, 8.0, 34.0, 30.0);
     let x = lr.right() + 18.0;
@@ -193,7 +190,7 @@ fn head(app: &mut GlassApp, ui: &mut Ui, inst: &Value) {
         chip(&mut cr, s(inst, "packVersion"), ChipKind::Plain);
     }
     let played = n(inst, "playSeconds");
-    let line = format!("{}{}", rel_time(n(inst, "lastPlayed")), if played > 0 { format!(" · {} played in total", fmt_play(played)) } else { String::new() });
+    let line = format!("{}{}", crate::native::i18n::tr(&rel_time(n(inst, "lastPlayed"))), if played > 0 { crate::native::i18n::tr(&format!(" · {} played in total", fmt_play(played))).into_owned() } else { String::new() });
     let g = ui.painter().layout_no_wrap(crate::native::i18n::tr(&line).into_owned(), bold(12.5), FAINT);
     ui.painter().galley(pos2(x, ty + 75.2 + (18.8 - g.size().y) / 2.0), g, FAINT);
     let running = app.sh.running.as_deref() == Some(id.as_str());
@@ -265,8 +262,7 @@ fn tabs(app: &mut GlassApp, ui: &mut Ui, inst: &Value) {
         let resp = ui.interact(r, ui.id().with(("itab", *k)), Sense::click());
         let on = app.views.inst.tab == *k;
         if on {
-            raise(ui.painter(), r, 7.0, true);
-            gradient_rrect(ui.painter(), r, 7.0, 145.0, &[(0.0, Color32::from_rgb(0x23, 0x28, 0x52)), (1.0, Color32::from_rgb(0x1a, 0x1e, 0x3d))]);
+            plate(ui.painter(), r, 7.0, true);
         }
         let col = if on || resp.hovered() { Color32::WHITE } else { MUTED };
         let g = ui.painter().layout_no_wrap(crate::native::i18n::tr(label).into_owned(), bold(14.0), col);
@@ -398,7 +394,7 @@ fn content(app: &mut GlassApp, ui: &mut Ui, inst: &Value, kind: &str) {
     if sel_n > 0 {
         let mut act: Option<&str> = None;
         let (br, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
-        ui.painter().rect_filled(br, 14u8, rgba(23, 26, 51, 0.92));
+        ui.painter().add(float_shape(br, 14.0));
         ui.painter().rect_stroke(br, 14u8, egui::Stroke::new(1.0, rgba(154, 123, 255, 0.4)), egui::StrokeKind::Inside);
         let mut bi = ui.new_child(egui::UiBuilder::new().max_rect(br.shrink2(vec2(15.0, 10.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         bi.spacing_mut().item_spacing.x = 8.0;
@@ -583,7 +579,7 @@ fn confirm(app: &mut GlassApp, ctx: &egui::Context) {
             if (if danger { b_.danger() } else { b_.primary() }).show(ui).clicked() {
                 act = 1;
             }
-            if btn("Cancel").show(ui).clicked() {
+            if btn("Cancel").ghost().show(ui).clicked() {
                 act = 2;
             }
         });
@@ -731,8 +727,7 @@ fn screens(app: &mut GlassApp, ui: &mut Ui, inst: &Value) {
                     let resp = ui.interact(rect, ui.id().with(("shot", &name)), Sense::click());
                     let lift = if resp.hovered() { -3.0 } else { 0.0 };
                     let rect = rect.translate(vec2(0.0, lift));
-                    raise(ui.painter(), rect, 14.0, true);
-                    gradient_rrect(ui.painter(), rect, 14.0, 145.0, &[(0.0, Color32::from_rgb(0x12, 0x15, 0x2b)), (1.0, Color32::from_rgb(0x1a, 0x1e, 0x3b))]);
+                    glass(ui.painter(), rect, 14.0);
                     let tk = format!("{id}|{name}");
                     let inner = rect.shrink(1.0);
                     match app.views.inst.thumbs.get(&tk) {
@@ -950,7 +945,7 @@ fn settings(app: &mut GlassApp, ui: &mut Ui, inst: &Value) {
     {
         let nat = bar_nat_top;
         let clip_bottom = ui.clip_rect().bottom();
-        let y = nat.min(clip_bottom - 10.0 - 69.0).max(top + 60.0);
+        let y = nat.min(clip_bottom - 69.0).max(top + 60.0);
         let bar = Rect::from_min_size(pos2(left + 25.0, y), vec2(col_w - 50.0, 69.0));
         let p = ui.painter().with_clip_rect(ui.clip_rect());
         if y < nat {

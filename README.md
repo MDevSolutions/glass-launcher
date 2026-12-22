@@ -2,7 +2,7 @@
 
 # 🧊 Glass Launcher
 
-**A portable Minecraft launcher with a glassmorphism UI.** CurseForge and Modrinth modpacks, custom instances, world sync through a private GitHub repository. One `.exe`, no installer, no admin rights, everything in a single folder.
+**A Minecraft launcher with a glassmorphism UI, written in Rust from the window to the network.** CurseForge and Modrinth modpacks, custom instances, world sync through a private GitHub repository. Installs without admin rights, or runs from a USB stick as the Pocket edition.
 
 [![Release](https://img.shields.io/github/v/release/MDevSolutions/glass-launcher?style=for-the-badge&color=7c5cff)](https://github.com/MDevSolutions/glass-launcher/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/MDevSolutions/glass-launcher/total?style=for-the-badge&color=4de3d0)](https://github.com/MDevSolutions/glass-launcher/releases)
@@ -21,22 +21,31 @@
 
 ## 🚀 Quick start
 
-1. Download **`GlassLauncher.exe`** from the [latest release](https://github.com/MDevSolutions/glass-launcher/releases/latest) and run it.
-2. A small setup window appears:
+| Edition | File | For whom |
+|---|---|---|
+| **Standard** | `GlassLauncher-Setup.exe` | Normal use. Real installer and uninstaller, shortcuts, `glass://` links. 100% native Rust: no Chromium, no WebView2, no web page inside. |
+| **Pocket** | `GlassLauncher-Pocket.exe` | USB stick or a computer where nothing may be installed. Runs where it lies, keeps `data/` next to itself, writes nothing to Windows. Its requests go through WebView2, which helps behind strict filters and corporate proxies. |
+
+1. Download **`GlassLauncher-Setup.exe`** from the [latest release](https://github.com/MDevSolutions/glass-launcher/releases/latest) and run it.
+2. The setup window appears:
    - **not installed yet** → *Install* (default folder `%LOCALAPPDATA%\GlassLauncher`, changeable),
    - **an older version is installed** → *Update*,
    - **the same version is installed** → *Repair*.
 
-   Setup creates the folder, copies the launcher and creates / refreshes the desktop shortcut. Your data (`data/` inside the install folder) is never touched by update or repair.
+   Setup creates the folder, copies the launcher, creates the shortcuts you choose (desktop, Start menu), registers `glass://` links and adds the launcher to Windows Settings → Apps, where it can be uninstalled. Your data (`data/` inside the install folder) is never touched by update or repair, and uninstalling keeps it unless you tick the box. To move over from a portable copy, choose its folder as the install folder.
 3. Open **Discover**, pick a modpack, press **Install**. The launcher downloads Java, Minecraft, the loader and the mods by itself.
 
 <p align="center"><img src="docs/screenshots/installer.png" alt="Setup window" width="360"></p>
 
-**Linux and macOS (experimental):** download `GlassLauncher-linux-x86_64.tar.gz` or `GlassLauncher-macos-arm64.tar.gz` / `GlassLauncher-macos-x86_64.tar.gz` from the release, extract it and run `./GlassLauncher`. There is no installer: the launcher keeps its `data/` folder next to the binary, so put it in its own folder. Linux still needs WebKitGTK 4.1 (linked by the legacy web interface) (Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-0`; Fedora: `sudo dnf install webkit2gtk4.1`). On macOS the file is not notarized: run `xattr -cr GlassLauncher` once. These builds are tested in CI and under a virtual display only; the Windows build is the one that gets real-world use. The launcher self-updates on all three systems.
+**Linux and macOS (experimental):** download `GlassLauncher-linux-x86_64.tar.gz` or `GlassLauncher-macos-arm64.tar.gz` / `GlassLauncher-macos-x86_64.tar.gz` from the release, extract it and run `./GlassLauncher`. There is no installer: the launcher keeps its `data/` folder next to the binary, so put it in its own folder. On macOS the file is not notarized: run `xattr -cr GlassLauncher` once. These builds are tested in CI and under a virtual display only; the Windows build is the one that gets real-world use. The launcher self-updates on all three systems.
 
-**Requirements (Windows):** Windows 10/11 64-bit and the Microsoft Edge WebView2 Runtime (shipped with Windows 11 and recent Windows 10). Modrinth works immediately; browsing CurseForge needs a free API key (Settings → Pack sources).
+**Requirements (Windows):** Windows 10/11 64-bit. Only the Pocket edition also needs the Microsoft Edge WebView2 Runtime (shipped with Windows 11 and recent Windows 10). Modrinth works immediately; browsing CurseForge needs a free API key (Settings → Pack sources).
 
-> Nothing is written to the registry or the Start menu, and no admin rights are needed. Everything lives in the install folder (`data/` next to the exe); the launcher location can be changed later in Settings → Data & diagnostics → Launcher location (the whole folder is copied and verified first). An exe that is placed next to an existing `data/` folder keeps working as a portable copy.
+### `glass://` links
+
+The Standard edition opens from links such as `glass://library`, `glass://discover`, `glass://saves`, `glass://servers`, `glass://settings`, `glass://github` and `glass://instance/<id>`. A link only shows a screen of the launcher; it can never install, start or delete anything. When the launcher is already running, its window comes to the front.
+
+> No admin rights are needed: Setup writes only to your own account (`HKEY_CURRENT_USER`). Game data lives in the install folder (`data/` next to the exe); the launcher location can be changed later in Settings → Data & diagnostics → Launcher location (the whole folder is copied and verified first). An exe that is placed next to an existing `data/` folder keeps working as a portable copy.
 
 ## ✨ Features
 
@@ -71,8 +80,8 @@
 - **The saves repository must be private.** The launcher refuses to work with a public repo on every operation and offers to make it private.
 - **You never lose saves:** a backup is made before any local world is overwritten, there is no force-push, and a failure rolls changes back.
 - **Your GitHub sign-in** uses the OAuth device flow (no client secret, nothing to paste). The resulting token – or a personal access token, if you prefer one – is encrypted with Windows DPAPI (bound to your Windows account) and never reaches logs or the UI. On Linux and macOS there is no DPAPI, so the token is only obfuscated and protected by file permissions (owner-only) – keep the launcher folder private.
-- **Native interface (3.0):** the whole interface is written in Rust (egui), with no embedded web page. The only web component left is a hidden Chromium (WebView2) view that acts as the network adapter on Windows. The legacy web interface is still available with `--web` as a fallback.
-- **All network traffic** (CurseForge, Modrinth, GitHub, Mojang) goes through the Chromium engine (WebView2) on Windows, so it works wherever your browser works: proxies, corporate certificates, filters. Linux and macOS use the regular system network stack.
+- **Native, no web layer:** the Standard edition contains no browser component at all; CI fails if one gets in. Only the Pocket edition carries a hidden WebView2 view as its network adapter and the legacy web interface (`--web`).
+- **Network traffic** uses the TLS and the certificate store of the system and its proxy settings. In the Pocket edition on Windows it goes through the Chromium engine (WebView2), so it works wherever your browser works.
 - **External content is untrusted:** paths from packs are validated (path traversal), and exported or imported instances never carry a custom Java path, environment variables or pre/post-launch commands.
 - **The updater** downloads only from this repository's releases, requires a matching SHA-256, checks the executable header and rolls back on failure.
 
@@ -80,21 +89,24 @@
 
 ## 🔄 Releases and auto-update
 
-Every push to `main` that bumps the **version in `Cargo.toml`** triggers the [Release](.github/workflows/release.yml) workflow: it builds on Windows, Linux and macOS runners, creates the tag `vX.Y.Z` and publishes a release with `GlassLauncher.exe`, `GlassLauncher-linux-x86_64`, `GlassLauncher-macos-arm64`, `GlassLauncher-macos-x86_64` (plus `.tar.gz` archives for browsers) and a `.sha256` for each. Commits without a version bump publish nothing.
+Every push to `main` that bumps the **version in `Cargo.toml`** triggers the [Release](.github/workflows/release.yml) workflow: it builds on Windows, Linux and macOS runners, creates the tag `vX.Y.Z` and publishes a release with `GlassLauncher-Setup.exe` (also as `GlassLauncher.exe` for the updater), `GlassLauncher-Pocket.exe`, `GlassLauncher-linux-x86_64`, `GlassLauncher-macos-arm64`, `GlassLauncher-macos-x86_64` (plus `.tar.gz` archives for browsers) and a `.sha256` for each. Commits without a version bump publish nothing.
 
 A running launcher asks GitHub once after start (can be disabled in Settings → Data & diagnostics → About) and offers the update. Nothing is installed without your consent.
 
 ## 🛠 Building from source
 
 ```bash
-# tests (Linux/macOS/Windows; on Linux install libwebkit2gtk-4.1-dev and libgtk-3-dev)
+# tests (Linux/macOS/Windows; on Linux install libgtk-3-dev)
 cargo test
 
-# Windows x64 build; the MSVC target links the WebView2 loader statically = a single exe
+# Standard edition
 cargo build --release
+
+# Pocket edition (on Linux it also needs libwebkit2gtk-4.1-dev); save it as GlassLauncher-Pocket.exe
+cargo build --release --features pocket
 ```
 
-**Layout:** `src/` (Rust: networking, installation, loaders, sync, updater), `ui/` (HTML/CSS/JS interface embedded in the program), `tests/` (integration tests against local mock servers instead of the real network).
+**Layout:** `src/` (Rust: networking, installation, loaders, sync, updater), `src/native/` (the interface), `ui/` (legacy HTML/CSS/JS interface, Pocket edition only), `tests/` (integration tests against local mock servers instead of the real network).
 
 ## 📄 License
 

@@ -60,9 +60,6 @@ fn pats() -> &'static Vec<(Regex, fn(&regex::Captures) -> String)> {
         p!(r"^Played (\d+) days ago$", |c| format!("Grano {} {} temu", n(c, 1), if n(c, 1) == 1 { "dzień" } else { "dni" }));
         p!(r"^Played (\d{4}-\d\d-\d\d)$", |c| format!("Grano {}", g(c, 1)));
         p!(r"^(.*) · (\d+)h (\d+)m played in total$", |c| format!("{} · łącznie {} h {} min gry", g(c, 1), g(c, 2), g(c, 3)));
-        p!(r"^by (.+)$", |c| format!("od {}", g(c, 1)));
-        p!(r"^([\d.,]+[KMB]?) downloads · (.+)$", |c| format!("{} pobrań · {}", g(c, 1), g(c, 2)));
-        p!(r"^([\d.,]+[KMB]?) downloads$", |c| format!("{} pobrań", g(c, 1)));
         p!(r"^Upload all \((\d+)\)$", |c| format!("Wyślij wszystkie ({})", g(c, 1)));
         p!(r"^Download all \((\d+)\)$", |c| format!("Pobierz wszystkie ({})", g(c, 1)));
         p!(r"^↑ (\d+) to upload$", |c| format!("↑ {} do wysłania", g(c, 1)));
@@ -117,31 +114,76 @@ fn pats() -> &'static Vec<(Regex, fn(&regex::Captures) -> String)> {
     })
 }
 
+/// Patterns shared with the web interface (assets/i18n_pl_patterns.json): `[regex, text it must contain, template]`.
+/// A regex is built only when its text shows up, so a cold start and strings that match nothing stay cheap.
+struct Pattern {
+    re: String,
+    needle: String,
+    template: String,
+    built: OnceLock<Option<Regex>>,
+}
+
+fn shared() -> &'static Vec<Pattern> {
+    static LIST: OnceLock<Vec<Pattern>> = OnceLock::new();
+    LIST.get_or_init(|| {
+        let raw: Vec<[String; 3]> = serde_json::from_str(include_str!("../../assets/i18n_pl_patterns.json")).unwrap_or_default();
+        raw.into_iter().map(|[re, needle, template]| Pattern { re, needle, template, built: OnceLock::new() }).collect()
+    })
+}
+
+/// `{1}` = the captured text, `{1:t}` = the same, translated, `{1|plik|pliki|plików}` = the form matching the number.
+fn fill(template: &str, c: &regex::Captures, depth: u8) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(a) = rest.find('{') {
+        let Some(len) = rest[a..].find('}') else { break };
+        out.push_str(&rest[..a]);
+        let token = &rest[a + 1..a + len];
+        let digits = token.chars().take_while(|x| x.is_ascii_digit()).count();
+        let i = token[..digits].parse().unwrap_or(0);
+        let forms: Vec<&str> = token[digits..].split('|').collect();
+        if forms.len() == 4 {
+            let k = n(c, i);
+            out.push_str(if k == 1 { forms[1] } else if pl(k, "", "few", "") == "few" { forms[2] } else { forms[3] });
+        } else if token.ends_with(":t") && depth < 3 {
+            out.push_str(&lookup(g(c, i), depth + 1).unwrap_or_else(|| g(c, i).to_string()));
+        } else {
+            out.push_str(g(c, i));
+        }
+        rest = &rest[a + len + 1..];
+    }
+    out + rest
+}
+
+fn lookup(s: &str, depth: u8) -> Option<String> {
+    let t = s.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let hit = dict().get(t).cloned().or_else(|| {
+        shared().iter().filter(|p| t.contains(&p.needle)).find_map(|p| {
+            let re = p.built.get_or_init(|| Regex::new(&p.re).ok()).as_ref()?;
+            re.captures(t).map(|c| fill(&p.template, &c, depth))
+        })
+    });
+    let hit = hit.or_else(|| pats().iter().find_map(|(re, f)| re.captures(s).map(|c| f(&c))));
+    // the spaces around the text belong to the layout
+    hit.map(|h| if t.len() == s.len() || h.starts_with(' ') { h } else { s.replacen(t, &h, 1) })
+}
+
 /// Translates `s` when Polish is active; otherwise returns it unchanged.
 pub fn tr(s: &str) -> Cow<'_, str> {
     if !is_polish() || s.is_empty() || !s.chars().any(|c| c.is_ascii_alphabetic()) {
         return Cow::Borrowed(s);
     }
     if let Some(t) = dict().get(s) {
-        return Cow::Owned(t.clone());
-    }
-    let trimmed = s.trim();
-    if trimmed != s {
-        if let Some(t) = dict().get(trimmed) {
-            return Cow::Owned(s.replace(trimmed, t));
-        }
+        return Cow::Borrowed(t.as_str());
     }
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(t) = cache.lock().unwrap().get(s) {
         return if t == s { Cow::Borrowed(s) } else { Cow::Owned(t.clone()) };
     }
-    let mut out = s.to_string();
-    for (re, f) in pats() {
-        if let Some(c) = re.captures(s) {
-            out = f(&c);
-            break;
-        }
-    }
+    let out = lookup(s, 0).unwrap_or_else(|| s.to_string());
     let mut cg = cache.lock().unwrap();
     if cg.len() > 4000 {
         cg.clear();
@@ -294,4 +336,100 @@ const EXTRA: &[(&str, &str)] = &[
     ("Pack sources", "Źródła paczek"),
     ("Data and diagnostics", "Dane i diagnostyka"),
     ("Back", "Wstecz"),
+    ("Checking", "Sprawdzanie"),
+    ("Downloading", "Pobieranie"),
+    ("Uploading", "Wysyłanie"),
+    ("Verifying", "Weryfikowanie"),
+    ("The launcher is up to date.", "Launcher jest aktualny."),
+    ("Microsoft returned an unexpected response.", "Microsoft zwrócił nieoczekiwaną odpowiedź."),
+    ("Connect GitHub and the launcher creates a private repository for your worlds.", "Połącz GitHuba, a launcher założy prywatne repozytorium na Twoje światy."),
+    ("Choose the java executable", "Wybierz plik java.exe"),
+    ("Choose the new launcher folder", "Wybierz nowy folder launchera"),
+    ("no loader", "bez loadera"),
+    ("this one", "ten"),
+    ("Update now", "Zaktualizuj"),
+    ("Release", "Stabilna"),
+    ("Beta", "Beta"),
+    ("Alpha", "Alfa"),
+    ("Search… (or paste a link)", "Szukaj… (lub wklej link)"),
+    ("Vanilla", "Vanilla"),
+    ("Changed on both computers – choose which version to keep", "Zmieniony na obu komputerach – wybierz, którą wersję zachować"),
+    // installer and uninstaller
+    ("Glass Launcher Setup", "Instalator Glass Launcher"),
+    ("Install Glass Launcher", "Zainstaluj Glass Launcher"),
+    ("The launcher is installed for your user account only – no administrator rights are needed.", "Launcher instaluje się tylko dla Twojego konta – uprawnienia administratora nie są potrzebne."),
+    ("Update Glass Launcher", "Zaktualizuj Glass Launcher"),
+    ("An older version is installed. The update replaces only the program file – your instances, worlds and settings stay untouched.", "Zainstalowana jest starsza wersja. Aktualizacja podmienia tylko plik programu – instancje, światy i ustawienia pozostają nietknięte."),
+    ("Repair Glass Launcher", "Napraw Glass Launcher"),
+    ("This version is already installed. Repair restores the program file, the shortcuts and the Windows registration. Your data stays untouched.", "Ta wersja jest już zainstalowana. Naprawa przywraca plik programu, skróty i wpisy w systemie Windows. Twoje dane pozostają nietknięte."),
+    ("A newer version is installed", "Zainstalowana jest nowsza wersja"),
+    ("The installed Glass Launcher is newer than this file. You can start it, or install this older version over it.", "Zainstalowany Glass Launcher jest nowszy niż ten plik. Możesz go uruchomić albo zainstalować w jego miejsce tę starszą wersję."),
+    ("Install this older version", "Zainstaluj tę starszą wersję"),
+    ("Start installed version", "Uruchom zainstalowaną wersję"),
+    ("Update", "Aktualizuj"),
+    ("Repair", "Napraw"),
+    ("Installing…", "Instalowanie…"),
+    ("Updating…", "Aktualizowanie…"),
+    ("Repairing…", "Naprawianie…"),
+    ("Uninstalling…", "Odinstalowywanie…"),
+    ("Installed", "Zainstalowano"),
+    ("Updated", "Zaktualizowano"),
+    ("Repaired", "Naprawiono"),
+    ("Install location", "Miejsce instalacji"),
+    ("Installed in", "Zainstalowano w"),
+    ("Change…", "Zmień…"),
+    ("Choose the install folder", "Wybierz folder instalacji"),
+    ("Desktop shortcut", "Skrót na pulpicie"),
+    ("Start menu shortcut", "Skrót w menu Start"),
+    ("Start Glass Launcher when finished", "Uruchom Glass Launcher po zakończeniu"),
+    ("glass:// links will open the launcher, and it can be removed in Windows Settings → Apps.", "Linki glass:// będą otwierać launcher, a odinstalujesz go w Ustawieniach Windows → Aplikacje."),
+    ("Glass Launcher is ready. You will find it in the Start menu.", "Glass Launcher jest gotowy. Znajdziesz go w menu Start."),
+    ("Start Glass Launcher", "Uruchom Glass Launcher"),
+    ("Uninstall Glass Launcher", "Odinstaluj Glass Launcher"),
+    ("Uninstall", "Odinstaluj"),
+    ("The program, its shortcuts and the glass:// links will be removed from this computer.", "Program, jego skróty i obsługa linków glass:// zostaną usunięte z tego komputera."),
+    ("Also delete my worlds, instances and settings", "Usuń też moje światy, instancje i ustawienia"),
+    ("Everything in the “data” folder will be deleted permanently. Worlds that are not in the cloud cannot be recovered.", "Cała zawartość folderu „data” zostanie trwale usunięta. Światów, których nie ma w chmurze, nie da się odzyskać."),
+    ("The “data” folder stays where it is – a later installation in the same place will find it again.", "Folder „data” zostanie na swoim miejscu – późniejsza instalacja w tym samym miejscu znów go użyje."),
+    ("Delete everything permanently", "Usuń wszystko na stałe"),
+    ("Uninstalled", "Odinstalowano"),
+    ("Glass Launcher was removed. Your worlds and settings are still in this folder:", "Glass Launcher został usunięty. Twoje światy i ustawienia nadal są w tym folderze:"),
+    ("Glass Launcher was removed from this computer.", "Glass Launcher został usunięty z tego komputera."),
+    ("Glass Launcher is running. Close it and try again.", "Glass Launcher jest uruchomiony. Zamknij go i spróbuj ponownie."),
+    ("This link points to an instance that does not exist here.", "Ten link wskazuje instancję, której tu nie ma."),
+    ("Details", "Szczegóły"),
+    ("No group", "Bez grupy"),
+    ("Hue", "Odcień"),
+    ("Choose a version and loader", "Wybierz wersję i loader"),
+    ("Let’s get playing", "Zaczynamy grę"),
+    ("Pick a ready-made modpack from CurseForge or Modrinth, or build your own instance from scratch. The launcher downloads Minecraft, Java and everything else for you.", "Wybierz gotowy modpack z CurseForge lub Modrinth albo zbuduj własną instancję od zera. Launcher sam pobierze Minecrafta, Javę i całą resztę."),
+    ("Worlds go to a PRIVATE repository on your account. The launcher refuses to work with a public repository. The token is stored only in the launcher folder (encrypted with your Windows account).", "Światy trafiają do PRYWATNEGO repozytorium na Twoim koncie. Launcher odmawia pracy z publicznym repozytorium. Token jest zapisany tylko w folderze launchera (zaszyfrowany Twoim kontem Windows)."),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_shared_pattern_compiles_and_contains_its_text() {
+        assert!(shared().len() > 140);
+        for p in shared() {
+            assert!(Regex::new(&p.re).is_ok(), "bad pattern: {}", p.re);
+        }
+    }
+
+    #[test]
+    fn dynamic_texts_are_translated() {
+        let t = |s: &str| lookup(s, 0).unwrap_or_else(|| s.to_string());
+        assert_eq!(t("by jellysquid"), "autor: jellysquid");
+        assert_eq!(t("20,3 mln downloads"), "20,3 mln pobrań");
+        assert_eq!(t("1,204 downloads"), "1,204 pobrań");
+        assert_eq!(t(" · 27 h 13 min played in total"), " · łącznie 27 h 13 min gry");
+        assert_eq!(t("Installed: 3.3.4 · This file: 3.4.0"), "Zainstalowano: 3.3.4 · Ten plik: 3.4.0");
+        assert_eq!(t("3 lines"), "3 linie");
+        assert_eq!(t("5 mods, disabled: 2"), "5 modów, wyłączone: 2");
+        assert_eq!(t("3 instances ready to play."), "3 instancje gotowe do gry.");
+        assert_eq!(t("22 files · 4.0 MB"), "22 pliki · 4.0 MB");
+        assert_eq!(t("Sodium"), "Sodium");
+    }
+}

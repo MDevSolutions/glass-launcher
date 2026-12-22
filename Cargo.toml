@@ -1,8 +1,8 @@
 [package]
 name = "glass-launcher"
-version = "3.3.4"
+version = "3.4.0"
 edition = "2021"
-description = "Portable Minecraft launcher with CurseForge and Modrinth modpacks"
+description = "Minecraft launcher with CurseForge and Modrinth modpacks"
 
 [lib]
 name = "glass_launcher"
@@ -12,15 +12,20 @@ path = "src/lib.rs"
 name = "GlassLauncher"
 path = "src/main.rs"
 
+[features]
+# Default = the Standard edition: installer, native interface, no web libraries at all.
+# `pocket` = the portable edition: no installer, everything next to the exe, requests go through the system's Chromium
+# (WebView2), and the legacy web interface is available with `--web`.
+pocket = ["dep:rust-embed", "dep:tao", "dep:wry"]
+
 [profile.release]
 opt-level = 3
-lto = "thin"
-codegen-units = 4
+lto = "fat"
+codegen-units = 1
 strip = true
 panic = "abort"
 
 [dependencies]
-anyhow = "1.0.105"
 base64 = "0.23.1"
 bytes = "1.12.2"
 chrono = "0.4.46"
@@ -33,28 +38,38 @@ png = "0.18.1"
 url = "2"
 regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "form", "stream", "http2", "native-tls", "system-proxy"] }
-rust-embed = "8.14.0"
+rust-embed = { version = "8.14.0", optional = true }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha1 = "0.11.0"
 sha2 = "0.11"
-tao = "0.38.0"
+tao = { version = "0.38.0", optional = true }
 tar = "0.4"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "fs", "process", "sync", "time", "io-util", "net"] }
 tokio-util = "0.7.20"
-wry = "0.58.2"
+wry = { version = "0.58.2", optional = true }
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
-egui = { version = "0.38.1", default-features = false }
-eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "clipboard", "links", "wayland", "x11", "wgpu", "glow"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+egui = { version ="0.38.1", default-features = false }
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "clipboard", "links"] }
 egui_extras = { version = "0.38.1", features = ["svg", "image"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
 tiny_http = "0.12.0"
 
+# Linux draws with OpenGL (works everywhere, also in VMs), Windows and macOS with DX12 / Metal through wgpu
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["wayland", "x11", "glow"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu"] }
+
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_Globalization"] }
+raw-window-handle = "0.6"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_System_Registry", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

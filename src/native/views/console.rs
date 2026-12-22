@@ -118,7 +118,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
     }
     let total_lines = app.sh.logs.len();
     let count_txt = if level != "all" || !q.is_empty() { format!("{} of {} lines", rows.len(), total_lines) } else { format!("{} {}", total_lines, if total_lines == 1 { "line" } else { "lines" }) };
-    let cg = ui.painter().layout_no_wrap(count_txt, bold(12.5), FAINT);
+    let cg = ui.painter().layout_no_wrap(crate::native::i18n::tr(&count_txt).into_owned(), bold(12.5), FAINT);
     let cp = pos2(tools_rect.right() - cg.size().x, tools_rect.center().y - cg.size().y / 2.0);
     ui.painter().galley(cp, cg, FAINT);
 

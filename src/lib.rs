@@ -15,11 +15,13 @@ pub mod servers;
 pub mod crash;
 pub mod transfer;
 pub mod app;
+#[cfg(feature = "pocket")]
 pub mod browser;
 pub mod auth;
 pub mod installer;
 pub mod java;
 pub mod launch;
+pub mod link;
 pub mod logger;
 pub mod loaders;
 pub mod meta;

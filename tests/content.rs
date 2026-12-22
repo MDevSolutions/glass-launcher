@@ -166,10 +166,13 @@ fn setup() -> Env {
     };
     let jdir = paths.runtime.join("java-17").join("bin");
     std::fs::create_dir_all(&jdir).unwrap();
-    let jexe = jdir.join("java");
-    std::fs::write(&jexe, "#!/bin/sh\nexit 0\n").unwrap();
+    // any small program that ignores `-version` and succeeds will do on Windows
+    #[cfg(windows)]
+    std::fs::copy("C:\\Windows\\System32\\attrib.exe", jdir.join("java.exe")).unwrap();
     #[cfg(unix)]
     {
+        let jexe = jdir.join("java");
+        std::fs::write(&jexe, "#!/bin/sh\nexit 0\n").unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&jexe, std::fs::Permissions::from_mode(0o755)).unwrap();
     }

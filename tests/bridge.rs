@@ -1,4 +1,5 @@
 //! Chromium bridge: Http routes requests through the Bridge (simulated here by a stand-in for the network window).
+#![cfg(feature = "pocket")]
 use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine;

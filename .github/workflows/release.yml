@@ -46,8 +46,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build (MSVC, statically linked WebView2 loader and CRT = one self-contained exe)
+      # Two editions: Standard (installer, no web libraries at all) and Pocket (portable, requests go through WebView2).
+      - name: Build Standard
         run: cargo build --release --locked
+      - name: Build Pocket
+        run: cargo build --release --locked --features pocket --target-dir target/pocket
+
+      - name: The Standard edition must stay free of WebView2
+        shell: bash
+        run: |
+          TREE=$(cargo tree --locked -e normal)
+          if grep -Eiq 'webview2|wry|tao |webkit' <<< "$TREE"; then echo "::error::web library in the Standard edition"; exit 1; fi
 
       - name: Package
         shell: bash
@@ -57,8 +66,11 @@ jobs:
           test -f "$EXE"
           mkdir -p out
           cp "$EXE" out/GlassLauncher.exe
-          (cd out && sha256sum GlassLauncher.exe | awk '{print $1"  GlassLauncher.exe"}' > GlassLauncher.exe.sha256)
-          cat out/GlassLauncher.exe.sha256
+          # the program is its own installer; the second name is for people looking for a setup file
+          cp "$EXE" out/GlassLauncher-Setup.exe
+          cp target/pocket/release/GlassLauncher.exe out/GlassLauncher-Pocket.exe
+          (cd out && for f in GlassLauncher.exe GlassLauncher-Setup.exe GlassLauncher-Pocket.exe; do sha256sum "$f" | awk '{print $1"  "$2}' | tr -d '*' > "$f.sha256"; done)
+          cat out/*.exe.sha256
           # Legacy zip: launchers older than 2.7 self-update from GlassLauncher-win-x64.zip.
           mkdir -p legacy/GlassLauncher
           cp "$EXE" legacy/GlassLauncher/GlassLauncher.exe
@@ -89,11 +101,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: System dependencies on Linux (GTK and WebKit are needed to compile wry)
+      - name: System dependencies on Linux
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libssl-dev pkg-config
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libssl-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -149,4 +161,4 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "Glass Launcher $VERSION" \
             --generate-notes \
-            --notes "**Windows:** download \`GlassLauncher.exe\` and run it - no installer, no admin rights. **Linux / macOS (experimental):** download the \`.tar.gz\` for your system, extract it and run \`./GlassLauncher\` (Linux needs WebKitGTK 4.1; on macOS run \`xattr -cr GlassLauncher\` once because the file is not notarized). SHA-256 sums are attached. (\`GlassLauncher-win-x64.zip\` exists only so that launchers older than 2.7 can still self-update.)"
+            --notes "**Windows:** download \`GlassLauncher-Setup.exe\` and run it - it installs for your account only, no admin rights. \`GlassLauncher-Pocket.exe\` is the portable edition: no installation, everything next to the exe. (\`GlassLauncher.exe\` is the same file as Setup, used by the updater.) **Linux / macOS (experimental):** download the \`.tar.gz\` for your system, extract it and run \`./GlassLauncher\` (on macOS run \`xattr -cr GlassLauncher\` once because the file is not notarized). SHA-256 sums are attached. (\`GlassLauncher-win-x64.zip\` exists only so that launchers older than 2.7 can still self-update.)"

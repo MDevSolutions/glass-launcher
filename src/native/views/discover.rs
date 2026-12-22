@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use super::super::theme::*;
 use super::super::widgets::*;
-use super::super::{hsl, GlassApp, View};
+use super::super::{GlassApp, View};
 use super::common::*;
 use super::page_head;
 
@@ -213,14 +213,14 @@ fn logo(app: &mut GlassApp, ui: &mut Ui, rect: Rect, url: &str, name: &str) {
 
 fn logo_ex(app: &mut GlassApp, ui: &mut Ui, rect: Rect, url: &str, name: &str, outer_r: f32, pad: f32, inner_r: f32, letter: f32) {
     // `.pcard .logo`: 64px box, padding 4, radius 10, sunken gradient; inner 8px radius placeholder gradient
-    gradient_rrect(ui.painter(), rect, outer_r, 145.0, &[(0.0, Color32::from_rgb(0x12, 0x15, 0x2b)), (1.0, Color32::from_rgb(0x1a, 0x1e, 0x3b))]);
+    sink(ui.painter(), rect, outer_r, FIELD_BG);
     let inner = rect.shrink(pad);
     gradient_rrect(ui.painter(), inner, inner_r, 135.0, &[(0.0, Color32::from_rgb(0x5a, 0x43, 0xd6)), (1.0, Color32::from_rgb(0x1f, 0xa8, 0x9a))]);
+    if !url.is_empty() && app.sh.image(ui, url, inner, inner_r, false) {
+        return;
+    }
     let g = ui.painter().layout_no_wrap(name.trim().chars().next().unwrap_or('?').to_uppercase().to_string(), heading(letter), Color32::WHITE);
     ui.painter().galley(inner.center() - g.size() / 2.0, g, Color32::WHITE);
-    if !url.is_empty() {
-        app.sh.image(ui, url, inner, inner_r, false);
-    }
 }
 
 pub fn show(app: &mut GlassApp, ui: &mut Ui) {
@@ -239,7 +239,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
         let (row, _) = ui.allocate_exact_size(vec2(w, 49.0), Sense::hover());
         let mut l = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let kinds: Vec<(&str, String)> = KINDS.iter().map(|(k, l)| (*k, l.to_string())).collect();
-        changed |= segmented(&mut l, &kinds, &mut app.views.disc.kind, true);
+        changed |= segmented(&mut l, &kinds, &mut app.views.disc.kind, false);
         let mut r = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
         let src = vec![("curseforge", "CurseForge".to_string()), ("modrinth", "Modrinth".to_string())];
         changed |= segmented(&mut r, &src, &mut app.views.disc.source, false);
@@ -366,10 +366,10 @@ fn grid(app: &mut GlassApp, ui: &mut Ui) {
         let tw = rect.right() - tx - 17.0;
         let y0 = rect.top() + 17.0;
         let p = ui.painter();
-        let g = p.layout_no_wrap(s(c, "name").to_string(), heading(16.5), TEXT);
-        p.with_clip_rect(Rect::from_min_size(pos2(tx, y0), vec2(tw, 19.0))).galley(pos2(tx, y0 + (19.0 - g.size().y) / 2.0), g, TEXT);
+        let g = one_line(p, s(c, "name"), heading(16.5), TEXT, tw);
+        p.galley(pos2(tx, y0 + (19.0 - g.size().y) / 2.0), g, TEXT);
         let by = if s(c, "author").is_empty() { String::new() } else { format!("by {}", s(c, "author")) };
-        let g = p.layout_no_wrap(by, bold(12.5), FAINT);
+        let g = p.layout_no_wrap(super::super::i18n::tr(&by).into_owned(), bold(12.5), FAINT);
         p.galley(pos2(tx, y0 + 22.0 + (18.8 - g.size().y) / 2.0), g, FAINT);
         let summary = if s(c, "summary").is_empty() { "—" } else { s(c, "summary") };
         let mut job = egui::text::LayoutJob::single_section(summary.to_string(), egui::TextFormat { font_id: body(13.5), color: Color32::from_rgb(0xb9, 0xbf, 0xe0), line_height: Some(19.575), ..Default::default() });
@@ -503,7 +503,7 @@ fn detail(app: &mut GlassApp, ctx: &egui::Context) {
         let w = ui.available_width();
         let ver_sub = |v: &Value| -> String {
             let ld: Vec<String> = v["loaders"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(loader_name)).collect()).unwrap_or_default();
-            format!("{} · {} · {}", if ld.is_empty() { "no loader".to_string() } else { ld.join(", ") }, s(v, "release"), fmt_date(s(v, "date")))
+            format!("{} · {} · {}", if ld.is_empty() { super::super::i18n::tr("no loader").into_owned() } else { ld.join(", ") }, super::super::i18n::tr(s(v, "release")), fmt_date(s(v, "date")))
         };
         let meta_chips = |ui: &mut Ui, v: &Value, deps: bool| {
             ui.horizontal(|ui| {
@@ -565,7 +565,7 @@ fn detail(app: &mut GlassApp, ctx: &egui::Context) {
             }
             // install row (margin-top 22)
             ui.add_space(22.0);
-            let btn_w = 124.8;
+            let btn_w = measure(ui, btn("Install").icon("add").primary().big());
             let (ir, _) = ui.allocate_exact_size(vec2(w, 72.5), Sense::hover());
             let mut fc = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(ir.min, vec2(w - 16.0 - btn_w, 72.5))));
             fc.spacing_mut().item_spacing.y = 0.0;

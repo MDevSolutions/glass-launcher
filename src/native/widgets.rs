@@ -2,10 +2,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use egui::{pos2, vec2, Align2, Color32, CornerRadius, Image, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{pos2, vec2, Align2, Color32, Image, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 use super::icons_data::icon_markup;
 use super::theme::*;
+
+/// Height of the custom title bar.
+pub const TITLE_H: f32 = 46.0;
 
 // ------------------------------------------------------------------ icons
 fn svg_bytes(name: &str) -> Option<(String, Arc<[u8]>)> {
@@ -172,33 +175,37 @@ impl<'a> Btn<'a> {
                 if pressed {
                     sink(p, rect_p, r, Color32::from_rgb(0x4f, 0x34, 0xe6));
                 } else {
-                    egui::epaint::Shadow { offset: [0, 12], blur: 30, spread: 0, color: rgba(122, 92, 255, 0.55) }.as_shape(rect_p.shrink(10.0), r as u8).into_shape(p);
-                    raise(p, rect_p, r, true);
-                    gradient_rrect(p, rect_p, r, 135.0, &[(0.0, b(Color32::from_rgb(0x74, 0x58, 0xfb))), (1.0, b(Color32::from_rgb(0x4f, 0x34, 0xe6)))]);
-                    p.rect_filled(egui::Rect::from_min_max(pos2(rect_p.left() + r, rect_p.top() + 1.0), pos2(rect_p.right() - r, rect_p.top() + 2.0)), CornerRadius::ZERO, white(0.28));
+                    if self.enabled {
+                        p.add(egui::epaint::Shadow { offset: [0, 5], blur: 18, spread: 0, color: rgba(96, 66, 255, if hover { 0.48 } else { 0.32 }) }.as_shape(rect_p, r as u8));
+                    }
+                    let (c1, c2) = if self.enabled { (Color32::from_rgb(0x82, 0x68, 0xff), Color32::from_rgb(0x57, 0x3b, 0xea)) } else { (rgba(130, 104, 255, 0.30), rgba(87, 59, 234, 0.30)) };
+                    gradient_rrect(p, rect_p, r, 160.0, &[(0.0, if hover { b(c1) } else { c1 }), (1.0, if hover { b(c2) } else { c2 })]);
+                    rim(p, rect_p, r, 1.1);
                 }
             }
             Kind::Warn => {
                 fg = Color32::from_rgb(0x2a, 0x14, 0x00);
                 raise(p, rect_p, r, true);
-                gradient_rrect(p, rect_p, r, 135.0, &[(0.0, b(Color32::from_rgb(0xff, 0xb2, 0x7a))), (1.0, b(Color32::from_rgb(0xff, 0x8a, 0x4c)))]);
+                gradient_rrect(p, rect_p, r, 160.0, &[(0.0, b(Color32::from_rgb(0xff, 0xb2, 0x7a))), (1.0, b(Color32::from_rgb(0xff, 0x8a, 0x4c)))]);
+                rim(p, rect_p, r, 1.1);
             }
             Kind::Normal | Kind::Danger => {
-                let (c1, c2) = if self.kind == Kind::Danger { (Color32::from_rgb(0x3a, 0x1a, 0x2c), Color32::from_rgb(0x2a, 0x12, 0x22)) } else { (Color32::from_rgb(0x1d, 0x21, 0x40), Color32::from_rgb(0x14, 0x17, 0x2d)) };
                 if self.kind == Kind::Danger {
                     fg = Color32::from_rgb(0xff, 0xd3, 0xdb);
                 }
                 if pressed {
-                    sink(p, rect_p, r, c2);
+                    sink(p, rect_p, r, FIELD_BG);
+                } else if self.kind == Kind::Danger {
+                    let k = if hover { 1.4 } else { 1.0 };
+                    gradient_rrect(p, rect_p, r, 160.0, &[(0.0, rgba(255, 92, 122, 0.26 * k)), (1.0, rgba(255, 92, 122, 0.14 * k))]);
+                    rim(p, rect_p, r, 0.85);
                 } else {
-                    raise(p, rect_p, r, true);
-                    gradient_rrect(p, rect_p, r, 145.0, &[(0.0, b(c1)), (1.0, b(c2))]);
+                    plate(p, rect_p, r, hover);
                 }
             }
         }
         if !self.enabled {
-            fg = fg.gamma_multiply(0.45);
-            p.rect_filled(rect_p, r as u8, rgba(11, 13, 23, 0.25));
+            fg = fg.gamma_multiply(0.5);
         }
         // content
         let content_w = galley.size().x + if self.icon.is_some() { icon_size + if has_text { gap } else { 0.0 } } else { 0.0 };
@@ -217,15 +224,6 @@ impl<'a> Btn<'a> {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         resp
-    }
-}
-
-trait IntoShapeExt {
-    fn into_shape(self, p: &egui::Painter);
-}
-impl IntoShapeExt for egui::epaint::RectShape {
-    fn into_shape(self, p: &egui::Painter) {
-        p.add(self);
     }
 }
 
@@ -469,12 +467,19 @@ pub fn dropdown(ui: &mut Ui, id: &str, items: &[(&str, String)], value: &mut Str
     }
     let mut changed = false;
     if open {
-        let area = egui::Area::new(open_id.with("area")).order(egui::Order::Foreground).fixed_pos(pos2(rect.left(), rect.bottom() + 8.0)).show(ui.ctx(), |ui| {
+        // opens towards the side with more room and scrolls when the list does not fit
+        let screen = ui.ctx().content_rect();
+        let list_h = items.iter().map(|(_, l)| if l.split_once('\t').is_some_and(|(_, b)| !b.is_empty()) { 55.0 } else { 40.0 }).sum::<f32>() + 14.0;
+        let (below, above) = (screen.bottom() - rect.bottom() - 20.0, rect.top() - TITLE_H - 12.0);
+        let up = list_h > below && above > below;
+        let max_h = list_h.min(if up { above } else { below }).clamp(60.0, 420.0);
+        let top = if up { rect.top() - 8.0 - max_h } else { rect.bottom() + 8.0 };
+        let area = egui::Area::new(open_id.with("area")).order(egui::Order::Foreground).fixed_pos(pos2(rect.left(), top)).show(ui.ctx(), |ui| {
             ui.set_width(width);
-            let r = ui.max_rect();
-            let _ = r;
-            egui::Frame::new().fill(rgba(22, 25, 49, 0.96)).stroke(Stroke::new(1.0, white(0.13))).corner_radius(9u8).inner_margin(8i8).shadow(egui::epaint::Shadow { offset: [0, 30], blur: 60, spread: 0, color: rgba(0, 0, 0, 0.7) }).show(ui, |ui| {
+            ui.painter().add(float_shape(Rect::from_min_size(pos2(rect.left(), top), vec2(width, max_h)), 10.0));
+            egui::Frame::new().inner_margin(8i8).show(ui, |ui| {
                 ui.set_width(width - 16.0);
+                egui::ScrollArea::vertical().id_salt(open_id.with("scroll")).max_height(max_h - 16.0).auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for (v, label) in items {
                     let (main, sub) = match label.split_once('\t') { Some((a, b)) if !b.is_empty() => (a, Some(b)), Some((a, _)) => (a, None), None => (label.as_str(), None) };
@@ -501,6 +506,7 @@ pub fn dropdown(ui: &mut Ui, id: &str, items: &[(&str, String)], value: &mut Str
                         changed = true;
                     }
                 }
+                });
             });
         });
         let clicked_outside = ui.input(|i| i.pointer.any_pressed()) && ui.input(|i| i.pointer.interact_pos()).map(|p| !area.response.rect.contains(p) && !rect.contains(p)).unwrap_or(false);
@@ -530,7 +536,8 @@ pub fn popup_menu(ctx: &egui::Context, id: egui::Id, anchor: Rect, items: &[(&st
     let y = if anchor.bottom() + 8.0 + height > screen.bottom() { (anchor.top() - height - 8.0).max(12.0) } else { anchor.bottom() + 8.0 };
     let mut clicked = None;
     let area = egui::Area::new(id.with("menu")).order(egui::Order::Foreground).fixed_pos(pos2(x, y)).show(ctx, |ui| {
-        egui::Frame::new().fill(rgba(22, 25, 49, 0.96)).stroke(Stroke::new(1.0, white(0.13))).corner_radius(10u8).inner_margin(8i8).shadow(egui::epaint::Shadow { offset: [0, 30], blur: 60, spread: 0, color: rgba(0, 0, 0, 0.7) }).show(ui, |ui| {
+        ui.painter().add(float_shape(Rect::from_min_size(pos2(x, y), vec2(width, height)), 10.0));
+        egui::Frame::new().inner_margin(8i8).show(ui, |ui| {
             ui.set_width(width - 16.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             for (i, (ic, label, danger)) in items.iter().enumerate() {
@@ -569,6 +576,11 @@ pub fn segmented_ex(ui: &mut Ui, items: &[(&str, String)], value: &mut String, d
         widths.push(g.size().x + 36.0);
     }
     let total: f32 = widths.iter().sum::<f32>() + 4.0 * (items.len() as f32 - 1.0) + 10.0;
+    if full {
+        // the options share the whole width
+        let extra = (ui.available_width() - total).max(0.0) / items.len() as f32;
+        widths.iter_mut().for_each(|w| *w += extra);
+    }
     let total = if full { ui.available_width().max(total) } else { total };
     let (rect, _) = ui.allocate_exact_size(vec2(total, 49.0), Sense::hover());
     sink(ui.painter(), rect, 8.0, rgba(10, 12, 28, 0.5));
@@ -579,8 +591,7 @@ pub fn segmented_ex(ui: &mut Ui, items: &[(&str, String)], value: &mut String, d
         let resp = ui.interact(r, ui.id().with(("seg", *v)), Sense::click());
         let on = *v == value.as_str();
         if on {
-            raise(ui.painter(), r, 7.0, true);
-            gradient_rrect(ui.painter(), r, 7.0, 145.0, &[(0.0, Color32::from_rgb(0x23, 0x28, 0x52)), (1.0, Color32::from_rgb(0x1a, 0x1e, 0x3d))]);
+            plate(ui.painter(), r, 7.0, true);
         }
         let col = if on { if diamond { DIAMOND } else { Color32::WHITE } } else if resp.hovered() { Color32::WHITE } else { MUTED };
         let g = ui.painter().layout_no_wrap(super::i18n::tr(label).into_owned(), bold(14.0), col);
@@ -616,9 +627,10 @@ pub fn panel_ex<R>(ui: &mut Ui, pad: f32, solid: bool, add: impl FnOnce(&mut Ui)
     let used = child.min_rect();
     let rect = Rect::from_min_size(pos2(ui.cursor().left(), ui.cursor().top()), vec2(width, used.height() + 2.0 * pad));
     if solid {
-        ui.painter().set(solid_bg, egui::Shape::rect_filled(rect, 12u8, Color32::from_rgb(0x12, 0x15, 0x2b)));
+        ui.painter().set(solid_bg, float_shape(rect, 12.0));
+    } else {
+        ui.painter().set(bg, glass_shape(rect, 12.0));
     }
-    ui.painter().set(bg, glass_shape(rect, 12.0));
     ui.allocate_rect(rect, Sense::hover());
     out
 }
@@ -628,9 +640,9 @@ pub fn panel_ex<R>(ui: &mut Ui, pad: f32, solid: bool, add: impl FnOnce(&mut Ui)
 pub fn modal(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut Ui)) -> bool {
     let screen = ctx.content_rect();
     let mut close = false;
-    ctx.request_repaint_after(std::time::Duration::from_millis(40));
-    egui::Area::new(egui::Id::new((id, "bd"))).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
-        let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+    // the title bar stays reachable: the window can be moved, minimised and closed while a dialog is open
+    egui::Area::new(egui::Id::new((id, "bd"))).order(egui::Order::Middle).fixed_pos(screen.min + vec2(0.0, TITLE_H)).show(ctx, |ui| {
+        let (rect, resp) = ui.allocate_exact_size(screen.size() - vec2(0.0, TITLE_H), Sense::click());
         ui.painter().rect_filled(rect, 0u8, rgba(6, 7, 16, 0.55));
         if resp.clicked() {
             close = true;
@@ -641,9 +653,11 @@ pub fn modal(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut Ui
     let x = screen.center().x - w / 2.0;
     let hid = egui::Id::new((id, "h"));
     let prev: Option<f32> = ctx.data(|d| d.get_temp(hid));
-    let maxh = screen.height() - if wide { 80.0 } else { 20.0 };
+    // centred in the space below the title bar
+    let gap = if wide { 20.0 } else { 8.0 };
+    let maxh = screen.height() - TITLE_H - 2.0 * gap;
     let h = prev.unwrap_or(300.0).min(maxh);
-    let y = (screen.center().y - h / 2.0).max(screen.top() + if wide { 40.0 } else { 10.0 });
+    let y = (screen.center().y + TITLE_H / 2.0 - h / 2.0).max(screen.top() + TITLE_H + gap);
     egui::Area::new(egui::Id::new((id, "dlg"))).order(egui::Order::Middle).fixed_pos(pos2(x, y)).show(ctx, |ui| {
         ui.set_width(w);
         if prev.is_none() {
@@ -652,6 +666,9 @@ pub fn modal(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut Ui
         egui::ScrollArea::vertical().id_salt((id, "sa")).min_scrolled_height(h).max_height(maxh).auto_shrink([false, true]).show(ui, |ui| {
             ui.set_width(w);
             let used = modal_panel(ui, add);
+            if prev.is_none_or(|p| (p - used).abs() > 0.5) {
+                ctx.request_repaint();
+            }
             ctx.data_mut(|d| d.insert_temp(hid, used));
         });
     });
@@ -676,13 +693,7 @@ fn modal_panel(ui: &mut Ui, add: impl FnOnce(&mut Ui)) -> f32 {
     add(&mut child);
     let used = child.min_rect();
     let rect = Rect::from_min_size(origin, vec2(width, used.height() + 2.0 * pad));
-    let mut shapes = vec![];
-    if let Some(g) = gradient_shape(rect, 12.0, 145.0, &[(0.0, rgba(36, 40, 76, 0.92)), (1.0, rgba(20, 22, 44, 0.95))]) {
-        shapes.push(egui::Shape::from(egui::epaint::Shadow { offset: [0, 30], blur: 60, spread: 0, color: rgba(0, 0, 0, 0.55) }.as_shape(rect.shrink(20.0).intersect(rect), 12u8)));
-        shapes.push(g);
-    }
-    shapes.push(egui::Shape::rect_stroke(rect, 12u8, Stroke::new(1.0, white(0.13)), StrokeKind::Inside));
-    ui.painter().set(bg, egui::Shape::Vec(shapes));
+    ui.painter().set(bg, float_shape(rect, 14.0));
     ui.allocate_rect(rect, Sense::hover());
     rect.height()
 }
@@ -780,6 +791,19 @@ pub fn help_box(ui: &mut Ui, id: &str, summary: &str, add: impl FnOnce(&mut Ui))
     ui.allocate_rect(rect, Sense::hover());
 }
 
+
+/// Width the button will take, for centring it or leaving room next to it.
+pub fn measure(ui: &mut Ui, b: Btn) -> f32 {
+    let mut probe = ui.new_child(egui::UiBuilder::new().id_salt("measure").invisible().max_rect(Rect::from_min_size(pos2(-5000.0, -5000.0), vec2(600.0, 100.0))));
+    b.show(&mut probe).rect.width()
+}
+
+/// Text cut to one line with an ellipsis when it does not fit.
+pub fn one_line(p: &egui::Painter, s: &str, font: egui::FontId, color: Color32, max_w: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(s.to_string(), egui::TextFormat { font_id: font, color, ..Default::default() });
+    job.wrap = egui::text::TextWrapping { max_width: max_w.max(1.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    p.layout_job(job)
+}
 
 /// `.empty.small.glass`: gem 72, title 20, text wrapped at 44ch, optional primary button. Returns true when the button was clicked.
 /// `fit` = shrink to the text (flex parent with auto margins) instead of filling up to 520px (block parent).
@@ -893,7 +917,7 @@ pub fn ask_modal(ctx: &egui::Context, id: &str, title: &str, body_paras: &[Strin
 }
 
 /// `ask_modal` with an optional red notice box after the paragraphs.
-pub fn ask_modal_n(ctx: &egui::Context, id: &str, title: &str, body_paras: &[String], notice: Option<&str>, confirm_label: &str, danger: bool, confirm_icon: Option<&str>, extra: Option<&str>, ghost_cancel: bool) -> Option<bool> {
+pub fn ask_modal_n(ctx: &egui::Context, id: &str, title: &str, body_paras: &[String], notice: Option<&str>, confirm_label: &str, danger: bool, confirm_icon: Option<&str>, extra: Option<&str>, _ghost_cancel: bool) -> Option<bool> {
     let mut result: Option<bool> = None;
     let ack_id = egui::Id::new((id, "ack"));
     let mut ack: bool = ctx.data(|d| d.get_temp(ack_id)).unwrap_or(false);
@@ -917,11 +941,7 @@ pub fn ask_modal_n(ctx: &egui::Context, id: &str, title: &str, body_paras: &[Str
             if b.enabled(extra.is_none() || ack).show(ui).clicked() {
                 result = Some(true);
             }
-            let mut c = btn("Cancel");
-            if ghost_cancel {
-                c = c.ghost();
-            }
-            if c.show(ui).clicked() {
+            if btn("Cancel").ghost().show(ui).clicked() {
                 result = Some(false);
             }
         });

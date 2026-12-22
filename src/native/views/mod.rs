@@ -5,7 +5,6 @@ use egui::{pos2, vec2, Rect, Ui};
 use serde_json::Value;
 
 use super::theme::*;
-use super::widgets::*;
 use super::{GlassApp, View};
 
 mod common;

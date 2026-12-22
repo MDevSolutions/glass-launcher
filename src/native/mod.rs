@@ -1,12 +1,15 @@
-//! Native (egui) user interface. The whole interface is Rust; the only web engine left is the hidden Chromium
-//! network adapter. Everything here talks to the same `App::handle` channels the web interface used.
+//! Native (egui) user interface. The Standard edition contains no web engine at all; the Pocket edition adds a hidden
+//! Chromium view as its network adapter. Everything here talks to the backend through the `App::handle` channels.
 pub mod icons_data;
 pub mod i18n;
+#[cfg(feature = "pocket")]
 pub mod netbridge;
 pub mod setup;
 pub mod theme;
 pub mod views;
 pub mod widgets;
+#[cfg(windows)]
+pub mod win;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -27,7 +30,10 @@ use widgets::*;
 pub enum Msg {
     Reply(String, Value),
     Event(String, Value),
-    Image(String, Option<Vec<u8>>),
+    /// A decoded, scaled-down picture (`true` = pixel art, drawn without smoothing).
+    Image(String, bool, Option<egui::ColorImage>),
+    /// A `glass://` link, or another start of the launcher.
+    Link(crate::link::Target),
 }
 
 /// Handle to the backend: runs `App::handle` on the tokio runtime and wakes the UI when something comes back.
@@ -45,6 +51,12 @@ impl Core {
             c.request_repaint();
         }
     }
+    /// Asks for another frame in `ms` milliseconds (the interface does not repaint on its own).
+    pub fn wake_after(&self, ms: u64) {
+        if let Some(c) = self.ctx.lock().unwrap().as_ref() {
+            c.request_repaint_after(Duration::from_millis(ms));
+        }
+    }
     /// Calls a backend channel; the answer arrives as `Msg::Reply(key, {ok,data|error})`.
     pub fn call(&self, key: &str, channel: &str, arg: Value) {
         let (app, tx, key, channel) = (self.app.clone(), self.tx.clone(), key.to_string(), channel.to_string());
@@ -60,7 +72,7 @@ impl Core {
             me.wake();
         });
     }
-    pub fn fetch_image(&self, url: &str) {
+    pub fn fetch_image(&self, url: &str, pixelated: bool) {
         let (app, tx, url) = (self.app.clone(), self.tx.clone(), url.to_string());
         let me = self.clone();
         self.rt.spawn(async move {
@@ -76,16 +88,39 @@ impl Core {
             if !file.exists() {
                 let ctx = Ctx::new(app.paths.clone(), app.http.clone(), app.ep.clone(), Progress::noop(), tokio_util::sync::CancellationToken::new());
                 if app.http.download(&ctx, &url, &file, &crate::net::DlOpts { retries: 1, ..Default::default() }).await.is_err() {
-                    let _ = tx.send(Msg::Image(url, None));
+                    let _ = tx.send(Msg::Image(url, pixelated, None));
                     me.wake();
                     return;
                 }
             }
-            let bytes = tokio::fs::read(&file).await.ok();
-            let _ = tx.send(Msg::Image(url, bytes));
+            let img = tokio::task::spawn_blocking(move || {
+                let img = decode_image(&std::fs::read(&file).ok()?);
+                if img.is_none() {
+                    let _ = std::fs::remove_file(&file); // damaged download: try again next time
+                }
+                img
+            });
+            let _ = tx.send(Msg::Image(url, pixelated, img.await.ok().flatten()));
             me.wake();
         });
     }
+}
+
+/// Largest side of a logo kept in memory (the biggest place on screen is about 150 points).
+const LOGO_PX: u32 = 256;
+
+/// PNG / JPEG / WebP / GIF → pixels, scaled down to what the interface can show. Runs on a worker thread.
+fn decode_image(bytes: &[u8]) -> Option<egui::ColorImage> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let img = reader.decode().ok()?;
+    let img = if img.width().max(img.height()) > LOGO_PX { img.thumbnail(LOGO_PX, LOGO_PX) } else { img };
+    let rgba = img.to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
 }
 
 // ------------------------------------------------------------------ state shared by all views
@@ -121,7 +156,7 @@ pub struct Shared {
     pub total_ram: u64,
     pub toasts: Vec<Toast>,
     pub replies: VecDeque<(String, Value)>,
-    pub images: HashMap<String, Option<()>>,
+    pub images: HashMap<String, Option<egui::TextureHandle>>,
     pub img_requested: HashSet<String>,
     pub goto: Option<View>,
     pub t0: Instant,
@@ -148,18 +183,19 @@ impl Shared {
             return false;
         }
         match self.images.get(url) {
-            Some(Some(())) => {
-                let mut img = egui::Image::new(format!("bytes://{url}")).corner_radius(radius as u8);
-                if pixelated {
-                    img = img.texture_options(egui::TextureOptions::NEAREST);
-                }
-                img.paint_at(ui, rect);
+            Some(Some(tex)) => {
+                // pictures that are not square are cropped to the middle, like `object-fit: cover`
+                let (tw, th) = (tex.size()[0] as f32, tex.size()[1] as f32);
+                let k = (tw / rect.width()).min(th / rect.height());
+                let (u, v) = (rect.width() * k / tw, rect.height() * k / th);
+                let uv = Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(u, v));
+                egui::Image::new((tex.id(), rect.size())).uv(uv).corner_radius(radius as u8).paint_at(ui, rect);
                 true
             }
             Some(None) => false,
             None => {
                 if self.img_requested.insert(url.to_string()) {
-                    self.core.fetch_image(url);
+                    self.core.fetch_image(url, pixelated);
                 }
                 false
             }
@@ -172,7 +208,8 @@ pub struct GlassApp {
     rx: Receiver<Msg>,
     pub view: View,
     views: views::ViewState,
-    maximized: bool,
+    link: Option<crate::link::Target>,
+    #[cfg(feature = "pocket")]
     net: Option<netbridge::Net>,
 }
 
@@ -194,8 +231,11 @@ pub fn hsl(h: f32, s: f32, l: f32, a: f32) -> Color32 {
 }
 
 impl GlassApp {
-    fn new(cc: &eframe::CreationContext<'_>, core: Core, rx: Receiver<Msg>, net_init: Option<(Arc<crate::browser::Bridge>, Receiver<String>)>) -> Self {
-        let net = net_init.and_then(|(b, jrx)| netbridge::create(cc, &core.app.paths, &core.app, b, jrx));
+    fn new(cc: &eframe::CreationContext<'_>, core: Core, rx: Receiver<Msg>, link: Option<crate::link::Target>) -> Self {
+        #[cfg(windows)]
+        win::attach(cc, 144, true);
+        #[cfg(feature = "pocket")]
+        let net = netbridge::start(cc, &core.app, &core.ctx);
         install_fonts(&cc.egui_ctx);
         install_style(&cc.egui_ctx);
         egui_extras::install_image_loaders(&cc.egui_ctx);
@@ -230,13 +270,22 @@ impl GlassApp {
             Ok("game") => View::Game,
             _ => View::Library,
         };
-        GlassApp { sh, rx, view: start, views: views::ViewState::default(), maximized: false, net }
+        GlassApp {
+            sh,
+            rx,
+            view: start,
+            views: views::ViewState::default(),
+            link,
+            #[cfg(feature = "pocket")]
+            net,
+        }
     }
 
     fn pump(&mut self, ctx: &egui::Context) {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Reply(key, v) => {
+                    theme::cover_glyphs(ctx, &v);
                     if key == "state" {
                         // GLASS_DEMO_STATE=<file.json> replaces the loaded state (used for screenshots and layout checks)
                         let v = match std::env::var("GLASS_DEMO_STATE").ok().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
@@ -298,15 +347,23 @@ impl GlassApp {
                     "crash" | "app:update" => views::extra_on_event(self, &name, p),
                     other => self.views.on_event(other, p),
                 },
-                Msg::Image(url, bytes) => match bytes {
-                    Some(b) => {
-                        ctx.include_bytes(format!("bytes://{url}"), b);
-                        self.sh.images.insert(url, Some(()));
+                Msg::Image(url, pixelated, img) => {
+                    if self.sh.images.len() >= 400 {
+                        // long browsing: forget old pictures, visible ones come back from the disk cache
+                        self.sh.images.clear();
+                        self.sh.img_requested.clear();
+                        self.sh.img_requested.insert(url.clone());
                     }
-                    None => {
-                        self.sh.images.insert(url, None);
-                    }
-                },
+                    let opt = if pixelated { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR };
+                    let tex = img.map(|i| ctx.load_texture(url.as_str(), i, opt));
+                    self.sh.images.insert(url, tex);
+                }
+                Msg::Link(t) => self.link = Some(t),
+            }
+        }
+        if self.sh.loaded {
+            if let Some(t) = self.link.take() {
+                self.open_link(t);
             }
         }
         i18n::set_polish(self.sh.lang_pl());
@@ -315,25 +372,48 @@ impl GlassApp {
         }
     }
 
+    /// `glass://` links only ever switch the visible screen.
+    fn open_link(&mut self, t: crate::link::Target) {
+        use crate::link::Target as T;
+        self.view = match t {
+            T::Focus => return,
+            T::Library => View::Library,
+            T::Discover => View::Discover,
+            T::Saves | T::Github => View::Saves,
+            T::Servers => View::Servers,
+            T::Settings => View::Settings,
+            T::Console => View::Console,
+            T::Instance(id) if self.sh.instances.iter().any(|i| i["id"].as_str() == Some(&id)) => View::Instance(id),
+            T::Instance(_) => {
+                self.sh.toast("This link points to an instance that does not exist here.", "warn");
+                View::Library
+            }
+        };
+    }
+
     // ---------------------------------------------------------------- window chrome
     fn titlebar(&mut self, ui: &mut Ui, rect: Rect) {
-        let drag = ui.interact(Rect::from_min_max(rect.min, pos2(rect.right() - 144.0, rect.bottom())), ui.id().with("tb-drag"), Sense::click_and_drag());
-        // Start the OS window drag right on press (waiting for drag_started loses the button on some systems).
-        if drag.is_pointer_button_down_on() && ui.ctx().input(|i| i.pointer.primary_pressed()) {
-            let now = ui.ctx().input(|i| i.time);
-            let last: f64 = ui.ctx().data(|d| d.get_temp(egui::Id::new("tb_last_press"))).unwrap_or(-10.0);
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("tb_last_press"), now));
-            if now - last < 0.4 {
-                self.maximized = !self.maximized;
-                ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(self.maximized));
-            } else {
-                ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+        // on Windows the system itself moves the window (see `win`)
+        #[cfg(not(windows))]
+        {
+            let drag = ui.interact(Rect::from_min_max(rect.min, pos2(rect.right() - 144.0, rect.bottom())), ui.id().with("tb-drag"), Sense::click_and_drag());
+            // Start the OS window drag right on press (waiting for drag_started loses the button on some systems).
+            if drag.is_pointer_button_down_on() && ui.ctx().input(|i| i.pointer.primary_pressed()) {
+                let now = ui.ctx().input(|i| i.time);
+                let last: f64 = ui.ctx().data(|d| d.get_temp(egui::Id::new("tb_last_press"))).unwrap_or(-10.0);
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("tb_last_press"), now));
+                if now - last < 0.4 {
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+                } else {
+                    ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+                }
             }
         }
         // brand
         let logo = Rect::from_min_size(pos2(rect.left() + 20.0, rect.center().y - 11.0), vec2(22.0, 22.0));
         paint_icon(ui, logo, "cube", Color32::from_rgb(0x9a, 0xd8, 0xf0));
-        ui.painter().text(pos2(logo.right() + 10.0, rect.center().y), egui::Align2::LEFT_CENTER, "Glass Launcher", heading(17.0), TEXT);
+        ui.painter().text(pos2(logo.right() + 10.0, rect.center().y), egui::Align2::LEFT_CENTER, "Glass Launcher", heading(16.0), TEXT);
         // window controls
         for (i, (name, kind)) in [("min", 0), ("max", 1), ("close", 2)].into_iter().enumerate() {
             let r = Rect::from_min_size(pos2(rect.right() - 144.0 + 48.0 * i as f32, rect.top()), vec2(48.0, rect.height()));
@@ -349,6 +429,11 @@ impl GlassApp {
                 0 => {
                     ui.painter().line_segment([pos2(c.x - 4.0, c.y), pos2(c.x + 4.0, c.y)], st);
                 }
+                1 if maximized => {
+                    // "restore": two overlapping windows
+                    ui.painter().rect_stroke(Rect::from_center_size(c + vec2(-1.2, 1.2), vec2(6.6, 6.6)), 1u8, st, egui::StrokeKind::Middle);
+                    ui.painter().line(vec![c + vec2(-2.0, -4.4), c + vec2(4.4, -4.4), c + vec2(4.4, 2.0)], st);
+                }
                 1 => {
                     ui.painter().rect_stroke(Rect::from_center_size(c, vec2(7.6, 7.6)), 1u8, st, egui::StrokeKind::Middle);
                 }
@@ -360,20 +445,18 @@ impl GlassApp {
             if resp.clicked() {
                 match kind {
                     0 => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
-                    1 => {
-                        self.maximized = !self.maximized;
-                        ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(self.maximized));
-                    }
+                    1 => ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!maximized)),
                     _ => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
                 }
             }
         }
     }
 
-    /// Invisible grips along the window edges so the frameless window can be resized.
+    /// Invisible grips along the window edges so the frameless window can be resized (Windows does it by itself, see `win`).
+    #[cfg(not(windows))]
     fn resize_grips(&mut self, ui: &mut Ui, full: Rect) {
         use egui::viewport::ResizeDirection as D;
-        if self.maximized {
+        if ui.input(|i| i.viewport().maximized.unwrap_or(false)) {
             return;
         }
         let g = 5.0;
@@ -434,7 +517,7 @@ impl GlassApp {
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), ui.id().with(("tip", label)), egui::PopupAnchor::Pointer).gap(10.0).show(|ui| {
-                    ui.label(label);
+                    ui.label(i18n::tr(label));
                 });
             }
             if resp.clicked() {
@@ -446,7 +529,7 @@ impl GlassApp {
         // avatar
         let ar = Rect::from_min_size(pos2(rect.left() + 8.0, rect.bottom() - 13.0 - 46.0), vec2(46.0, 46.0));
         let resp = ui.interact(ar, ui.id().with("avatar"), Sense::click());
-        ui.painter().add(egui::epaint::Shadow { offset: [5, 5], blur: 11, spread: 0, color: rgba(3, 4, 12, 0.55) }.as_shape(ar, 10u8));
+        raise(ui.painter(), ar, 10.0, true);
         gradient_rrect(ui.painter(), ar, 10.0, 135.0, &[(0.0, Color32::from_rgb(0x7a, 0x5c, 0xff)), (1.0, Color32::from_rgb(0x3f, 0xc6, 0xb6))]);
         ui.painter().text(ar.center(), egui::Align2::CENTER_CENTER, acc.chars().next().unwrap_or('G').to_uppercase().to_string(), heading(19.0), Color32::WHITE);
         let url = format!("https://minotar.net/helm/{}/92.png", acc);
@@ -488,10 +571,10 @@ impl GlassApp {
                 "error" => ("alert", Color32::from_rgb(0xff, 0x8d, 0xa1), rgba(255, 107, 134, 0.18), rgba(255, 107, 134, 0.55)),
                 "ok" => ("check", Color32::from_rgb(0x82, 0xf0, 0xb8), rgba(94, 234, 160, 0.16), rgba(94, 234, 160, 0.5)),
                 "warn" => ("alert", Color32::from_rgb(0xff, 0xc0, 0x8f), rgba(255, 161, 97, 0.18), rgba(255, 161, 97, 0.55)),
-                _ => ("info", DIAMOND, rgba(77, 227, 208, 0.16), white(0.10)),
+                _ => ("info", DIAMOND, rgba(77, 227, 208, 0.16), Color32::TRANSPARENT),
             };
             let act = t.kind == "error";
-            let act_w = if act { 8.0 + ui.painter().layout_no_wrap("Details".into(), bold(14.0), DIAMOND).size().x + 8.0 + 12.0 } else { 0.0 };
+            let act_w = if act { 8.0 + ui.painter().layout_no_wrap(i18n::tr("Details").into_owned(), bold(14.0), DIAMOND).size().x + 8.0 + 12.0 } else { 0.0 };
             let text_w = width - 2.0 - 14.0 - 24.0 - 12.0 - act_w - 12.0 - 26.0 - 10.0;
             let mut job = egui::text::LayoutJob::single_section(t.text.clone(), egui::TextFormat { font_id: body(14.0), color: TEXT, line_height: Some(21.0), ..Default::default() });
             job.wrap.max_width = text_w;
@@ -499,9 +582,8 @@ impl GlassApp {
             let h = (g.size().y + 32.0).max(53.0);
             let r = Rect::from_min_size(pos2(full.right() - 22.0 - width, y - h), vec2(width, h));
             let p = ui.painter();
-            p.add(egui::epaint::Shadow { offset: [0, 24], blur: 50, spread: 0, color: rgba(0, 0, 0, 0.55) }.as_shape(r, 9u8));
-            p.rect_filled(r, 9u8, rgba(24, 27, 52, 0.96));
-            p.rect_stroke(r, 9u8, egui::Stroke::new(1.0, bd), egui::StrokeKind::Inside);
+            p.add(float_shape(r, 10.0));
+            p.rect_stroke(r, 10u8, egui::Stroke::new(1.0, bd), egui::StrokeKind::Inside);
             let cy = r.center().y;
             p.circle_filled(pos2(r.left() + 15.0 + 12.0, cy), 12.0, bg);
             paint_icon(ui, Rect::from_center_size(pos2(r.left() + 27.0, cy), vec2(14.0, 14.0)), ico, col);
@@ -518,7 +600,7 @@ impl GlassApp {
                 dismiss = Some(t.id);
             }
             if act {
-                let g = ui.painter().layout_no_wrap("Details".into(), bold(14.0), DIAMOND);
+                let g = ui.painter().layout_no_wrap(i18n::tr("Details").into_owned(), bold(14.0), DIAMOND);
                 let ar = Rect::from_min_size(pos2(xr.left() - 12.0 - g.size().x - 16.0, cy - 14.0), vec2(g.size().x + 16.0, 28.0));
                 let arsp = ui.interact(ar, ui.id().with(("toast_a", t.id)), Sense::click());
                 if arsp.hovered() {
@@ -558,28 +640,63 @@ impl eframe::App for GlassApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.pump(&ctx);
+        #[cfg(feature = "pocket")]
         if let Some(n) = &self.net {
             n.pump();
         }
+        // nothing is redrawn while nothing happens: every view that shows something moving asks for its own next frame
         let full = ui.max_rect();
-        let t = std::env::var("GLASS_BG_T").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or_else(|| self.sh.t0.elapsed().as_secs_f32());
-        background(ui.painter(), full, t);
-        ctx.request_repaint_after(Duration::from_millis(66));
+        #[cfg(windows)]
+        win::set_scale(ctx.pixels_per_point());
+        background(ui.painter(), full);
 
-        let title = Rect::from_min_size(full.min, vec2(full.width(), 46.0));
+        let title = Rect::from_min_size(full.min, vec2(full.width(), TITLE_H));
         self.titlebar(ui, title);
-        let rail = Rect::from_min_size(pos2(full.left() + 14.0, full.top() + 46.0 + 4.0), vec2(62.0, full.height() - 46.0 - 4.0 - 16.0));
+        let rail = Rect::from_min_size(pos2(full.left() + 14.0, full.top() + TITLE_H + 4.0), vec2(62.0, full.height() - TITLE_H - 4.0 - 16.0));
         self.rail(ui, rail);
-        let main = Rect::from_min_max(pos2(full.left() + 84.0 + 22.0, full.top() + 46.0 + 4.0), pos2(full.right() - 26.0, full.bottom()));
+        let main = Rect::from_min_max(pos2(full.left() + 84.0 + 22.0, full.top() + TITLE_H + 4.0), pos2(full.right() - 26.0, full.bottom()));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(main).layout(egui::Layout::top_down(egui::Align::Min)));
         child.set_clip_rect(Rect::from_min_max(pos2(full.left() + 84.0, main.top()), full.right_bottom()));
         views::show(self, &mut child, main);
         self.toasts(ui, full);
+        #[cfg(not(windows))]
         self.resize_grips(ui, full);
     }
 }
 
-pub fn run(paths: Arc<Paths>, rt: tokio::runtime::Runtime) -> Result<(), String> {
+/// Window options shared by the launcher and the installer.
+fn window_options(title: &str, size: [f32; 2]) -> eframe::NativeOptions {
+    let mut viewport = egui::ViewportBuilder::default().with_title(title).with_inner_size(size).with_decorations(false);
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon.png")) {
+        viewport = viewport.with_icon(icon);
+    }
+    let mut o = eframe::NativeOptions { viewport, centered: true, ..Default::default() };
+    // OpenGL is the most widely available path on Linux (also in VMs); Windows and macOS use wgpu (DX12/Metal)
+    #[cfg(target_os = "linux")]
+    {
+        o.renderer = eframe::Renderer::Glow;
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        o.renderer = eframe::Renderer::Wgpu;
+        // the launcher must not wake the gaming GPU of a laptop
+        if let eframe::egui_wgpu::WgpuSetup::CreateNew(s) = &mut o.wgpu_options.wgpu_setup {
+            s.power_preference = eframe::wgpu::PowerPreference::LowPower;
+            // Every Windows that can run the launcher has DX12 (with a software fallback). Loading the Vulkan and OpenGL
+            // drivers next to it would only cost start-up time and memory.
+            #[cfg(windows)]
+            if std::env::var_os("WGPU_BACKEND").is_none() {
+                s.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+            }
+            // a handful of small textures: no need to reserve GPU memory in 100 MB blocks
+            let base = s.device_descriptor.clone();
+            s.device_descriptor = Arc::new(move |a| eframe::wgpu::DeviceDescriptor { memory_hints: eframe::wgpu::MemoryHints::MemoryUsage, ..base(a) });
+        }
+    }
+    o
+}
+
+pub fn run(paths: Arc<Paths>, rt: tokio::runtime::Runtime, link: Option<crate::link::Target>) -> Result<(), String> {
     let (tx, rx) = channel::<Msg>();
     let ctx_slot: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
     let wake = {
@@ -598,7 +715,27 @@ pub fn run(paths: Arc<Paths>, rt: tokio::runtime::Runtime) -> Result<(), String>
                 wake();
             })
         },
-        window: Arc::new(|_c: WinCmd| {}),
+        window: {
+            #[cfg(windows)]
+            let hook = |c: WinCmd| match c {
+                WinCmd::Minimize => win::minimize(),
+                WinCmd::Restore => win::raise(),
+            };
+            #[cfg(not(windows))]
+            let hook = {
+                let slot = ctx_slot.clone();
+                move |c: WinCmd| {
+                    if let Some(x) = slot.lock().unwrap().as_ref() {
+                        let min = matches!(c, WinCmd::Minimize);
+                        x.send_viewport_cmd(ViewportCommand::Minimized(min));
+                        if !min {
+                            x.send_viewport_cmd(ViewportCommand::Focus);
+                        }
+                    }
+                }
+            };
+            Arc::new(hook)
+        },
         login: Arc::new(|_url: String| {
             let (tx, rx) = tokio::sync::oneshot::channel();
             let _ = tx.send(Err("Microsoft sign-in is not available in the native interface yet.".to_string()));
@@ -612,6 +749,20 @@ pub fn run(paths: Arc<Paths>, rt: tokio::runtime::Runtime) -> Result<(), String>
             wake();
         }));
     }
+    #[cfg(windows)]
+    {
+        let (tx, wake, data) = (tx.clone(), wake.clone(), paths.data.clone());
+        rt.spawn(async move {
+            let on = move |t| {
+                win::raise();
+                let _ = tx.send(Msg::Link(t));
+                wake();
+            };
+            if let Err(e) = crate::link::listen(data, on).await {
+                crate::lwarn!("glass:// links cannot reach the running launcher: {e}");
+            }
+        });
+    }
     let app = App::new(paths, Endpoints::default(), hooks).map_err(|e| e.to_string())?;
     crate::logger::set_ui_debug(app.store.load_config().verbose_log);
     {
@@ -622,28 +773,9 @@ pub fn run(paths: Arc<Paths>, rt: tokio::runtime::Runtime) -> Result<(), String>
             a.sync_reminder(false).await;
         });
     }
-    // the hidden Chromium network adapter (Windows): requests are performed by the browser network stack
-    let net_mode = app.store.load_config().extra.get("networkMode").and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
-    let use_browser = (cfg!(windows) || std::env::var("GLASS_NET").as_deref() == Ok("browser")) && net_mode != "native";
-    let net_init = if use_browser {
-        let (jtx, jrx) = channel::<String>();
-        let w = wake.clone();
-        let bridge = crate::browser::Bridge::new(Arc::new(move |js: String| {
-            let _ = jtx.send(js);
-            w();
-        }));
-        Some((bridge, jrx))
-    } else {
-        crate::linfo!("Network: regular connections (native mode).");
-        None
-    };
     let core = Core { app, rt: rt.handle().clone(), tx, ctx: ctx_slot };
-    let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Glass Launcher").with_inner_size([1200.0, 780.0]).with_min_inner_size([940.0, 620.0]).with_decorations(false),
-        // OpenGL is the most widely available path on Linux (also in VMs); Windows and macOS use wgpu (DX12/Metal)
-        renderer: if cfg!(target_os = "linux") { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu },
-        ..Default::default()
-    };
+    let mut opts = window_options("Glass Launcher", [1200.0, 780.0]);
+    opts.viewport = opts.viewport.with_min_inner_size([940.0, 620.0]);
     let _guard = rt.enter();
-    eframe::run_native("Glass Launcher", opts, Box::new(move |cc| Ok(Box::new(GlassApp::new(cc, core, rx, net_init))))).map_err(|e| e.to_string())
+    eframe::run_native("Glass Launcher", opts, Box::new(move |cc| Ok(Box::new(GlassApp::new(cc, core, rx, link))))).map_err(|e| e.to_string())
 }

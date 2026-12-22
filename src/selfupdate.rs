@@ -15,7 +15,9 @@ use crate::net::DlOpts;
 pub const REPO: &str = "MDevSolutions/glass-launcher";
 /// Name of the release asset for the platform this build runs on (the matching `.sha256` sits next to it).
 pub fn asset_name() -> &'static str {
-    if cfg!(windows) {
+    if cfg!(all(windows, feature = "pocket")) {
+        "GlassLauncher-Pocket.exe"
+    } else if cfg!(windows) {
         "GlassLauncher.exe"
     } else if cfg!(target_os = "macos") {
         if cfg!(target_arch = "aarch64") {

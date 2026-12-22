@@ -49,36 +49,36 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
     }
 }
 
+
 fn empty_state(app: &mut GlassApp, ui: &mut Ui, discover: &mut bool, create: &mut bool, import: &mut bool) {
     let _ = app;
     let w = 560.0f32.min(ui.available_width());
     let top = ui.cursor().top() + 60.0;
     let x = ui.max_rect().center().x - w / 2.0;
-    let rect = Rect::from_min_size(pos2(x, top), vec2(w, 430.0));
+    let rect = Rect::from_min_size(pos2(x, top), vec2(w, 446.0));
     glass(ui.painter(), rect, 12.0);
     let c = rect.center_top();
     let gem = Rect::from_center_size(pos2(c.x, rect.top() + 44.0 + 48.0), vec2(96.0, 96.0));
-    raise(ui.painter(), gem, 15.0, false);
-    gradient_rrect(ui.painter(), gem, 15.0, 145.0, &[(0.0, Color32::from_rgb(0x18, 0x1b, 0x36)), (1.0, Color32::from_rgb(0x11, 0x14, 0x2a))]);
+    plate(ui.painter(), gem, 15.0, false);
     paint_icon(ui, Rect::from_center_size(gem.center(), vec2(46.0, 46.0)), "gem", DIAMOND);
-    ui.painter().text(pos2(c.x, gem.bottom() + 36.0), egui::Align2::CENTER_CENTER, "Let’s get playing", heading(26.0), TEXT);
+    ui.painter().text(pos2(c.x, gem.bottom() + 36.0), egui::Align2::CENTER_CENTER, crate::native::i18n::tr("Let’s get playing"), heading(26.0), TEXT);
     let desc = "Pick a ready-made modpack from CurseForge or Modrinth, or build your own instance from scratch. The launcher downloads Minecraft, Java and everything else for you.";
-    let g = ui.painter().layout(desc.to_string(), body(14.0), MUTED, 360.0);
-    let gp = pos2(c.x - g.size().x / 2.0, gem.bottom() + 62.0);
-    // centre every line
-    for row in &g.rows {
-        let _ = row;
-    }
-    ui.painter().galley(pos2(c.x - 180.0, gp.y), g, MUTED);
-    let mut ui2 = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(rect.left() + 20.0, rect.bottom() - 130.0), vec2(w - 40.0, 110.0))).layout(egui::Layout::top_down(egui::Align::Center)));
+    let mut job = egui::text::LayoutJob::simple(crate::native::i18n::tr(desc).into_owned(), body(14.0), MUTED, 420.0);
+    job.halign = egui::Align::Center;
+    let g = ui.painter().layout_job(job);
+    ui.painter().galley(pos2(c.x, gem.bottom() + 62.0), g, MUTED);
+    let mut ui2 = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(rect.left() + 20.0, rect.bottom() - 146.0), vec2(w - 40.0, 118.0))).layout(egui::Layout::top_down(egui::Align::Center)));
+    ui2.spacing_mut().item_spacing = vec2(12.0, 12.0);
     ui2.horizontal(|ui| {
-        ui.add_space((w - 40.0 - 232.0) / 2.0);
+        let bw = measure(ui, btn("Find a modpack").icon("compass").big());
+        ui.add_space((w - 40.0 - bw) / 2.0);
         if btn("Find a modpack").icon("compass").primary().big().show(ui).clicked() {
             *discover = true;
         }
     });
     ui2.horizontal(|ui| {
-        ui.add_space((w - 40.0 - 440.0) / 2.0);
+        let both = measure(ui, btn("Create your own instance").icon("plus").big()) + ui.spacing().item_spacing.x + measure(ui, btn("Import").icon("download").big());
+        ui.add_space((w - 40.0 - both) / 2.0);
         if btn("Create your own instance").icon("plus").big().show(ui).clicked() {
             *create = true;
         }
@@ -144,7 +144,7 @@ fn grid(app: &mut GlassApp, ui: &mut Ui) {
         let key = if g.is_empty() { "\u{0}".to_string() } else { g.clone() };
         let closed = app.views.lib_collapsed.contains(&key);
         // group title
-        let label = if g.is_empty() { "No group".to_string() } else { g.clone() };
+        let label = if g.is_empty() { crate::native::i18n::tr("No group").into_owned() } else { g.clone() };
         let gl = ui.painter().layout_no_wrap(label, heading(15.0), TEXT);
         let sp = ui.spacing().item_spacing.y;
         let (r0, resp) = ui.allocate_exact_size(vec2(gl.size().x + 8.0 + 16.0 + 9.0 + 9.0 + 36.0 + 8.0, 30.0), Sense::click());
@@ -248,11 +248,10 @@ fn new_tile(app: &mut GlassApp, ui: &mut Ui, rect: Rect) {
     }
     dashed_rrect(ui, rect, 12.0, border);
     let plus = Rect::from_min_size(pos2(rect.left() + 18.0, rect.center().y - 29.0), vec2(58.0, 58.0));
-    raise(ui.painter(), plus, 12.0, true);
-    gradient_rrect(ui.painter(), plus, 12.0, 145.0, &[(0.0, Color32::from_rgb(0x18, 0x1b, 0x36)), (1.0, Color32::from_rgb(0x11, 0x14, 0x2a))]);
+    plate(ui.painter(), plus, 12.0, hov);
     paint_icon(ui, Rect::from_center_size(plus.center(), vec2(28.0, 28.0)), "plus", DIAMOND);
-    ui.painter().text(pos2(plus.right() + 14.0, rect.center().y - 9.0), egui::Align2::LEFT_CENTER, "New instance", heading(17.0), if hov { Color32::from_rgb(0xc9, 0xf7, 0xf0) } else { TEXT });
-    ui.painter().text(pos2(plus.right() + 14.0, rect.center().y + 12.0), egui::Align2::LEFT_CENTER, "Choose a version and loader", body(13.0), MUTED);
+    ui.painter().text(pos2(plus.right() + 14.0, rect.center().y - 9.0), egui::Align2::LEFT_CENTER, crate::native::i18n::tr("New instance"), heading(17.0), if hov { Color32::from_rgb(0xc9, 0xf7, 0xf0) } else { TEXT });
+    ui.painter().text(pos2(plus.right() + 14.0, rect.center().y + 12.0), egui::Align2::LEFT_CENTER, crate::native::i18n::tr("Choose a version and loader"), body(13.0), MUTED);
     if resp.clicked() {
         app.views.open_create = true;
     }
@@ -322,10 +321,7 @@ fn tile(app: &mut GlassApp, ui: &mut Ui, rect: Rect, inst: &Value) {
     let p = ui.painter();
     glass(p, r, 12.0);
     // coloured wash from the top-left corner
-    {
-        let clip = p.with_clip_rect(r);
-        glow(&clip, pos2(r.left() + 40.0, r.top() + 20.0), 240.0, hsl(hue, 70.0, 50.0, 0.22));
-    }
+    gradient_rrect(p, r, 12.0, 135.0, &[(0.0, hsl(hue, 70.0, 55.0, 0.24)), (0.55, hsl(hue, 70.0, 55.0, 0.04)), (1.0, Color32::TRANSPARENT)]);
     if running {
         p.rect_stroke(r, 12u8, Stroke::new(1.0, rgba(77, 227, 208, 0.55)), StrokeKind::Inside);
     } else if hov {

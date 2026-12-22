@@ -132,6 +132,9 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
                             f.status = "Signed in. Checking the repository…".into();
                             f.next_poll = None;
                             connect = true;
+                            // GitHub cannot send the browser back to the launcher, so the launcher comes to the front itself
+                            #[cfg(windows)]
+                            crate::native::win::raise();
                         }
                         "slow_down" => {
                             f.interval = d["interval"].as_f64().unwrap_or(f.interval + 5.0);
@@ -251,7 +254,7 @@ pub fn github_panel(app: &mut GlassApp, ui: &mut Ui) {
         panel_head(ui, "Save sync (GitHub)", if oauth_ui {
             "Worlds go to a PRIVATE repository on your account – the launcher creates it for you. Nothing to copy or paste: you just approve the launcher on GitHub. The launcher refuses to work with a public repository."
         } else {
-            "Worlds go to a PRIVATE repository on your account. The launcher refuses to work with a public repository. All traffic goes through Chromium (WebView2), and the token is stored only in the launcher folder (encrypted with your Windows account)."
+            "Worlds go to a PRIVATE repository on your account. The launcher refuses to work with a public repository. The token is stored only in the launcher folder (encrypted with your Windows account)."
         });
         if con {
             ui.horizontal_wrapped(|ui| {
@@ -495,6 +498,9 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
     } else if con && !app.views.sv.loading && app.views.sv.at.map(|t| t.elapsed().as_secs() > 30).unwrap_or(true) {
         refresh(app, false);
     }
+    if con {
+        ui.ctx().request_repaint_after(Duration::from_secs(5)); // the periodic check above
+    }
     let all = rows(app);
     let up: Vec<Row> = all.iter().filter(|r| r.state == "push" || r.state == "local_only").cloned().collect();
     let down: Vec<Row> = all.iter().filter(|r| r.state == "pull" || r.state == "remote_only").cloned().collect();
@@ -516,7 +522,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
         // `.sync-hero`: padding 22 24, icon 54, text column (grow), buttons on the right
         let st = &app.views.sv;
         let (kind, title, sub): (&str, &str, String) = if !con {
-            ("", "Sync is turned off", "Add your GitHub username and token – the launcher creates a private repository for your worlds.".into())
+            ("", "Sync is turned off", "Connect GitHub and the launcher creates a private repository for your worlds.".into())
         } else if !st.error.is_empty() {
             ("bad", "Could not check the cloud", st.error.clone())
         } else if st.loading && st.status.is_none() {
@@ -555,7 +561,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
             chips.push((format!("{}/{}", s(&app.sh.config, "githubUser"), s(&app.sh.config, "githubRepo")), ChipKind::Accent));
             chips.push(("private ✓".into(), ChipKind::Diamond));
             let dn = s(&app.sh.config, "deviceName");
-            chips.push((format!("Computer: {}", if dn.is_empty() { "this one" } else { dn }), ChipKind::Plain));
+            chips.push((format!("Computer: {}", if dn.is_empty() { crate::native::i18n::tr("this one").into_owned() } else { dn.to_string() }), ChipKind::Plain));
             if nu > 0 { chips.push((format!("↑ {nu} to upload"), ChipKind::Accent)); }
             if nd > 0 { chips.push((format!("↓ {nd} to download"), ChipKind::Diamond)); }
             if bad > 0 { chips.push((plural_n(bad as i64, "conflict", "conflicts"), ChipKind::Warn)); }
@@ -690,7 +696,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
             ui.painter().galley(pos2(x, gr.center().y - g.size().y / 2.0), g, FAINT);
             x += gw + 1.04;
         }
-        let g = ui.painter().layout_no_wrap(format!(" · {}", plural(list.len() as i64, &crate::native::i18n::tr("world"), &crate::native::i18n::tr("worlds"))), body(12.5), MUTED);
+        let g = ui.painter().layout_no_wrap(crate::native::i18n::tr(&format!(" · {}", plural(list.len() as i64, "world", "worlds"))).into_owned(), body(12.5), MUTED);
         ui.painter().galley(pos2(x + 12.0, gr.center().y - g.size().y / 2.0), g, MUTED);
         ui.add_space(10.0);
         for (i, r) in list.iter().enumerate() {

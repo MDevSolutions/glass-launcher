@@ -244,7 +244,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
                 if btn("Remove").icon("trash").danger().show(ui).clicked() {
                     act = 1;
                 }
-                if btn("Cancel").show(ui).clicked() {
+                if btn("Cancel").ghost().show(ui).clicked() {
                     act = 2;
                 }
             });

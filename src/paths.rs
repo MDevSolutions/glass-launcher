@@ -53,10 +53,12 @@ impl Paths {
     pub fn ensure(&self) -> std::io::Result<()> {
         for d in [
             &self.data, &self.instances, &self.runtime, &self.minecraft, &self.versions, &self.libraries,
-            &self.assets, &self.natives, &self.cache, &self.tmp, &self.logs, &self.webview,
+            &self.assets, &self.natives, &self.cache, &self.tmp, &self.logs,
         ] {
             std::fs::create_dir_all(d)?;
         }
+        #[cfg(feature = "pocket")]
+        std::fs::create_dir_all(&self.webview)?;
         Ok(())
     }
 

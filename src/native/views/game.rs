@@ -38,16 +38,12 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
     let task = app.sh.task.clone();
     let stage = if task.is_some() { 0 } else if !running { 1 } else if ready { 3 } else { 2 };
     page_head(ui, "Game", "", |_| {});
-    let hue = hue_of(&id);
+    let hue = accent_of(&inst);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 130.0), Sense::hover());
     glass(ui.painter(), rect, 16.0);
-    glow(&ui.painter().with_clip_rect(rect), pos2(rect.left() + 80.0, rect.top()), 280.0, hsl(hue, 80.0, 55.0, 0.2));
+    gradient_rrect(ui.painter(), rect, 16.0, 125.0, &[(0.0, hsl(hue, 80.0, 55.0, 0.22)), (0.5, hsl(hue, 80.0, 55.0, 0.03)), (1.0, Color32::TRANSPARENT)]);
     let lr = Rect::from_min_size(pos2(rect.left() + 24.0, rect.center().y - 40.0), vec2(80.0, 80.0));
-    gradient_rrect(ui.painter(), lr, 18.0, 135.0, &[(0.0, hsl(hue, 70.0, 52.0, 1.0)), (1.0, hsl(hue + 40.0, 70.0, 38.0, 1.0))]);
-    ui.painter().text(lr.center(), egui::Align2::CENTER_CENTER, s(&inst, "name").chars().next().unwrap_or('?').to_uppercase().to_string(), heading(34.0), Color32::WHITE);
-    if !s(&inst, "logo").is_empty() {
-        app.sh.image(ui, s(&inst, "logo"), lr, 18.0, false);
-    }
+    super::library::paint_logo_ex(app, ui, lr, &inst, accent_of(&inst), 15.0, 4.0, 11.0, 44.0, 32.0);
     let x = lr.right() + 20.0;
     let (pill, ok) = match stage {
         3 => ("You are in the game", true),
@@ -241,8 +237,7 @@ pub fn dock(app: &mut GlassApp, ctx: &egui::Context) {
     let mut unqueue: Option<String> = None;
     egui::Area::new(egui::Id::new("dock")).order(egui::Order::Middle).fixed_pos(pos).show(ctx, |ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-        ui.painter().rect_filled(rect, 14u8, Color32::from_rgba_unmultiplied(0x14, 0x17, 0x2e, 238));
-        glass(ui.painter(), rect, 14.0);
+        ui.painter().add(float_shape(rect, 14.0));
         let ix = rect.left() + if mode_game || compact { 17.0 } else { 21.0 };
         let iw = w - if mode_game || compact { 34.0 } else { 42.0 };
         let ix = if mode_task && !compact { rect.left() + 21.0 } else { ix };
@@ -353,13 +348,13 @@ pub fn dock(app: &mut GlassApp, ctx: &egui::Context) {
         let t = task.as_ref().unwrap();
         let sp = t["speed"].as_f64().unwrap_or(0.0);
         let secs = t0.elapsed().as_secs();
-        let mut meta = format!("Time: {}:{:02}", secs / 60, secs % 60);
+        let mut meta = crate::native::i18n::tr(&format!("Time: {}:{:02}", secs / 60, secs % 60)).into_owned();
         if sp > 0.0 {
             meta += &format!(" · ↓ {}", fmt_speed(sp));
         }
         let dl = t["downloaded"].as_f64().unwrap_or(0.0);
         if dl > 1048576.0 {
-            meta += &format!(" · downloaded {}", super::settings::fmt_bytes(dl));
+            meta += &crate::native::i18n::tr(&format!(" · downloaded {}", super::settings::fmt_bytes(dl)));
         }
         let mg = ui.painter().layout_no_wrap(meta, bold(12.0), if sp > 0.0 { DIAMOND } else { FAINT });
         let mc = if sp > 0.0 { DIAMOND } else { FAINT };
@@ -370,7 +365,7 @@ pub fn dock(app: &mut GlassApp, ctx: &egui::Context) {
             y += 12.0 + 4.0;
             ui.painter().line_segment([pos2(ix, y), pos2(ix + iw, y)], egui::Stroke::new(1.0, white(0.10)));
             y += 1.0 + 10.0;
-            let q = ui.painter().layout_no_wrap(format!("QUEUED ({})", queue.len()), bold(12.0), TEXT);
+            let q = ui.painter().layout_no_wrap(crate::native::i18n::tr(&format!("QUEUED ({})", queue.len())).into_owned(), bold(12.0), TEXT);
             ui.painter().galley(pos2(ix, y), q, TEXT);
             y += 17.0 + 6.0;
             for x in &queue {

@@ -169,7 +169,7 @@ fn import(app: &mut GlassApp, ctx: &egui::Context) {
             }
             Some(l) => {
                 {
-                    let mut job = egui::text::LayoutJob::single_section("Choose a file (a Glass export .zip, .mrpack, a CurseForge pack .zip) or a Prism/MultiMC instance folder – or simply drag it onto the launcher window. Prism/MultiMC instances found automatically appear below.".to_string(), egui::TextFormat { font_id: body(14.0), color: MUTED, line_height: Some(21.0), ..Default::default() });
+                    let mut job = egui::text::LayoutJob::single_section(crate::native::i18n::tr("Choose a file (a Glass export .zip, .mrpack, a CurseForge pack .zip) or a Prism/MultiMC instance folder – or simply drag it onto the launcher window. Prism/MultiMC instances found automatically appear below.").into_owned(), egui::TextFormat { font_id: body(14.0), color: MUTED, line_height: Some(21.0), ..Default::default() });
                     job.wrap.max_width = ui.available_width() + 4.0;
                     let g = ui.painter().layout_job(job);
                     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y), Sense::hover());
@@ -188,7 +188,7 @@ fn import(app: &mut GlassApp, ctx: &egui::Context) {
                                 ui.painter().rect_stroke(row, 9u8, egui::Stroke::new(1.0, rgba(154, 123, 255, 0.35)), egui::StrokeKind::Inside);
                             }
                             let lg = Rect::from_min_size(pos2(row.left() + 11.0, row.top() + 11.0), vec2(46.0, 46.0));
-                            gradient_rrect(ui.painter(), lg, 7.0, 145.0, &[(0.0, Color32::from_rgb(0x12, 0x15, 0x2b)), (1.0, Color32::from_rgb(0x1a, 0x1e, 0x3b))]);
+                            sink(ui.painter(), lg, 7.0, FIELD_BG);
                             paint_icon(ui, Rect::from_center_size(lg.center(), vec2(22.0, 22.0)), "cube", DIAMOND);
                             let mx = row.left() + 71.0;
                             let mw = row.width() - 71.0 - 14.0 - 81.4 - 14.0;
@@ -211,7 +211,7 @@ fn import(app: &mut GlassApp, ctx: &egui::Context) {
         }
         // `.imp-foot`: tools on the left, Close on the right
         modal_foot(ui, |ui| {
-            if btn("Close").show(ui).clicked() {
+            if btn("Close").ghost().show(ui).clicked() {
                 act = Some(("close", String::new()));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -265,7 +265,7 @@ fn crash(app: &mut GlassApp, ctx: &egui::Context) {
         paint_icon(ui, Rect::from_center_size(ir.center(), vec2(28.0, 28.0)), "alert", Color32::from_rgb(0xff, 0x6b, 0x86));
         let g = ui.painter().layout_no_wrap(super::super::i18n::tr("The game crashed").into_owned(), heading(24.0), TEXT);
         ui.painter().galley(pos2(hr.left() + 68.0, hr.top() + (36.0 - g.size().y) / 2.0), g, TEXT);
-        let code = rep.get("code").and_then(|x| x.as_i64()).map(|c| format!(" · exit code {c}")).unwrap_or_default();
+        let code = rep.get("code").and_then(|x| x.as_i64()).map(|c| if crate::native::i18n::is_polish() { format!(" · kod wyjścia {c}") } else { format!(" · exit code {c}") }).unwrap_or_default();
         let g = ui.painter().layout_no_wrap(format!("{}{code}", s(&c, "name")), body(14.0), MUTED);
         ui.painter().galley(pos2(hr.left() + 68.0, hr.top() + 36.0 + (21.0 - g.size().y) / 2.0), g, MUTED);
         let finds: Vec<Value> = rep["findings"].as_array().cloned().unwrap_or_default().into_iter().filter(|f| s(f, "id") != "report").collect();
@@ -279,7 +279,7 @@ fn crash(app: &mut GlassApp, ctx: &egui::Context) {
                 let fw = ui.available_width();
                 let acts: Vec<Value> = f["actions"].as_array().cloned().unwrap_or_default();
                 let det_h = {
-                    let mut job = egui::text::LayoutJob::single_section(s(f, "detail").to_string(), egui::TextFormat { font_id: body(14.0), color: MUTED, line_height: Some(21.0), ..Default::default() });
+                    let mut job = egui::text::LayoutJob::single_section(crate::native::i18n::tr(s(f, "detail")).into_owned(), egui::TextFormat { font_id: body(14.0), color: MUTED, line_height: Some(21.0), ..Default::default() });
                     job.wrap.max_width = fw - 38.0 + 4.0;
                     ui.painter().layout_job(job)
                 };

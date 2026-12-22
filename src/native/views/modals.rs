@@ -1,7 +1,7 @@
 //! Dialogs: new instance, delete, duplicate, appearance.
 use std::collections::HashMap;
 
-use egui::{pos2, vec2, Color32, Rect, Sense, Ui};
+use egui::{pos2, vec2, Color32, Rect, Sense};
 use serde_json::{json, Value};
 
 use super::super::theme::*;
@@ -272,7 +272,7 @@ fn create(app: &mut GlassApp, ctx: &egui::Context) {
                     p.rect_filled(r, 8u8, Color32::from_rgb(0x12, 0x15, 0x2b));
                     p.rect_stroke(r, 8u8, egui::Stroke::new(1.0, rgba(77, 227, 208, 0.7)), egui::StrokeKind::Inside);
                 } else {
-                    gradient_rrect(p, r, 8.0, 145.0, &[(0.0, Color32::from_rgb(0x1d, 0x21, 0x40).gamma_multiply(a)), (1.0, Color32::from_rgb(0x14, 0x17, 0x2d).gamma_multiply(a))]);
+                    gradient_rrect(p, r, 8.0, 160.0, &[(0.0, white(0.12 * a)), (1.0, white(0.05 * a))]);
                     p.rect_stroke(r, 8u8, egui::Stroke::new(1.0, if resp.hovered() && !off { rgba(154, 123, 255, 0.6) } else { white(0.10 * a) }), egui::StrokeKind::Inside);
                 }
                 let tc = if on { DIAMOND } else { TEXT.gamma_multiply(a) };
@@ -286,7 +286,7 @@ fn create(app: &mut GlassApp, ctx: &egui::Context) {
                 if !off && resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
-                let resp = if off { resp.on_hover_text(format!("{label} does not support Minecraft {}", c.mc)) } else { resp.on_hover_text(*hint) };
+                let resp = if off { resp.on_hover_text(crate::native::i18n::tr(&format!("{label} does not support Minecraft {}", c.mc))) } else { resp.on_hover_text(crate::native::i18n::tr(hint)) };
                 if !off && resp.clicked() {
                     c.loader = id.to_string();
                     c.lver.clear();
@@ -325,7 +325,7 @@ fn create(app: &mut GlassApp, ctx: &egui::Context) {
             if btn("Create instance").icon("plus").primary().big().enabled(!c.name.trim().is_empty() && !c.mc.is_empty()).show(ui).clicked() {
                 submit = Some(json!({"name": c.name.trim(), "mc": c.mc, "loader": if c.loader.is_empty() { Value::Null } else { json!({"type": c.loader, "version": c.lver}) }}));
             }
-            if btn("Cancel").show(ui).clicked() {
+            if btn("Cancel").ghost().show(ui).clicked() {
                 close = true;
             }
         });
@@ -406,7 +406,7 @@ fn look(app: &mut GlassApp, ctx: &egui::Context) {
         let tile = Rect::from_center_size(pos2(pr.center().x, pr.top() + 8.0 + 48.0), vec2(320.0, 96.0));
         glass(ui.painter(), tile, 12.0);
         let hue = l.hue as f32;
-        glow(&ui.painter().with_clip_rect(tile), pos2(tile.left() + 40.0, tile.top() + 20.0), 240.0, hsl(hue, 70.0, 50.0, 0.22));
+        gradient_rrect(ui.painter(), tile, 12.0, 135.0, &[(0.0, hsl(hue, 70.0, 55.0, 0.24)), (0.55, hsl(hue, 70.0, 55.0, 0.04)), (1.0, Color32::TRANSPARENT)]);
         let mut shell = json!({"name": s(&inst, "name"), "logo": s(&inst, "logo"), "emoji": l.emoji});
         shell["accent"] = if l.custom { json!(l.hue) } else { Value::Null };
         let lr = Rect::from_min_size(pos2(tile.left() + 19.0, tile.top() + 19.0), vec2(58.0, 58.0));
@@ -426,7 +426,7 @@ fn look(app: &mut GlassApp, ctx: &egui::Context) {
         }
         ui.add_space(12.0 - 18.0 + 18.0 - 6.0);
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-        let g = ui.painter().layout_no_wrap("Hue".to_string(), bold(14.0), TEXT);
+        let g = ui.painter().layout_no_wrap(crate::native::i18n::tr("Hue").into_owned(), bold(14.0), TEXT);
         ui.painter().galley(pos2(row.left(), row.top() + 4.0 + (21.0 - g.size().y) / 2.0), g, TEXT);
         let g = ui.painter().layout_no_wrap(format!("{}°", l.hue.round() as i64), heading(22.0), DIAMOND);
         ui.painter().galley(pos2(row.right() - g.size().x, row.center().y - g.size().y / 2.0), g, DIAMOND);
@@ -467,7 +467,7 @@ fn look(app: &mut GlassApp, ctx: &egui::Context) {
             if btn("Save").primary().show(ui).clicked() {
                 act = 1;
             }
-            if btn("Cancel").show(ui).clicked() {
+            if btn("Cancel").ghost().show(ui).clicked() {
                 act = 2;
             }
             if btn("Default look").ghost().show(ui).clicked() {
