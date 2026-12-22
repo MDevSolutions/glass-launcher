@@ -185,3 +185,13 @@ async fn second_install_before_restart_is_refused_and_flagged() {
     let e = selfupdate::install(&c, &exe).await.expect_err("must not download again");
     assert!(e.to_string().contains("restart"), "{e}");
 }
+
+/// The version shown in the properties of the Windows file is written separately.
+#[test]
+fn windows_file_properties_show_this_version() {
+    let (rc, v) = (include_str!("../app.rc"), env!("CARGO_PKG_VERSION"));
+    let n = v.replace('.', ",");
+    for line in [format!("FILEVERSION {n},0"), format!("PRODUCTVERSION {n},0"), format!("\"FileVersion\", \"{v}\""), format!("\"ProductVersion\", \"{v}\"")] {
+        assert!(rc.contains(&line), "app.rc: {line}");
+    }
+}
