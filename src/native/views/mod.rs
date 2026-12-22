@@ -21,6 +21,8 @@ mod saves;
 pub mod safety;
 mod servers;
 pub mod settings;
+mod version;
+mod worlds;
 
 pub use common::*;
 
@@ -62,11 +64,19 @@ pub struct ViewState {
     pub ms: Option<saves::GhFlow>,
     pub game_since: Option<std::time::Instant>,
     pub safe: safety::Safety,
+    pub wl: worlds::WorldsState,
+    pub ver: version::VersionState,
+    /// Argument of the last `instance:play` (repeated after a cloud conflict is settled).
+    pub last_play: Value,
 }
 
 impl ViewState {
     pub fn on_event(&mut self, _name: &str, _payload: Value) {}
     pub fn on_enter(&mut self, _v: &View) {}
+    /// A game started or ended: the world list is read again.
+    pub fn world_changed(&mut self) {
+        self.wl.stale();
+    }
 }
 
 pub fn show(app: &mut GlassApp, ui: &mut Ui, main: Rect) {
@@ -94,7 +104,18 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui, main: Rect) {
     extra_modals::show(app, ui.ctx());
     pack_updates::show(app, ui.ctx());
     safety::show(app, ui.ctx());
+    version::show(app, ui.ctx());
     game::dock(app, ui.ctx());
+}
+
+/// Starts a game (`arg` as for `instance:play`) and opens the game screen. Every "Play" button goes through here, so a
+/// cloud conflict knows what to start once the player has decided.
+pub fn play(app: &mut GlassApp, arg: Value) {
+    app.sh.launching = arg["id"].as_str().map(String::from);
+    app.views.game_ready = false;
+    app.views.last_play = arg.clone();
+    app.sh.goto = Some(View::Game);
+    app.sh.call("play", "instance:play", arg);
 }
 
 pub fn page_head(ui: &mut Ui, title: &str, sub: &str, right: impl FnOnce(&mut Ui)) {
@@ -173,7 +194,20 @@ fn dispatch_replies(app: &mut GlassApp) {
             k if k.starts_with("loc_") => settings::loc_on_reply(app, k, &v),
             k if k.starts_with("pu_") => pack_updates::on_reply(app, k, &v),
             k if k.starts_with("xm_") => extra_modals::on_reply(app, k, &v),
+            "play" => {
+                if v["data"]["conflicts"].is_array() {
+                    version::conflict(app, &v["data"]["conflicts"]);
+                } else if !ok {
+                    // the game did not start: without this every "Play" button would stay blocked
+                    app.sh.launching = None;
+                    if !err.is_empty() {
+                        app.sh.toast(err, "error");
+                    }
+                }
+            }
             k if k.starts_with("sf_") => safety::on_reply(app, k, &v),
+            k if k.starts_with("wl_") => worlds::on_reply(app, k, &v),
+            k if k.starts_with("vc_") => version::on_reply(app, k, &v),
             k if k.starts_with("ins_") => instance::on_reply(app, k, &v),
             k if k.starts_with("mod_") => modals::on_reply(app, k, &v),
             k if k.starts_with("disc_") => discover::on_reply(app, k, &v),

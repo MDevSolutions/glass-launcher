@@ -53,13 +53,15 @@ The Standard edition opens from links such as `glass://library`, `glass://discov
 |---|---|
 | 📦 **Modpacks** | CurseForge and Modrinth (`.mrpack`), version picker, file verification before every launch, pack updates with an automatic safety snapshot and copies of your worlds. |
 | 🛟 **Nothing gets lost** | Deleted instances wait 30 days in a trash with one-click undo, a Microsoft account also works without internet, files that must be downloaded by hand are picked up from your Downloads folder, and closing the launcher during a game asks first. |
+| 🌍 **Worlds** | Every instance has a Worlds tab: one-click play straight into a world (1.20+), copies with history, restoring deleted worlds, moving between instances, data packs. |
+| 🔁 **Version change** | Move an instance to another Minecraft or loader version: first a list of what supports it, then a snapshot, world copies and the update. |
 | 🧩 **Mods** | Add single mods, shaders and resource packs with automatic dependencies, filters by version and loader, drag and drop of your own files, bulk actions, changelogs, updates. |
 | 🛠 **Custom instances** | An empty instance with the Minecraft version and loader you choose (Vanilla / Fabric / Quilt / Forge / NeoForge). |
-| ☁️ **Cloud saves** | Two-way world sync through a **private** GitHub repository with conflict detection and local backups. Sign in with one click (GitHub device flow) – no token to copy. |
+| ☁️ **Cloud saves** | Two-way world sync through a **private** GitHub repository with conflict detection, local backups and a history of every world. Optionally automatic: newer worlds are downloaded before a game and uploaded after it. Sign in with one click (GitHub device flow) – no token to copy. |
 | ⬇ **Downloads** | Progress bar with **download speed (MB/s)**, downloaded size, retries and cancel. |
 | 🔄 **Self-update** | Checks GitHub Releases, verifies SHA-256 and replaces only the program file. Your data stays untouched. |
 | 🧰 **For players** | Launch options (resolution, own Java, env), JVM profile, crash diagnosis, RAM recommendation, favourite servers, desktop shortcuts that start an instance or join a server, playtime, screenshot gallery, task queue. |
-| 🌍 **Language & a11y** | English and Polish UI. |
+| 🗣 **Language** | English and Polish UI. |
 
 <table>
 <tr>

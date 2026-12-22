@@ -72,6 +72,93 @@ impl App {
             }
 
             // ── worlds
+            "worlds:list" => {
+                self.store.get_instance(&id)?;
+                self.blocking(move |c| {
+                    let keys = crate::sync::synced_keys(c, &id);
+                    let mut list = json!(worlds::list(c, &id));
+                    for w in list.as_array_mut().into_iter().flatten() {
+                        if let Some(k) = w["folder"].as_str().and_then(|f| keys.get(f)) {
+                            w["cloudKey"] = json!(k);
+                        }
+                    }
+                    json!({"worlds": list, "deleted": worlds::deleted(c, &id)})
+                })
+                .await
+            }
+            "worlds:copies" => {
+                self.store.get_instance(&id)?;
+                let w = s_of(arg, "world");
+                Ok(json!(self.blocking(move |c| worlds::copies(c, &id, &w)).await?))
+            }
+            "worlds:deleteCopy" => {
+                self.store.get_instance(&id)?;
+                worlds::delete_copy(&self.quick_ctx(), &id, &s_of(arg, "world"), &s_of(arg, "copy"))?;
+                Ok(json!(true))
+            }
+            "worlds:backup" | "worlds:restore" | "worlds:delete" | "worlds:transfer" => {
+                self.store.get_instance(&id)?;
+                self.guard_inst(&id)?;
+                let (w, copy, to, mv) = (s_of(arg, "world"), s_of(arg, "copy"), s_of(arg, "to"), arg["move"].as_bool().unwrap_or(false));
+                if ch == "worlds:transfer" {
+                    self.store.get_instance(&to)?;
+                    self.guard_inst(&to)?;
+                }
+                let ch = ch.to_string();
+                self.run_task(format!("World: {w}"), |ctx| async move {
+                    tokio::task::spawn_blocking(move || match ch.as_str() {
+                        "worlds:backup" => worlds::backup(&ctx, &id, &w, "Manual copy", true).map(|c| json!(c)),
+                        "worlds:restore" => worlds::restore(&ctx, &id, &w, &copy).map(|_| json!(true)),
+                        "worlds:delete" => worlds::delete(&ctx, &id, &w).map(|_| json!(true)),
+                        _ => worlds::transfer(&ctx, &id, &w, &to, mv).map(|n| json!({"folder": n})),
+                    })
+                    .await?
+                })
+                .await
+            }
+            "worlds:open" => {
+                self.store.get_instance(&id)?;
+                let d = worlds::world_dir(&self.quick_ctx(), &id, &s_of(arg, "world"))?;
+                open::that(&d).map_err(|e| Error::msg(format!("Cannot open the folder: {e}")))?;
+                Ok(json!(true))
+            }
+            "worlds:datapack" => {
+                self.store.get_instance(&id)?;
+                self.guard_inst(&id)?;
+                let dir = worlds::world_dir(&self.quick_ctx(), &id, &s_of(arg, "world"))?.join("datapacks");
+                let path = match arg["path"].as_str() {
+                    Some(p) => p.to_string(),
+                    None => match crate::dialog::pick_async("file", "Choose a data pack (.zip)".into()).await {
+                        Some(p) => p,
+                        None => return Err(Error::Cancelled),
+                    },
+                };
+                let path = PathBuf::from(path);
+                if !worlds::is_datapack(&path) {
+                    return Err(Error::msg("This file is not a data pack (it has no pack.mcmeta with a data folder)."));
+                }
+                std::fs::create_dir_all(&dir)?;
+                let name = path.file_name().unwrap_or_default().to_owned();
+                std::fs::copy(&path, dir.join(&name))?;
+                Ok(json!(name.to_string_lossy()))
+            }
+            "sync:history" => Ok(json!(crate::sync::history(&self.quick_ctx(), &self.store, &s_of(arg, "key")).await?)),
+
+            // ── version change
+            "version:plan" | "version:apply" => {
+                let inst = self.store.get_instance(&id)?;
+                self.guard_inst(&id)?;
+                let mc = s_of(arg, "mc");
+                let loader = arg["loader"].as_object().and_then(|l| Some((l.get("type")?.as_str()?.to_string(), l.get("version").and_then(Value::as_str).unwrap_or("").to_string())));
+                let (app, off) = (self.clone(), arg["disable"].as_bool().unwrap_or(true));
+                if ch == "version:plan" {
+                    let r = self.run_task(format!("Checking mods: {}", inst.name), |ctx| async move { crate::retarget::plan(&ctx, &app.store, &id, &mc, &loader).await }).await?;
+                    return Ok(json!(r));
+                }
+                let r = self.run_task(format!("Changing version: {}", inst.name), |ctx| async move { crate::retarget::apply(&ctx, &app.store, &id, &mc, loader, off).await }).await?;
+                self.emit("instances", self.instances_json());
+                Ok(json!(r))
+            }
             "worlds:folder" => {
                 self.store.get_instance(&id)?;
                 let d = worlds::copies_root(&self.quick_ctx(), &id);

@@ -69,7 +69,15 @@ fn start_server() -> Server {
         "arguments": {"game": ["--username", "${auth_player_name}", "--version", "${version_name}", "--assetsDir", "${assets_root}"], "jvm": ["-Djava.library.path=${natives_directory}", "-cp", "${classpath}"]}
     });
     routes.insert("/v/1.20.1.json".into(), serde_json::to_vec(&vjson).unwrap());
-    routes.insert("/manifest.json".into(), serde_json::to_vec(&json!({"versions": [{"id": "1.20.1", "url": format!("{base}/v/1.20.1.json")}]})).unwrap());
+    // a second version (changing the version of an instance)
+    let mut v2 = vjson.clone();
+    v2["id"] = json!("1.21");
+    routes.insert("/v/1.21.json".into(), serde_json::to_vec(&v2).unwrap());
+    routes.insert("/fabric/1.21/0.16.0".into(), serde_json::to_vec(&json!({"id": "fabric-loader-0.16.0-1.21", "inheritsFrom": "1.21", "type": "release", "mainClass": "x.Main", "arguments": {"game": [], "jvm": []}, "libraries": []})).unwrap());
+    routes.insert("/cdn/new-2.0.jar".into(), b"NEW-VERSION".to_vec());
+    let mv = |id: &str, file: &str, data: &[u8]| json!({"id": id, "project_id": "P", "name": id, "version_number": id, "files": [{"primary": true, "filename": file, "size": data.len(), "url": format!("{base}/cdn/{file}"), "hashes": {"sha1": sha1(data)}}]});
+    routes.insert("/mr/version_files/update".into(), serde_json::to_vec(&json!({sha1(b"OLD"): mv("v2", "new-2.0.jar", b"NEW-VERSION"), sha1(b"SAME"): mv("s1", "same.jar", b"SAME")})).unwrap());
+    routes.insert("/manifest.json".into(), serde_json::to_vec(&json!({"versions": [{"id": "1.21", "url": format!("{base}/v/1.21.json")}, {"id": "1.20.1", "url": format!("{base}/v/1.20.1.json")}]})).unwrap());
     let loader_jar = b"FABRIC-LOADER".to_vec();
     routes.insert("/maven/net/fabricmc/fabric-loader/0.15.0/fabric-loader-0.15.0.jar".into(), loader_jar);
     routes.insert(
@@ -161,6 +169,7 @@ fn setup(cancel: CancellationToken) -> Env {
         libraries: format!("{b}/lib/"),
         fabric_profile: format!("{b}/fabric/{{mc}}/{{loader}}"),
         curseforge_api: format!("{b}/cf"),
+        modrinth_api: format!("{b}/mr"),
         cf_cdn: vec![format!("{b}/files")],
         ..Endpoints::default()
     };
@@ -249,6 +258,50 @@ async fn install_verify_and_repair() {
     let out = verify::verify_instance(&e.ctx, &e.store, &id).await.unwrap();
     assert!(out.repaired >= 1, "{:?}", out.notes);
     drop(e.root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn changing_the_version_updates_mods_and_keeps_copies() {
+    use glass_launcher::modpack::LockEntry;
+    use glass_launcher::store::{Instance, LoaderRef};
+    use glass_launcher::{retarget, snapshot, worlds};
+    let e = setup(CancellationToken::new());
+    let game = e.ctx.paths.game_dir("v");
+    let mods = game.join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::create_dir_all(game.join("saves/Home")).unwrap();
+    std::fs::write(game.join("saves/Home/level.dat"), b"x").unwrap();
+    e.store.save_instance(&Instance { id: "v".into(), name: "V".into(), mc_version: "1.20.1".into(), loader: Some(LoaderRef { kind: "fabric".into(), version: "0.15.0".into() }), ..Default::default() }).unwrap();
+    let le = |f: &str, d: &[u8]| LockEntry { name: f.into(), file_name: f.into(), folder: "mods".into(), size: d.len() as u64, sha1: Some(sha1(d)), source: "modrinth".into(), mr_project: Some(f.into()), mr_version: Some("v1".into()), kind: "mod".into(), ..Default::default() };
+    let mut lock = vec![];
+    for (f, d) in [("old-1.0.jar", b"OLD".as_slice()), ("same.jar", b"SAME"), ("dead.jar", b"DEAD")] {
+        std::fs::write(mods.join(f), d).unwrap();
+        lock.push(le(f, d));
+    }
+    std::fs::write(mods.join("mine.jar"), b"MINE").unwrap();
+    modpack::save_lock(&e.ctx, "v", &lock).unwrap();
+    let to = Some(("fabric".to_string(), "0.16.0".to_string()));
+
+    let plan = retarget::plan(&e.ctx, &e.store, "v", "1.21", &to).await.unwrap();
+    let st: Vec<(&str, &str)> = plan.iter().map(|i| (i.file_name.as_str(), i.state)).collect();
+    assert_eq!(st, [("dead.jar", "none"), ("mine.jar", "unknown"), ("old-1.0.jar", "update"), ("same.jar", "ok")]);
+    assert_eq!(e.store.get_instance("v").unwrap().mc_version, "1.20.1", "a plan changes nothing");
+
+    // a version that cannot be installed leaves the instance as it was
+    assert!(retarget::apply(&e.ctx, &e.store, "v", "9.9", to.clone(), true).await.is_err());
+    assert_eq!(e.store.get_instance("v").unwrap().mc_version, "1.20.1");
+    assert!(mods.join("old-1.0.jar").is_file() && mods.join("dead.jar").is_file());
+
+    let r = retarget::apply(&e.ctx, &e.store, "v", "1.21", to, true).await.unwrap();
+    assert_eq!((r.updated, r.failures.len(), r.disabled.clone()), (1, 0, vec!["dead.jar".to_string()]));
+    assert_eq!(std::fs::read(mods.join("new-2.0.jar")).unwrap(), b"NEW-VERSION");
+    assert!(!mods.join("old-1.0.jar").exists() && mods.join("same.jar").is_file() && mods.join("mine.jar").is_file());
+    assert!(mods.join("dead.jar.disabled").is_file() && !mods.join("dead.jar").exists());
+    let i = e.store.get_instance("v").unwrap();
+    assert_eq!((i.mc_version.as_str(), i.version_id.as_str(), i.loader.unwrap().version.as_str()), ("1.21", "fabric-loader-0.16.0-1.21", "0.16.0"));
+    assert_eq!(worlds::copies(&e.ctx, "v", "Home").len(), 1);
+    assert!(!snapshot::list(&e.ctx, "v").is_empty());
+    assert!(verify::verify_instance(&e.ctx, &e.store, "v").await.unwrap().failures.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

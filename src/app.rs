@@ -66,11 +66,16 @@ impl TaskState {
     }
 }
 
+/// On/off settings without a field of their own.
+pub(crate) const BOOL_SETTINGS: [&str; 1] = ["autoCloud"];
+
 /// Where the game goes right after it starts.
 #[derive(Default, Clone, Debug)]
 pub struct Quick {
     pub join: Option<String>,
     pub world: Option<String>,
+    /// The player already decided what to do about the cloud (after a conflict).
+    pub skip_cloud: bool,
 }
 
 pub(crate) struct Inner {
@@ -390,6 +395,11 @@ impl App {
                     if let Some(v) = patch.get("checkUpdates") {
                         c.extra.insert("checkUpdates".into(), json!(v.as_bool().unwrap_or(true)));
                     }
+                    for k in crate::app::BOOL_SETTINGS {
+                        if let Some(b) = patch.get(k).and_then(Value::as_bool) {
+                            c.extra.insert(k.into(), json!(b));
+                        }
+                    }
                     if let Some(v) = patch.get("lang") {
                         c.extra.insert("lang".into(), json!(if v.as_str() == Some("en") { "en" } else { "pl" }));
                     }
@@ -527,7 +537,7 @@ impl App {
             }
             "instance:play" => {
                 let opt = |k: &str| arg[k].as_str().filter(|x| !x.is_empty()).map(String::from);
-                self.play(&s_of(arg, "id"), Quick { join: opt("join"), world: opt("world") }).await
+                self.play(&s_of(arg, "id"), Quick { join: opt("join"), world: opt("world"), skip_cloud: arg["cloud"].as_bool() == Some(false) }).await
             }
             "instance:stop" => {
                 let pid = self.inner.lock().unwrap().game.as_ref().map(|g| g.1);
@@ -926,6 +936,7 @@ impl App {
                     copy: arg["mode"].as_str() == Some("copy"),
                     confirm_overwrite: arg["confirmOverwrite"].as_bool().unwrap_or(false),
                     allow_version_mismatch: arg["allowVersionMismatch"].as_bool().unwrap_or(false),
+                    at: arg["at"].as_str().filter(|x| !x.is_empty()).map(String::from),
                 };
                 let app = self.clone();
                 let r = self.run_task("Downloading save from GitHub".into(), |ctx| async move { sync::pull(&ctx, &app.store, &req).await }).await?;
@@ -1177,15 +1188,43 @@ impl App {
         let inst0 = self.store.get_instance(id)?;
         let cfg = self.store.load_config();
         let (app, idc) = (self.clone(), id.to_string());
+        let auto = crate::autocloud::enabled(&cfg);
+        let cloud = auto && !quick.skip_cloud;
         // File verification MUST pass before launch: Java → Minecraft → loader → mods.
-        let (out, account) = self
+        let started_with = self
             .run_task(format!("Preparing: {}", inst0.name), |ctx| async move {
+                let ctx = if cloud {
+                    match crate::autocloud::before(&ctx.sub(0.0, 0.1), &app.store, &idc).await {
+                        Ok(b) if !b.conflicts.is_empty() => return Ok(Err(b.conflicts)),
+                        Ok(b) => {
+                            if !b.pulled.is_empty() {
+                                app.emit("toast", json!({"kind": "ok", "text": format!("Downloaded newer saves from the cloud: {}", b.pulled.join(", "))}));
+                            }
+                            if !b.skipped.is_empty() {
+                                app.emit("sync:hint", json!({"text": format!("Newer saves were not downloaded by themselves: {}", b.skipped.join(", "))}));
+                            }
+                        }
+                        Err(e) if e.is_cancelled() => return Err(e),
+                        // no internet is no reason not to play
+                        Err(e) => {
+                            lwarn!("Automatic cloud: {}", e.detail());
+                            app.emit("toast", json!({"kind": "warn", "text": "The cloud could not be checked – playing with the saves from this computer."}));
+                        }
+                    }
+                    ctx.sub(0.1, 1.0)
+                } else {
+                    ctx
+                };
                 let out = verify::verify_instance(&ctx.sub(0.0, 0.93), &app.store, &idc).await?;
                 ctx.report(0.95, "Signing in…");
                 let account = app.resolve_account(&ctx.sub(0.95, 1.0)).await?;
-                Ok((out, account))
+                Ok(Ok((out, account)))
             })
             .await?;
+        let (out, account) = match started_with {
+            Ok(x) => x,
+            Err(conflicts) => return Ok(json!({"conflicts": conflicts})),
+        };
         for n in &out.notes {
             linfo!("• {n}");
         }
@@ -1335,7 +1374,11 @@ impl App {
                 }
             }
             linfo!("■ Game finished (code {}, {} s).", code.map(|c| c.to_string()).unwrap_or_else(|| "null".into()), secs);
-            app2.sync_reminder(true).await;
+            if auto {
+                app2.cloud_after(&idc).await;
+            } else {
+                app2.sync_reminder(true).await;
+            }
         });
         if cfg.minimize_on_play {
             let app3 = self.clone();
@@ -1349,6 +1392,27 @@ impl App {
         Ok(json!(true))
     }
 
+
+    /// Uploads the worlds of an instance after a game (automatic cloud).
+    async fn cloud_after(self: &Arc<Self>, id: &str) {
+        let Ok(inst) = self.store.get_instance(id) else { return };
+        let (app, id) = (self.clone(), id.to_string());
+        match self.run_task(format!("Uploading saves: {}", inst.name), |ctx| async move { crate::autocloud::after(&ctx, &app.store, &id).await }).await {
+            Ok(r) => {
+                if !r.pushed.is_empty() {
+                    self.emit("toast", json!({"kind": "ok", "text": format!("Saves uploaded to the cloud: {}", r.pushed.join(", "))}));
+                }
+                if !r.left.is_empty() {
+                    self.emit("sync:hint", json!({"text": format!("These saves need your decision (too big or changed on both sides): {}", r.left.join(", "))}));
+                }
+            }
+            Err(e) if e.is_cancelled() => {}
+            Err(e) => {
+                lwarn!("Automatic cloud: {}", e.detail());
+                self.emit("sync:hint", json!({"text": "The saves could not be uploaded to the cloud. They are safe on this computer – try again in Saves."}));
+            }
+        }
+    }
 
     /// Silent check for a new launcher version (after startup); the result reaches the UI as the `app:update` event.
     pub async fn update_hint(self: &Arc<Self>) {

@@ -11,6 +11,7 @@ use glass_launcher::net::{Endpoints, Http};
 use glass_launcher::paths::Paths;
 use glass_launcher::store::{Instance, Store};
 use glass_launcher::sync::{self, PullReq};
+use glass_launcher::{autocloud, worlds};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
@@ -33,7 +34,7 @@ fn mk_commit(m: &mut Mock, tree: BTreeMap<String, String>, parent: Option<String
     let tid = format!("T{}", m.n);
     m.trees.insert(tid.clone(), tree);
     m.n += 1;
-    let cid = format!("C{}", m.n);
+    let cid = format!("{:040x}", m.n);
     m.commits.insert(cid.clone(), (tid, parent, msg.into()));
     cid
 }
@@ -80,6 +81,19 @@ fn handle(m: &M, method: &str, url: &str, b: &Value) -> (u16, Value) {
             (200, json!({}))
         }
         ("GET", "/git/ref/heads/main") => (200, json!({"object": {"sha": g.head}})),
+        ("GET", "/commits") => {
+            let file = url.split(['?', '&']).find_map(|p| p.strip_prefix("path=")).unwrap_or("").to_string();
+            let at = |c: &str| g.trees[&g.commits[c].0].get(&file).cloned();
+            let (mut out, mut cur) = (vec![], Some(g.head.clone()));
+            while let Some(c) = cur {
+                let parent = g.commits[&c].1.clone();
+                if at(&c) != parent.as_deref().and_then(at) {
+                    out.push(json!({"sha": c, "commit": {"message": g.commits[&c].2, "committer": {"date": "2026-01-01T12:00:00Z"}}}));
+                }
+                cur = parent;
+            }
+            (200, json!(out))
+        }
         ("GET", r) if r.starts_with("/git/commits/") => match g.commits.get(&r[13..]) {
             Some(c) => (200, json!({"tree": {"sha": c.0}})),
             None => nf,
@@ -148,7 +162,7 @@ fn handle(m: &M, method: &str, url: &str, b: &Value) -> (u16, Value) {
         ("POST", "/git/commits") => {
             let parent = b["parents"][0].as_str().unwrap().to_string();
             g.n += 1;
-            let id = format!("C{}", g.n);
+            let id = format!("{:040x}", g.n);
             g.commits.insert(id.clone(), (b["tree"].as_str().unwrap().into(), Some(parent), b["message"].as_str().unwrap().into()));
             (201, json!({"sha": id}))
         }
@@ -226,7 +240,7 @@ fn big() -> Vec<u8> {
 }
 
 fn req(key: &str) -> PullReq {
-    PullReq { key: key.into(), inst_id: None, copy: false, confirm_overwrite: false, allow_version_mismatch: false }
+    PullReq { key: key.into(), inst_id: None, copy: false, confirm_overwrite: false, allow_version_mismatch: false, at: None }
 }
 
 fn state_of(v: &Value, key: &str) -> String {
@@ -339,6 +353,78 @@ async fn conflict_flows() {
     let g = m.lock().unwrap();
     assert!(g.commits.contains_key(&old_head));
     assert_eq!(g.commits[&g.head].1.as_deref(), Some(old_head.as_str()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn automatic_cloud_and_going_back_in_time() {
+    std::env::set_var("GLASS_SYNC_PART", "1000");
+    std::env::set_var("NO_PROXY", "127.0.0.1,localhost");
+    let m: M = Default::default();
+    let base = start(m.clone());
+    let (a, b) = (pc(&base, "A", None), pc(&base, "B", None));
+    connect(&a).await;
+    connect(&b).await;
+    let (wa, wb) = (saves(&a).join("World1"), saves(&b).join("World1"));
+    let read = |p: &Path| std::fs::read(p.join("level.dat")).unwrap();
+
+    // off until the player turns it on
+    assert!(!autocloud::enabled(&a.store.load_config()));
+    a.store.update_config(|c| { c.extra.insert("autoCloud".into(), json!(true)); }).unwrap();
+    assert!(autocloud::enabled(&a.store.load_config()));
+
+    // a new world made on A appears on B by itself
+    put(&wa, "level.dat", b"V1");
+    let r = autocloud::after(&a.ctx, &a.store, "inst1").await.unwrap();
+    assert_eq!((r.pushed, r.left.len()), (vec!["World1".to_string()], 0));
+    let r = autocloud::before(&b.ctx, &b.store, "inst1").await.unwrap();
+    assert_eq!((r.pulled.len(), r.conflicts.len(), r.skipped.len()), (1, 0, 0));
+    assert_eq!(read(&wb), b"V1");
+
+    // B plays, A gets the newer version before its next game; nothing to do = no commit
+    put(&wb, "level.dat", b"V2-FROM-B");
+    autocloud::after(&b.ctx, &b.store, "inst1").await.unwrap();
+    assert_eq!(autocloud::before(&a.ctx, &a.store, "inst1").await.unwrap().pulled, vec!["World1"]);
+    assert_eq!(read(&wa), b"V2-FROM-B");
+    let head = m.lock().unwrap().head.clone();
+    assert!(autocloud::after(&a.ctx, &a.store, "inst1").await.unwrap().pushed.is_empty());
+    assert_eq!(m.lock().unwrap().head, head);
+
+    // both changed: neither side is touched, before or after
+    put(&wa, "level.dat", b"A-SIDE");
+    put(&wb, "level.dat", b"B-SIDE!");
+    autocloud::after(&b.ctx, &b.store, "inst1").await.unwrap();
+    let head = m.lock().unwrap().head.clone();
+    let r = autocloud::before(&a.ctx, &a.store, "inst1").await.unwrap();
+    assert_eq!((r.pulled.len(), r.conflicts.len()), (0, 1));
+    assert!(r.conflicts[0].remote > 0 && r.conflicts[0].local > 0 && r.conflicts[0].device == "PC", "{:?}", r.conflicts);
+    let r = autocloud::after(&a.ctx, &a.store, "inst1").await.unwrap();
+    assert_eq!((r.pushed.len(), r.left), (0, vec!["World1".to_string()]));
+    assert_eq!((read(&wa), m.lock().unwrap().head.clone()), (b"A-SIDE".to_vec(), head));
+
+    // the player takes the cloud version: the local one stays among the copies
+    let mut q = req(K);
+    q.confirm_overwrite = true;
+    sync::pull(&a.ctx, &a.store, &q).await.unwrap();
+    assert_eq!(read(&wa), b"B-SIDE!");
+    let c = worlds::copies(&a.ctx, "inst1", "World1");
+    assert_eq!(c.len(), 1);
+
+    // history: three uploads; going back to the first makes it a local change, the next upload keeps everything
+    let h = sync::history(&a.ctx, &a.store, K).await.unwrap();
+    assert_eq!((h.len(), h[0]["device"].as_str()), (3, Some("PC")), "{h:?}");
+    q.at = h[2]["commit"].as_str().map(String::from);
+    sync::pull(&a.ctx, &a.store, &q).await.unwrap();
+    assert_eq!(read(&wa), b"V1");
+    assert_eq!(state_of(&sync::status(&a.ctx, &a.store, true).await.unwrap(), K), "push");
+    autocloud::after(&a.ctx, &a.store, "inst1").await.unwrap();
+    assert_eq!(sync::history(&a.ctx, &a.store, K).await.unwrap().len(), 4);
+    q.at = Some("../../x".into());
+    assert!(sync::pull(&a.ctx, &a.store, &q).await.is_err());
+
+    // a world deleted here on purpose does not come back by itself
+    std::fs::remove_dir_all(&wa).unwrap();
+    assert!(autocloud::before(&a.ctx, &a.store, "inst1").await.unwrap().pulled.is_empty());
+    assert!(!wa.exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]

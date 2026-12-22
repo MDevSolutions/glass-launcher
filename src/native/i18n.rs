@@ -110,6 +110,28 @@ fn pats() -> &'static Vec<(Regex, fn(&regex::Captures) -> String)> {
         p!(r"^(.+) does not support Minecraft (.+)$", |c| format!("{} nie obsługuje Minecrafta {}", g(c, 1), g(c, 2)));
         p!(r"^Newer version from (.+?) · (\d+) files? \((.+)\)$", |c| format!("Nowsza wersja z {} · {} {} ({})", if g(c, 1) == "the cloud" { "chmury" } else { g(c, 1) }, n(c, 2), pl(n(c, 2), "plik", "pliki", "plików"), g(c, 3)));
         p!(r"^Installed “(.*)”, but (\d+) file\(s\) need to be downloaded manually\.$", |c| format!("Zainstalowano „{}”, ale {} {} trzeba pobrać ręcznie.", g(c, 1), n(c, 2), pl(n(c, 2), "plik", "pliki", "plików")));
+        // 3.6
+        p!(r"^(\d+) (?:copy|copies)$", |c| format!("{} {}", n(c, 1), pl(n(c, 1), "kopia", "kopie", "kopii")));
+        p!(r"^last copy: (.*)$", |c| format!("ostatnia kopia: {}", g(c, 1)));
+        p!(r"^“(.*)” disappears from the game\. A copy.*$", |c| format!("„{}” zniknie z gry. Kopia obecnego stanu zostanie, więc możesz go przywrócić z tej karty.", g(c, 1)));
+        p!(r"^“(.*)” will go back to its state from (.*)\. The current state is copied first\.$", |c| format!("„{}” wróci do stanu z: {}. Najpierw powstanie kopia obecnego stanu.", g(c, 1), g(c, 2)));
+        p!(r"^The target instance has Minecraft (.*)\. A world opened in another version may change for good.*$", |c| format!("Docelowa instancja ma Minecrafta {}. Świat otwarty w innej wersji może się zmienić na stałe, więc kopiowanie jest bezpieczniejsze niż przeniesienie.", g(c, 1)));
+        p!(r"^Before pack update to (.*)$", |c| format!("Przed aktualizacją paczki do {}", g(c, 1)));
+        p!(r"^Before changing the version to (.*)$", |c| format!("Przed zmianą wersji na {}", g(c, 1)));
+        p!(r"^work as they are: (\d+)$", |c| format!("działają bez zmian: {}", g(c, 1)));
+        p!(r"^will be updated: (\d+)$", |c| format!("do aktualizacji: {}", g(c, 1)));
+        p!(r"^no version: (\d+)$", |c| format!("bez wersji: {}", g(c, 1)));
+        p!(r"^unknown: (\d+)$", |c| format!("nieznane: {}", g(c, 1)));
+        p!(r"^The version is changed\. Files updated: (\d+)\.$", |c| format!("Wersja zmieniona. Zaktualizowane pliki: {}.", g(c, 1)));
+        p!(r"^Switched off, because there is no version for them: (\d+)\.$", |c| format!("Wyłączone, bo nie mają wersji: {}.", g(c, 1)));
+        p!(r"^Checking mods: (.*)$", |c| format!("Sprawdzanie modów: {}", g(c, 1)));
+        p!(r"^Changing version: (.*)$", |c| format!("Zmiana wersji: {}", g(c, 1)));
+        p!(r"^Uploading saves: (.*)$", |c| format!("Wysyłanie zapisów: {}", g(c, 1)));
+        p!(r"^World: (.*)$", |c| format!("Świat: {}", g(c, 1)));
+        p!(r"^Downloaded newer saves from the cloud: (.*)$", |c| format!("Pobrano nowsze zapisy z chmury: {}", g(c, 1)));
+        p!(r"^Newer saves were not downloaded by themselves: (.*)$", |c| format!("Nowsze zapisy nie pobrały się same: {}", g(c, 1)));
+        p!(r"^Saves uploaded to the cloud: (.*)$", |c| format!("Zapisy wysłane do chmury: {}", g(c, 1)));
+        p!(r"^These saves need your decision \(too big or changed on both sides\): (.*)$", |c| format!("Te zapisy czekają na twoją decyzję (za duże albo zmienione po obu stronach): {}", g(c, 1)));
         // 3.5
         p!(r"^“(.*)” goes to the trash with its worlds.*$", |c| format!("„{}” trafi do kosza razem ze światami, modami i konfiguracją. Przez 30 dni możesz ją przywrócić, potem znika na dobre.", g(c, 1)));
         p!(r"^“(.*)” is in the trash for 30 days\.$", |c| format!("„{}” leży w koszu przez 30 dni.", g(c, 1)));
@@ -463,6 +485,72 @@ const EXTRA: &[(&str, &str)] = &[
     ("Copying files…", "Kopiowanie plików…"),
     ("Copying the world…", "Kopiowanie świata…"),
     ("Recognising mods…", "Rozpoznawanie modów…"),
+    // 3.6
+    ("Worlds", "Światy"),
+    ("Loading worlds…", "Wczytywanie światów…"),
+    ("No worlds yet", "Nie ma jeszcze światów"),
+    ("Create a world in the game and it will show up here – with copies, history and one-click play.", "Utwórz świat w grze, a pojawi się tutaj – z kopiami, historią i startem jednym kliknięciem."),
+    ("Deleted worlds", "Usunięte światy"),
+    ("Starts the game straight in this world (Minecraft 1.20 and newer)", "Uruchamia grę od razu w tym świecie (Minecraft 1.20 i nowsze)"),
+    ("Survival", "Przetrwanie"),
+    ("Creative", "Kreatywny"),
+    ("Adventure", "Przygodowy"),
+    ("Spectator", "Obserwator"),
+    ("Hardcore", "Hardcore"),
+    ("Copies and history…", "Kopie i historia…"),
+    ("Save a copy now", "Zapisz kopię teraz"),
+    ("Copy or move to another instance…", "Kopiuj lub przenieś do innej instancji…"),
+    ("Add a data pack…", "Dodaj paczkę danych…"),
+    ("Open world folder", "Otwórz folder świata"),
+    ("Delete world…", "Usuń świat…"),
+    ("Delete this world?", "Usunąć ten świat?"),
+    ("Restore this world?", "Przywrócić ten świat?"),
+    ("The launcher copies worlds by itself before a modpack update, a version change and every restore. Restoring always copies the current state first, so nothing is lost.", "Launcher sam kopiuje światy przed aktualizacją paczki, zmianą wersji i każdym przywróceniem. Przywracanie najpierw kopiuje obecny stan, więc nic nie ginie."),
+    ("On this computer", "Na tym komputerze"),
+    ("In the cloud (GitHub)", "W chmurze (GitHub)"),
+    ("No copies yet.", "Nie ma jeszcze kopii."),
+    ("Delete this copy", "Usuń tę kopię"),
+    ("Target instance", "Instancja docelowa"),
+    ("Move instead of copying", "Przenieś zamiast kopiować"),
+    ("Move", "Przenieś"),
+    ("Copy", "Kopiuj"),
+    ("A copy of the world is saved.", "Kopia świata zapisana."),
+    ("The world is back in the chosen state. The previous one is among the copies.", "Świat wrócił do wybranego stanu. Poprzedni jest wśród kopii."),
+    ("The world was deleted. A copy is kept – you can restore it below.", "Świat usunięty. Kopia została – możesz ją przywrócić poniżej."),
+    ("The world is in its new place.", "Świat jest w nowym miejscu."),
+    ("Data pack added. It starts working the next time you open the world.", "Paczka danych dodana. Zacznie działać przy następnym otwarciu świata."),
+    ("This file is not a data pack (it has no pack.mcmeta with a data folder).", "Ten plik nie jest paczką danych (nie ma pack.mcmeta z folderem data)."),
+    ("Choose a data pack (.zip)", "Wybierz paczkę danych (.zip)"),
+    ("This world copy no longer exists.", "Tej kopii świata już nie ma."),
+    ("This copy is damaged (it has no level.dat). The world was not changed.", "Ta kopia jest uszkodzona (nie ma level.dat). Świat nie został zmieniony."),
+    ("Manual copy", "Kopia ręczna"),
+    ("Before restoring", "Przed przywróceniem"),
+    ("Before deleting", "Przed usunięciem"),
+    ("Before downloading from the cloud", "Przed pobraniem z chmury"),
+    ("Restoring the world…", "Przywracanie świata…"),
+    ("Change Minecraft or loader version…", "Zmień wersję Minecrafta lub loadera…"),
+    ("Change version", "Zmień wersję"),
+    ("First the launcher checks which mods support the version you choose. Nothing changes until you confirm the list.", "Najpierw launcher sprawdza, które mody obsługują wybraną wersję. Nic się nie zmieni, dopóki nie zatwierdzisz listy."),
+    ("Check mods", "Sprawdź mody"),
+    ("Choose a Minecraft version.", "Wybierz wersję Minecrafta."),
+    ("Checking which mods support the new version…", "Sprawdzanie, które mody obsługują nową wersję…"),
+    ("There is no version for the new Minecraft or loader", "Brak wersji dla nowego Minecrafta lub loadera"),
+    ("The launcher cannot check these (added by hand)", "Tych launcher nie umie sprawdzić (dodane ręcznie)"),
+    ("Will be updated", "Zostaną zaktualizowane"),
+    ("Switch off mods that have no version (otherwise the game will probably not start)", "Wyłącz mody bez wersji (inaczej gra raczej nie wystartuje)"),
+    ("A snapshot and copies of all worlds are made first. A world opened in a newer Minecraft cannot go back to an older one – then you restore its copy from the Worlds tab.", "Najpierw powstaje migawka i kopie wszystkich światów. Świat otwarty w nowszym Minecrafcie nie cofnie się do starszego – wtedy przywracasz jego kopię z karty Światy."),
+    ("Which save do you want to play?", "Na którym zapisie chcesz grać?"),
+    ("These worlds changed both on this computer and in the cloud since the last sync. Whatever you choose, the other version is not lost: it stays among the copies or in the cloud history.", "Te światy zmieniły się i na tym komputerze, i w chmurze od ostatniej synchronizacji. Cokolwiek wybierzesz, druga wersja nie zginie: zostaje wśród kopii albo w historii chmury."),
+    ("this computer", "ten komputer"),
+    ("cloud", "chmura"),
+    ("From the cloud", "Z chmury"),
+    ("From this computer", "Z tego komputera"),
+    ("Do not play", "Nie graj"),
+    ("Automatic cloud", "Automatyczna chmura"),
+    ("Before a game the launcher downloads newer worlds, after it uploads the changes. When a world changed on both sides, it asks. Worlds over 1.5 GB and changes over 300 MB wait for you.", "Przed grą launcher pobiera nowsze światy, a po niej wysyła zmiany. Gdy świat zmienił się po obu stronach, pyta. Światy ponad 1,5 GB i zmiany ponad 300 MB czekają na ciebie."),
+    ("Checking the cloud…", "Sprawdzanie chmury…"),
+    ("The cloud could not be checked – playing with the saves from this computer.", "Nie udało się sprawdzić chmury – grasz na zapisach z tego komputera."),
+    ("The saves could not be uploaded to the cloud. They are safe on this computer – try again in Saves.", "Nie udało się wysłać zapisów do chmury. Są bezpieczne na tym komputerze – spróbuj ponownie w Zapisach."),
 ];
 
 #[cfg(test)]

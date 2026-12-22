@@ -635,6 +635,19 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
         app.views.settings_tab = "sync".into();
         app.sh.goto = Some(View::Settings);
     }
+    if con {
+        ui.add_space(16.0 - ui.spacing().item_spacing.y);
+        let mut on = b(&app.sh.config["extra"], "autoCloud") || b(&app.sh.config, "autoCloud");
+        let was = on;
+        panel(ui, 18.0, |ui| {
+            srow(ui, true, "Automatic cloud", "Before a game the launcher downloads newer worlds, after it uploads the changes. When a world changed on both sides, it asks. Worlds over 1.5 GB and changes over 300 MB wait for you.", |ui| {
+                switch(ui, &mut on);
+            });
+        });
+        if on != was {
+            super::settings::set_cfg(app, "autoCloud", json!(on));
+        }
+    }
     let blocked = app.sh.running.is_some();
     if blocked && con {
         ui.add_space(16.0 - ui.spacing().item_spacing.y);

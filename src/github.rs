@@ -139,6 +139,20 @@ impl Gh {
         Ok(r["tree"].as_array().into_iter().flatten().filter_map(|e| Some((e["path"].as_str()?.to_string(), e["type"].as_str()?.to_string(), e["sha"].as_str()?.to_string()))).collect())
     }
 
+    /// Tree of any commit (used to go back in the history of a world).
+    pub async fn commit_tree(&self, ctx: &Ctx, commit: &str) -> Result<String> {
+        if commit.len() != 40 || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(Error::msg("Invalid version identifier."));
+        }
+        let c = self.call(ctx, Method::GET, &self.rp(&format!("/git/commits/{commit}")), None).await?;
+        c["tree"]["sha"].as_str().map(String::from).ok_or_else(|| Error::msg("GitHub returned no tree for this commit."))
+    }
+    /// Newest commits that touched `path`.
+    pub async fn commits(&self, ctx: &Ctx, branch: &str, path: &str, n: u32) -> Result<Vec<Value>> {
+        let enc: String = path.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        let r = self.call(ctx, Method::GET, &self.rp(&format!("/commits?sha={branch}&path={enc}&per_page={n}")), None).await?;
+        Ok(r.as_array().cloned().unwrap_or_default())
+    }
     pub async fn blob_get(&self, ctx: &Ctx, sha: &str) -> Result<Vec<u8>> {
         let r = self.call(ctx, Method::GET, &self.rp(&format!("/git/blobs/{sha}")), None).await?;
         if r["encoding"].as_str() != Some("base64") {

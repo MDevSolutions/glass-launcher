@@ -346,6 +346,7 @@ impl GlassApp {
                             let was = self.sh.running.clone();
                             self.sh.running = p["id"].as_str().map(String::from);
                             self.sh.launching = None;
+                            self.views.world_changed();
                             if self.sh.running.is_some() {
                                 self.view = View::Game;
                             } else if was.is_some() && self.view == View::Game {
@@ -417,7 +418,8 @@ impl GlassApp {
                 } else if self.sh.instances.iter().any(|i| i["id"].as_str() == Some(&id)) {
                     self.sh.launching = Some(id.clone());
                     self.views.game_ready = false;
-                    self.sh.call("play", "instance:play", json!({"id": id, "join": join, "world": world}));
+                    self.views.last_play = json!({"id": id, "join": join, "world": world});
+                    self.sh.call("play", "instance:play", self.views.last_play.clone());
                     View::Game
                 } else {
                     self.sh.toast("This shortcut points to an instance that does not exist here.", "warn");

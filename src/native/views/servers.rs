@@ -206,10 +206,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
             };
             match inst {
                 Some(i) => {
-                    app.sh.launching = Some(i.clone());
-                    app.views.game_ready = false;
-                    app.sh.goto = Some(crate::native::View::Game);
-                    app.sh.call("play", "instance:play", json!({"id": i, "join": s(srv, "address")}));
+                    super::play(app, json!({"id": i, "join": s(srv, "address")}));
                 }
                 None => app.sh.toast("First create an instance for me to launch.", "warn"),
             }

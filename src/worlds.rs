@@ -422,6 +422,12 @@ pub fn delete(ctx: &Ctx, inst: &str, world: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn is_datapack(p: &Path) -> bool {
+    let Ok(z) = fs::File::open(p).map_err(|_| ()).and_then(|f| zip::ZipArchive::new(f).map_err(|_| ())) else { return false };
+    let has = |f: &dyn Fn(&str) -> bool| z.file_names().any(|n| n.as_ref().map(|n| f(n)).unwrap_or(false));
+    has(&|n| n == "pack.mcmeta") && has(&|n| n.starts_with("data/"))
+}
+
 /// Worlds that exist only as copies (deleted ones).
 pub fn deleted(ctx: &Ctx, inst: &str) -> Vec<Value> {
     let live = names(ctx, inst);

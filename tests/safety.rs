@@ -221,6 +221,34 @@ fn only_an_unreachable_service_allows_offline_play() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn world_channels() {
+    let (d, ctx, _s) = setup();
+    let w = world(&ctx, "one", "Home", "My Home");
+    let hooks = Hooks { emit: Arc::new(|_, _| {}), window: Arc::new(|_| {}), login: Arc::new(|_| tokio::sync::oneshot::channel().1) };
+    let app = App::new(ctx.paths.clone(), endpoints(), hooks).unwrap();
+    let call = |ch: &'static str, a: Value| { let app = app.clone(); async move { app.handle(ch, a).await } };
+    let l = call("worlds:list", json!({"id": "one"})).await;
+    assert_eq!(l["data"]["worlds"][0]["name"], "My Home", "{l}");
+    assert_eq!(call("worlds:backup", json!({"id": "one", "world": "Home"})).await["ok"], true);
+    let c = call("worlds:copies", json!({"id": "one", "world": "Home"})).await;
+    assert_eq!(c["data"][0]["manual"], true, "{c}");
+    // data packs: only real ones
+    let (dp, rp) = (d.path().join("dp.zip"), d.path().join("rp.zip"));
+    zip_file(&dp, &["pack.mcmeta", "data/a/b.json"]);
+    zip_file(&rp, &["pack.mcmeta", "assets/x.png"]);
+    assert_eq!(call("worlds:datapack", json!({"id": "one", "world": "Home", "path": dp})).await["ok"], true);
+    assert_eq!(call("worlds:datapack", json!({"id": "one", "world": "Home", "path": rp})).await["ok"], false);
+    assert!(w.join("datapacks/dp.zip").is_file() && !w.join("datapacks/rp.zip").exists());
+    assert_eq!(call("worlds:transfer", json!({"id": "one", "world": "Home", "to": "two", "move": true})).await["data"]["folder"], "Home");
+    assert_eq!(call("worlds:delete", json!({"id": "two", "world": "Home"})).await["ok"], true);
+    let l = call("worlds:list", json!({"id": "two"})).await;
+    assert_eq!((l["data"]["worlds"].as_array().unwrap().len(), l["data"]["deleted"][0]["folder"].as_str()), (0, Some("Home")), "{l}");
+    assert_eq!(call("worlds:delete", json!({"id": "two", "world": "../mods"})).await["ok"], false);
+    let r = call("config:set", json!({"autoCloud": true})).await;
+    assert!(r["data"]["autoCloud"] == true || r["data"]["extra"]["autoCloud"] == true, "{r}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn channels_delete_undo_and_shortcut() {
     let (d, ctx, _s) = setup();
     let events: Arc<Mutex<Vec<String>>> = Arc::default();

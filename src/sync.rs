@@ -267,8 +267,13 @@ pub async fn open_repo(ctx: &Ctx, store: &Store) -> Result<(Gh, RepoInfo)> {
 pub async fn fetch_remote(ctx: &Ctx, store: &Store) -> Result<Remote> {
     let (gh, info) = open_repo(ctx, store).await?;
     let (commit, tree) = gh.head(ctx, &info.branch).await?;
+    let worlds = read_worlds(ctx, &gh, &tree).await?;
+    Ok(Remote { gh, branch: info.branch, commit, tree, worlds })
+}
+
+async fn read_worlds(ctx: &Ctx, gh: &Gh, tree: &str) -> Result<BTreeMap<String, RWorld>> {
     let mut worlds: BTreeMap<String, RWorld> = BTreeMap::new();
-    let root = gh.tree_children(ctx, &tree).await?;
+    let root = gh.tree_children(ctx, tree).await?;
     if let Some((_, _, saves)) = root.iter().find(|(n, t, _)| n == "saves" && t == "tree") {
         for e in gh.tree_recursive(ctx, saves).await? {
             let parts: Vec<&str> = e.path.splitn(3, '/').collect();
@@ -286,7 +291,104 @@ pub async fn fetch_remote(ctx: &Ctx, store: &Store) -> Result<Remote> {
             }
         }
     }
-    Ok(Remote { gh, branch: info.branch, commit, tree, worlds })
+    Ok(worlds)
+}
+
+/// One world of an instance compared with the cloud (the light version of `status`, for automatic synchronisation).
+pub struct InstWorld {
+    pub key: String,
+    pub name: String,
+    pub state: St,
+    pub local_bytes: u64,
+    pub push_bytes: u64,
+    pub pull_bytes: u64,
+    pub local_mtime: i64,
+    /// Description from the repository (read only for conflicts).
+    pub meta: Value,
+}
+
+pub async fn instance_states(ctx: &Ctx, store: &Store, inst: &str) -> Result<Vec<InstWorld>> {
+    let mut st = load_state(ctx);
+    let cfg = store.load_config();
+    let repo_id = format!("{}/{}", cfg.github_user, cfg.github_repo);
+    if st.repo != repo_id {
+        st.worlds.clear();
+        st.uploaded.clear();
+        st.repo = repo_id;
+    }
+    let all = local_worlds(ctx, store, &st);
+    let taken: HashSet<String> = all.iter().map(|l| l.key.clone()).collect();
+    let locals: Vec<LocalWorld> = all.into_iter().filter(|l| l.inst.id == inst && l.dir.join("level.dat").is_file()).collect();
+    ctx.report(0.05, "Checking the cloud…");
+    let remote = fetch_remote(ctx, store).await?;
+    let mut out = vec![];
+    // worlds made on another computer. One that was here before (it has a sync state) was deleted here on purpose.
+    // With several instances of the same name nobody knows which one it belongs to – that is for the Saves view.
+    let slug = inst_slug(&store.get_instance(inst)?);
+    if store.list_instances().iter().filter(|i| inst_slug(i) == slug).count() == 1 {
+        for (key, w) in &remote.worlds {
+            let Some((sl, name)) = key.split_once('/') else { continue };
+            if sl == slug && !taken.contains(key) && !st.worlds.contains_key(key) && w.bad.is_empty() && w.files.contains_key("level.dat") {
+                out.push(InstWorld { key: key.clone(), name: name.into(), state: St::RemoteOnly, local_bytes: 0, push_bytes: 0, pull_bytes: w.size(), local_mtime: 0, meta: Value::Null });
+            }
+        }
+    }
+    for l in locals {
+        ctx.check()?;
+        let (dir, mut cache, cancel) = (l.dir.clone(), std::mem::take(&mut st.cache), ctx.cancel.clone());
+        let (res, cache) = tokio::task::spawn_blocking(move || {
+            let r = scan_world(&dir, &mut cache, false, &cancel);
+            (r, cache)
+        })
+        .await?;
+        st.cache = cache;
+        let files = res?;
+        let lmap = shas(&files);
+        let rw = remote.worlds.get(&l.key);
+        let rmap = rw.map(|w| w.shas());
+        let Some(state) = classify(Some(&lmap), rmap.as_ref(), st.worlds.get(&l.key).map(|w| &w.base)) else { continue };
+        let empty = BTreeMap::new();
+        let bytes = |v: Value| v["bytes"].as_u64().unwrap_or(0);
+        let meta = match (state, rw) {
+            (St::Conflict, Some(w)) => read_meta(ctx, &remote.gh, w).await.unwrap_or(Value::Null),
+            _ => Value::Null,
+        };
+        out.push(InstWorld {
+            state,
+            local_bytes: files.values().map(|f| f.len).sum(),
+            push_bytes: bytes(diff_stats(&lmap, |k| files.get(k).map(|f| f.len).unwrap_or(0), rmap.as_ref())),
+            pull_bytes: bytes(diff_stats(rmap.as_ref().unwrap_or(&empty), |k| rw.and_then(|w| w.files.get(k)).map(|f| f.1).unwrap_or(0), Some(&lmap))),
+            local_mtime: newest_mtime(&l.dir).unwrap_or(0),
+            meta,
+            key: l.key,
+            name: l.name,
+        });
+    }
+    let _ = save_state(ctx, &st);
+    Ok(out)
+}
+
+/// Cloud key of every world of an instance that has already been uploaded or downloaded.
+pub fn synced_keys(ctx: &Ctx, inst: &str) -> HashMap<String, String> {
+    load_state(ctx).worlds.iter().filter(|(_, w)| w.inst_id == inst).map(|(k, w)| (w.name.clone(), k.clone())).collect()
+}
+
+/// Earlier versions of a world, newest first (every upload is a commit).
+pub async fn history(ctx: &Ctx, store: &Store, key: &str) -> Result<Vec<Value>> {
+    if !key.split('/').all(safe_rel) {
+        return Err(Error::msg("Invalid world key."));
+    }
+    let (gh, info) = open_repo(ctx, store).await?;
+    let list = gh.commits(ctx, &info.branch, &format!("saves/{key}/{META}"), 50).await?;
+    Ok(list
+        .iter()
+        .filter_map(|c| {
+            let msg = c["commit"]["message"].as_str().unwrap_or("");
+            let device = msg.lines().find_map(|l| l.strip_prefix("Device: ")).map(|d| d.rsplit_once(" (").map(|x| x.0).unwrap_or(d)).unwrap_or("");
+            let date = chrono::DateTime::parse_from_rfc3339(c["commit"]["committer"]["date"].as_str()?).ok()?.timestamp_millis();
+            Some(json!({"commit": c["sha"].as_str()?, "date": date, "device": device}))
+        })
+        .collect())
 }
 
 #[derive(Debug, PartialEq, Clone, Copy, Serialize)]
@@ -647,6 +749,8 @@ pub struct PullReq {
     pub copy: bool,
     pub confirm_overwrite: bool,
     pub allow_version_mismatch: bool,
+    /// An earlier version of the world (commit from `history`).
+    pub at: Option<String>,
 }
 
 #[derive(Serialize, Debug, Default)]
@@ -687,7 +791,11 @@ pub async fn pull(ctx: &Ctx, store: &Store, req: &PullReq) -> Result<PullResult>
     ensure_device_id(&mut st);
     ctx.report(0.02, "Connecting to GitHub…");
     let remote = fetch_remote(ctx, store).await?;
-    let rw = remote.worlds.get(&req.key).ok_or_else(|| Error::msg("This world is not in the repository."))?;
+    let older = match &req.at {
+        Some(c) => Some(read_worlds(ctx, &remote.gh, &remote.gh.commit_tree(ctx, c).await?).await?),
+        None => None,
+    };
+    let rw = older.as_ref().unwrap_or(&remote.worlds).get(&req.key).ok_or_else(|| Error::msg("This world is not in the repository."))?;
     if !rw.bad.is_empty() {
         return Err(Error::msg(format!("This world in the repository contains files with unsafe names ({}) – not downloading it.", rw.bad[0])));
     }
@@ -752,6 +860,11 @@ pub async fn pull(ctx: &Ctx, store: &Store, req: &PullReq) -> Result<PullResult>
         if local_changed && !req.confirm_overwrite {
             return Err(Error::msg("LOCAL_CHANGES: The local world has changes that are not in the cloud. Downloading will replace them (a backup is kept) – confirm this explicitly."));
         }
+    }
+    // replaced on request: the whole world is copied first, so it can be restored from the Worlds tab
+    if !req.copy && req.confirm_overwrite && dir.join("level.dat").is_file() && lmap != rmap {
+        let (c, i, w) = (ctx.sub(0.03, 0.05), inst.id.clone(), target_name.clone());
+        tokio::task::spawn_blocking(move || crate::worlds::backup(&c, &i, &w, "Before downloading from the cloud", false)).await??;
     }
     let local_for_diff: BTreeMap<String, LFile> = if req.copy { BTreeMap::new() } else { local.clone() };
 
@@ -853,7 +966,9 @@ pub async fn pull(ctx: &Ctx, store: &Store, req: &PullReq) -> Result<PullResult>
         for k in local.values().map(|f| f.path.to_string_lossy().to_string()).chain(update.iter().map(|r| dir.join(r).to_string_lossy().to_string())) {
             st.cache.remove(&k);
         }
-        st.worlds.insert(req.key.clone(), WorldState { base: rmap, commit: remote.commit.clone(), synced: chrono::Utc::now().timestamp_millis(), inst_id: inst.id.clone(), name: target_name.clone() });
+        // after going back in time the cloud still has the newest version: this computer now has "unsent changes"
+        let base = if older.is_some() { remote.worlds.get(&req.key).map(|w| w.shas()).unwrap_or_default() } else { rmap };
+        st.worlds.insert(req.key.clone(), WorldState { base, commit: remote.commit.clone(), synced: chrono::Utc::now().timestamp_millis(), inst_id: inst.id.clone(), name: target_name.clone() });
     }
     save_state(ctx, &st)?;
     ctx.report(1.0, "Done");

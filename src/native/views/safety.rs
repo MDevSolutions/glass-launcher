@@ -42,6 +42,7 @@ pub fn inst_menu(app: &mut GlassApp, ctx: &egui::Context, menu: egui::Id, anchor
         ("sliders", "Instance settings".into(), false),
         ("gem", "Appearance and group…".into(), false),
         ("copy", "Duplicate…".into(), false),
+        ("refresh", "Change Minecraft or loader version…".into(), false),
         ("folder", "Open game folder".into(), false),
         ("wrench", "Verify and repair files".into(), false),
         ("history", "Snapshots and rollback".into(), false),
@@ -49,7 +50,7 @@ pub fn inst_menu(app: &mut GlassApp, ctx: &egui::Context, menu: egui::Id, anchor
         ("trash", "Delete instance".into(), true),
     ];
     if cfg!(windows) {
-        items.insert(7, ("external", "Create desktop shortcut".into(), false));
+        items.insert(8, ("external", "Create desktop shortcut".into(), false));
     }
     let Some(i) = popup_menu(ctx, menu, anchor, &items) else { return };
     let tab = |app: &mut GlassApp, t: &str| {
@@ -63,7 +64,11 @@ pub fn inst_menu(app: &mut GlassApp, ctx: &egui::Context, menu: egui::Id, anchor
         "wrench" => app.sh.call(&format!("sf_repair:{id}"), "instance:repair", json!({"id": id})),
         "external" => app.sh.call("sf_shortcut", "shortcut:create", json!({"id": id})),
         "trash" => app.views.confirm_delete = Some(id.to_string()),
-        _ => app.views.pending_menu = Some((i, id.to_string())),
+        "refresh" => super::modals::open_change(app, id),
+        // numbers used by the dialogs: 1 look, 2 duplicate, 6 export
+        "gem" => app.views.pending_menu = Some((1, id.to_string())),
+        "copy" => app.views.pending_menu = Some((2, id.to_string())),
+        _ => app.views.pending_menu = Some((6, id.to_string())),
     }
 }
 

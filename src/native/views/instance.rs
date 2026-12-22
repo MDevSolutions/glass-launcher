@@ -170,6 +170,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui, id: &str) {
         "settings" => settings(app, ui, &inst),
         "snapshots" => snapshots(app, ui, &inst),
         "screens" => screens(app, ui, &inst),
+        "worlds" => super::worlds::show(app, ui, &inst),
         k => content(app, ui, &inst, k),
     }
     confirm(app, ui.ctx());
@@ -218,10 +219,7 @@ fn head(app: &mut GlassApp, ui: &mut Ui, inst: &Value) {
             app.sh.call("noop", "instance:stop", Value::Null);
         }
     } else if btn("Play").icon("play").primary().big().enabled(!busy).show(&mut ch).clicked() {
-        app.sh.launching = Some(id.clone());
-        app.views.game_ready = false;
-        app.sh.goto = Some(View::Game);
-        app.sh.call("play", "instance:play", json!({"id": id}));
+        super::play(app, json!({"id": id}));
     }
     super::safety::inst_menu(app, ui.ctx(), ui.id().with("inst_more"), more.rect, &id);
 }
@@ -230,7 +228,7 @@ fn tabs(app: &mut GlassApp, ui: &mut Ui, inst: &Value) {
     let id = s(inst, "id");
     let rows = app.views.inst.mods.get(id).cloned().unwrap_or_default();
     let cnt = |k: &str| rows.iter().filter(|r| s(r, "kind") == k).count();
-    let tabs = [("mod", "Mods", cnt("mod")), ("shader", "Shaders", cnt("shader")), ("resourcepack", "Resource packs", cnt("resourcepack")), ("screens", "Screenshots", 0), ("snapshots", "Snapshots", 0), ("settings", "Settings", 0)];
+    let tabs = [("mod", "Mods", cnt("mod")), ("shader", "Shaders", cnt("shader")), ("resourcepack", "Resource packs", cnt("resourcepack")), ("worlds", "Worlds", 0), ("screens", "Screenshots", 0), ("snapshots", "Snapshots", 0), ("settings", "Settings", 0)];
     // `.tabs`: padding 6, gap 6; `.tab`: padding 10 20, h41, radius 7; counter badge `i`
     let mut widths = vec![];
     for (_, label, c) in &tabs {
@@ -242,7 +240,12 @@ fn tabs(app: &mut GlassApp, ui: &mut Ui, inst: &Value) {
         }
         widths.push(w);
     }
-    let total = widths.iter().sum::<f32>() + 6.0 * (tabs.len() as f32 - 1.0) + 12.0;
+    let mut total = widths.iter().sum::<f32>() + 6.0 * (tabs.len() as f32 - 1.0) + 12.0;
+    // a narrow window: less air inside the tabs instead of running off the edge
+    let squeeze = ((total - ui.available_width()) / tabs.len() as f32).clamp(0.0, 26.0);
+    widths.iter_mut().for_each(|w| *w -= squeeze);
+    total -= squeeze * tabs.len() as f32;
+    let pad = 20.0 - squeeze / 2.0;
     let (bar, _) = ui.allocate_exact_size(vec2(total, 53.0), Sense::hover());
     sink(ui.painter(), bar, 9.0, rgba(10, 12, 28, 0.5));
     let mut x = bar.left() + 6.0;
@@ -257,10 +260,10 @@ fn tabs(app: &mut GlassApp, ui: &mut Ui, inst: &Value) {
         let col = if on || resp.hovered() { Color32::WHITE } else { MUTED };
         let g = ui.painter().layout_no_wrap(crate::native::i18n::tr(label).into_owned(), bold(14.0), col);
         let gw = g.size().x;
-        ui.painter().galley(pos2(r.left() + 20.0, r.center().y - g.size().y / 2.0), g, col);
+        ui.painter().galley(pos2(r.left() + pad, r.center().y - g.size().y / 2.0), g, col);
         if *c > 0 {
             let bg = ui.painter().layout_no_wrap(c.to_string(), bold(11.5), TEXT);
-            let br = Rect::from_min_size(pos2(r.left() + 20.0 + gw + 8.0, r.center().y - 9.6), vec2(bg.size().x + 16.0, 19.2));
+            let br = Rect::from_min_size(pos2(r.left() + pad + gw + 8.0, r.center().y - 9.6), vec2(bg.size().x + 16.0, 19.2));
             ui.painter().rect_filled(br, 10u8, if on { rgba(154, 123, 255, 0.3) } else { white(0.09) });
             ui.painter().galley(pos2(br.left() + 8.0, br.center().y - bg.size().y / 2.0), bg, TEXT);
         }

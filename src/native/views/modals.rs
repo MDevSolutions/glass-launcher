@@ -25,6 +25,8 @@ pub struct ModalState {
 pub struct Create {
     pub name: String,
     pub touched: bool,
+    /// Changing the version of this instance instead of creating a new one.
+    pub target: String,
     pub mc: String,
     pub snap: bool,
     pub loader: String,
@@ -93,6 +95,15 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
             app.sh.toast(v["error"].as_str().unwrap_or("Error").to_string(), "error");
         }
     }
+}
+
+/// The version picker for an existing instance.
+pub fn open_change(app: &mut GlassApp, id: &str) {
+    let Some(i) = app.sh.instances.iter().find(|i| s(i, "id") == id).cloned() else { return };
+    let l = &i["loader"];
+    app.views.modals.create = Some(Create { target: id.into(), name: s(&i, "name").into(), touched: true, mc: s(&i, "mcVersion").into(), loader: s(l, "type").into(), lver: s(l, "version").into(), ..Default::default() });
+    app.views.modals.mc_error = false;
+    ask_mc_list(app);
 }
 
 /// Loads the list of Minecraft versions once.
@@ -200,9 +211,9 @@ fn create(app: &mut GlassApp, ctx: &egui::Context) {
         let top = ui.cursor().top();
         let left = ui.cursor().left();
         {
-            let g = ui.painter().layout_no_wrap(super::super::i18n::tr("New instance").into_owned(), heading(26.0), TEXT);
+            let g = ui.painter().layout_no_wrap(super::super::i18n::tr(if c.target.is_empty() { "New instance" } else { "Change version" }).into_owned(), heading(26.0), TEXT);
             ui.painter().galley(pos2(left, top + (29.9 - g.size().y) / 2.0), g, TEXT);
-            let hint = "An empty instance with the Minecraft version you choose and an optional loader. You can add mods later with one click.";
+            let hint = if c.target.is_empty() { "An empty instance with the Minecraft version you choose and an optional loader. You can add mods later with one click." } else { "First the launcher checks which mods support the version you choose. Nothing changes until you confirm the list." };
             let mut job = egui::text::LayoutJob::single_section(super::super::i18n::tr(hint).into_owned(), egui::TextFormat { font_id: body(13.0), color: MUTED, line_height: Some(19.5), ..Default::default() });
             job.wrap.max_width = head - 58.0 + 4.0;
             let g = ui.painter().layout_job(job);
@@ -320,15 +331,21 @@ fn create(app: &mut GlassApp, ctx: &egui::Context) {
             let ln = LOADERS.iter().find(|l| l.0 == c.loader).map(|l| l.1).unwrap_or("");
             c.name = format!("Minecraft {} {}", c.mc, if c.loader.is_empty() { "" } else { ln }).trim().to_string();
         }
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            clbl(ui, "3. Instance name");
-            if field(ui, &mut c.name, "Instance name", 0.0).changed() {
-                c.touched = true;
-            }
-        });
+        if c.target.is_empty() {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                clbl(ui, "3. Instance name");
+                if field(ui, &mut c.name, "Instance name", 0.0).changed() {
+                    c.touched = true;
+                }
+            });
+        }
         modal_foot_h(ui, 53.3, |ui| {
-            if btn("Create instance").icon("plus").primary().big().enabled(!c.name.trim().is_empty() && !c.mc.is_empty()).show(ui).clicked() {
+            if !c.target.is_empty() {
+                if btn("Check mods").icon("search").primary().big().enabled(!c.mc.is_empty() && (c.loader.is_empty() || !c.lver.is_empty())).show(ui).clicked() {
+                    submit = Some(json!({"mc": c.mc, "loader": if c.loader.is_empty() { Value::Null } else { json!({"type": c.loader, "version": c.lver}) }}));
+                }
+            } else if btn("Create instance").icon("plus").primary().big().enabled(!c.name.trim().is_empty() && !c.mc.is_empty()).show(ui).clicked() {
                 submit = Some(json!({"name": c.name.trim(), "mc": c.mc, "loader": if c.loader.is_empty() { Value::Null } else { json!({"type": c.loader, "version": c.lver}) }}));
             }
             if btn("Cancel").ghost().show(ui).clicked() {
@@ -341,7 +358,9 @@ fn create(app: &mut GlassApp, ctx: &egui::Context) {
             ask_loaders(app, &mc);
         }
     }
-    if let Some(arg) = submit {
+    if let Some(arg) = submit.clone().filter(|_| !c.target.is_empty()) {
+        super::version::ask(app, &c.target, arg);
+    } else if let Some(arg) = submit {
         app.sh.call("mod_create", "instance:create", arg);
         app.sh.goto = Some(View::Library);
     } else if !(closed || close) {

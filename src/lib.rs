@@ -21,6 +21,7 @@ mod app_more;
 #[cfg(feature = "pocket")]
 pub mod browser;
 pub mod auth;
+pub mod autocloud;
 pub mod installer;
 pub mod java;
 pub mod launch;
@@ -32,6 +33,7 @@ pub mod meta;
 pub mod modrinth;
 pub mod mods;
 pub mod providers;
+pub mod retarget;
 pub mod modpack;
 pub mod mojang;
 pub mod proc;

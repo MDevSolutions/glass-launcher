@@ -380,10 +380,7 @@ fn tile(app: &mut GlassApp, ui: &mut Ui, rect: Rect, inst: &Value) {
             app.sh.call("noop", "instance:stop", Value::Null);
         }
     } else if btn("Play").icon("play").primary().enabled(!busy).min_width(pr.width()).show(&mut ch).clicked() {
-        app.sh.launching = Some(id.clone());
-        app.views.game_ready = false;
-        app.sh.goto = Some(View::Game);
-        app.sh.call("play", "instance:play", json!({"id": id}));
+        super::play(app, json!({"id": id}));
     }
     if resp.clicked() && !ch.rect_contains_pointer(pr) && !ui.rect_contains_pointer(more) {
         app.sh.goto = Some(View::Instance(id));
