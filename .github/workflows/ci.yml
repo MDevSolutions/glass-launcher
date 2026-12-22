@@ -25,7 +25,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Test
-        run: cargo test --locked
+        # failed tests are also written as annotations, so the reason is visible on the page of the run
+        run: |
+          set -o pipefail
+          cargo test --locked --no-fail-fast 2>&1 | tee test.log || {
+            grep -E -A3 "panicked at|^error(\[|:)" test.log | grep -v '^--' | head -40 | while IFS= read -r l; do echo "::error::${l//%/%25}"; done
+            exit 1
+          }
         env:
           NO_PROXY: 127.0.0.1,localhost
 
