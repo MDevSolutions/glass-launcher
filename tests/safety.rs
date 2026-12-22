@@ -136,6 +136,8 @@ fn world_list_copy_and_restore() {
     let l = worlds::list(&ctx, "one");
     assert_eq!((l[0].name.as_str(), l[0].mode.as_str(), l[0].version.as_str(), l[0].last_played), ("My Home", "creative", "1.21", 1_700_000_000_000));
 
+    // a change in the same millisecond as the copy counts as newer, so the world has to be older than the copy
+    std::thread::sleep(std::time::Duration::from_millis(30));
     assert_eq!(worlds::backup_all(&ctx, "one", "Before pack update").unwrap(), 1);
     // nothing changed since: no second copy
     std::thread::sleep(std::time::Duration::from_millis(30));
