@@ -88,6 +88,7 @@ jobs:
 
   # Linux and macOS: one executable per platform. The self-updater downloads the raw file (named exactly like the asset in
   # src/selfupdate.rs::asset_name); the .tar.gz next to it only exists so that a browser download keeps the executable bit.
+  # Each Mac program is built on its own kind of machine. When GitHub has none free, retry.yml runs the job again.
   build-unix:
     needs: check
     if: needs.check.outputs.skip == 'false'
@@ -97,7 +98,7 @@ jobs:
         include:
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, asset: GlassLauncher-linux-x86_64, name: linux }
           - { os: macos-latest, target: aarch64-apple-darwin, asset: GlassLauncher-macos-arm64, name: macos-arm64 }
-          - { os: macos-latest, target: x86_64-apple-darwin, asset: GlassLauncher-macos-x86_64, name: macos-x86_64 }
+          - { os: macos-15-intel, target: x86_64-apple-darwin, asset: GlassLauncher-macos-x86_64, name: macos-x86_64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -157,6 +158,13 @@ jobs:
         run: |
           set -euo pipefail
           ls -la artifacts
+          # A repeated run (see retry.yml) finds the release already there and only adds the files that were missing.
+          if HAVE="$(gh release view "v$VERSION" --json assets --jq '.assets[].name')"; then
+            for f in artifacts/*; do
+              grep -qxF "$(basename "$f")" <<< "$HAVE" || gh release upload "v$VERSION" "$f"
+            done
+            exit 0
+          fi
           # the list of changes = the body of the released commit's message
           CHANGES="$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq .commit.message | tail -n +2)"
           NL=$'\n\n'
