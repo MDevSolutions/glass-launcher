@@ -55,11 +55,22 @@ jobs:
           NO_PROXY: 127.0.0.1,localhost
       - run: cargo build --release --locked ${{ matrix.args }}
 
+  # The arm64 machines (macos-latest) are often out of capacity: GitHub drops the job after 15 minutes and the run turns red.
+  # The Intel machines are a separate pool and build the arm64 program just as well (the Xcode SDK covers both).
   macos-build:
     name: Build (macOS arm64)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
+    env:
+      TARGET: aarch64-apple-darwin
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked
+      - run: cargo build --release --locked --target "$TARGET"
+      - name: The program is a signed arm64 binary
+        run: |
+          BIN="target/$TARGET/release/GlassLauncher"
+          test "$(lipo -archs "$BIN")" = arm64
+          codesign --verify --verbose "$BIN"
