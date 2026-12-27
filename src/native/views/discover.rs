@@ -1,4 +1,4 @@
-//! Discover: search CurseForge / Modrinth, pick a version, install a modpack or add content to an instance.
+//! Discover: search CurseForge / Modrinth / the player's GitHub repositories, pick a version, install a modpack or add content to an instance.
 use egui::Color32;
 use egui::{pos2, vec2, Rect, Sense, Ui};
 use serde_json::{json, Value};
@@ -62,6 +62,9 @@ pub fn open_for(app: &mut GlassApp, inst: &Value, kind: &str) {
     init(app);
     let d = &mut app.views.disc;
     d.kind = kind.to_string();
+    if d.source == "github" {
+        d.source = "modrinth".into(); // repositories only have modpacks
+    }
     d.target = s(inst, "id").to_string();
     d.mc = s(inst, "mcVersion").to_string();
     d.loader = inst.get("loader").filter(|l| l.is_object()).map(|l| s(l, "type").to_string()).unwrap_or_default();
@@ -70,6 +73,20 @@ pub fn open_for(app: &mut GlassApp, inst: &Value, kind: &str) {
     d.have.clear();
     load_have(app);
     app.sh.goto = Some(View::Discover);
+}
+
+/// The list of repositories changed: look again.
+pub fn repos_changed(app: &mut GlassApp) {
+    let d = &mut app.views.disc;
+    if d.source == "github" {
+        d.key.clear();
+        d.error.clear();
+        d.results.clear();
+    }
+}
+
+fn no_repos(app: &GlassApp) -> bool {
+    app.sh.config["packRepos"].as_array().map(|a| a.is_empty()).unwrap_or(true)
 }
 
 fn load_have(app: &mut GlassApp) {
@@ -128,6 +145,8 @@ fn cmp_versions(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 fn search(app: &mut GlassApp, reset: bool) {
+    // a pasted link works from every source
+    let no = no_repos(app) && !app.views.disc.query.contains("://");
     let d = &mut app.views.disc;
     d.req += 1;
     d.key = cur_key(d);
@@ -136,6 +155,10 @@ fn search(app: &mut GlassApp, reset: bool) {
         d.total = 0;
     }
     d.error.clear();
+    if d.source == "github" && no {
+        d.loading = false;
+        return;
+    }
     if d.source == "curseforge" && s(&app.sh.config, "curseforgeApiKey").is_empty() && !d.query.contains("modrinth.com") {
         d.loading = false;
         return;
@@ -297,7 +320,7 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
             open_for(app, &i, "mod");
         }
     }
-    page_head(ui, "Discover", "Ready-made modpacks, mods, shaders and resource packs from CurseForge and Modrinth.", |_| {});
+    page_head(ui, "Discover", "Ready-made modpacks, mods, shaders and resource packs from CurseForge, Modrinth and GitHub repositories.", |_| {});
     let mut changed = false;
     target_bar(app, ui);
     {
@@ -305,10 +328,23 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
         let (row, _) = ui.allocate_exact_size(vec2(w, 49.0), Sense::hover());
         let mut l = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let kinds: Vec<(&str, String)> = KINDS.iter().map(|(k, l)| (*k, l.to_string())).collect();
-        changed |= segmented(&mut l, &kinds, &mut app.views.disc.kind, false);
+        let d = &mut app.views.disc;
+        if segmented(&mut l, &kinds, &mut d.kind, false) {
+            changed = true;
+            // repositories only have modpacks
+            if d.source == "github" && d.kind != "modpack" {
+                d.source = "modrinth".into();
+            }
+        }
         let mut r = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        let src = vec![("curseforge", "CurseForge".to_string()), ("modrinth", "Modrinth".to_string())];
-        changed |= segmented(&mut r, &src, &mut app.views.disc.source, false);
+        let src = vec![("curseforge", "CurseForge".to_string()), ("modrinth", "Modrinth".to_string()), ("github", "GitHub".to_string())];
+        let d = &mut app.views.disc;
+        if segmented(&mut r, &src, &mut d.source, false) {
+            changed = true;
+            if d.source == "github" {
+                d.kind = "modpack".into();
+            }
+        }
     }
     ui.add_space(14.0 - ui.spacing().item_spacing.y);
     let mut enter = false;
@@ -368,6 +404,21 @@ pub fn show(app: &mut GlassApp, ui: &mut Ui) {
     }
     // results
     let d_error = app.views.disc.error.clone();
+    if app.views.disc.source == "github" && no_repos(app) {
+        panel(ui, 30.0, |ui| {
+            ui.vertical_centered(|ui| {
+                h2(ui, "No repositories yet", 18.0);
+                text(ui, "Add a GitHub repository with modpacks and its packs will appear here.", 13.5, MUTED);
+                ui.add_space(6.0);
+                if btn("Add a repository").icon("plus").primary().show(ui).clicked() {
+                    app.views.settings_tab = "sources".into();
+                    app.sh.goto = Some(View::Settings);
+                }
+            });
+        });
+        detail(app, ui.ctx());
+        return;
+    }
     if app.views.disc.source == "curseforge" && s(&app.sh.config, "curseforgeApiKey").is_empty() {
         let mut to_mr = false;
         let mut to_set = false;
@@ -507,7 +558,13 @@ fn grid(app: &mut GlassApp, ui: &mut Ui) {
         // chips
         let mut cx = tx;
         let cy = rect.bottom() - 17.0 - 26.0;
-        let labels = [format!("{} downloads", compact(n(c, "downloads"), pl)), if s(c, "source") == "modrinth" { "Modrinth".to_string() } else { "CurseForge".to_string() }];
+        let labels = if s(c, "source") == "github" {
+            // which repository it is from, cut to fit the card
+            let repo = s(c, "id").split('#').next().unwrap_or("");
+            vec![if repo.chars().count() > 29 { repo.chars().take(28).collect::<String>() + "…" } else { repo.to_string() }]
+        } else {
+            vec![format!("{} downloads", compact(n(c, "downloads"), pl)), source_label(s(c, "source")).to_string()]
+        };
         for l in &labels {
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(cx, cy), vec2(tw, 26.0))));
             let r = chip(&mut cui, l, ChipKind::Plain);
@@ -576,8 +633,10 @@ fn detail(app: &mut GlassApp, ctx: &egui::Context) {
             if !s(&card, "author").is_empty() {
                 text(&mut c, format!("by {}", s(&card, "author")), 14.0, MUTED);
             }
-            chip(&mut c, &format!("{} downloads", compact(n(&card, "downloads"), pl)), ChipKind::Plain);
-            chip(&mut c, if s(&card, "source") == "modrinth" { "Modrinth" } else { "CurseForge" }, ChipKind::Accent);
+            if s(&card, "source") != "github" {
+                chip(&mut c, &format!("{} downloads", compact(n(&card, "downloads"), pl)), ChipKind::Plain);
+            }
+            chip(&mut c, source_label(s(&card, "source")), ChipKind::Accent);
             if !s(&card, "url").is_empty() {
                 let g = c.painter().layout_no_wrap(super::super::i18n::tr("Open page").into_owned(), bold(14.0), DIAMOND);
                 let (lr, resp) = c.allocate_exact_size(g.size(), Sense::click());

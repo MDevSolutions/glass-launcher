@@ -52,9 +52,18 @@ pub fn rel_time(ts: i64) -> String {
         _ => format!("Played {}", chrono::DateTime::from_timestamp_millis(ts).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default()),
     }
 }
+/// Name of a content source (cards in Discover).
+pub fn source_label(o: &str) -> &'static str {
+    match o {
+        "modrinth" => "Modrinth",
+        "github" => "GitHub",
+        _ => "CurseForge",
+    }
+}
 pub fn origin_label(o: &str) -> &'static str {
     match o {
         "modrinth" => "Modrinth",
+        "github" => "GitHub",
         "custom" => "Custom instance",
         _ => "CurseForge",
     }

@@ -261,6 +261,7 @@ pub fn restore_blocking(ctx: &Ctx, inst: &str, id: &str) -> Result<()> {
             cur.pack_version = old.pack_version;
             cur.cf = old.cf;
             cur.mr = old.mr;
+            cur.gh = old.gh;
             let _ = crate::store::write_json_atomic(&idir.join("instance.json"), &cur);
         }
     }

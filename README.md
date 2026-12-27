@@ -60,6 +60,7 @@ Good to know:
 </table>
 
 - **Search CurseForge and Modrinth** for modpacks, mods, shaders and resource packs, filter them by Minecraft version and loader, or paste a link to a project.
+- **Modpacks from GitHub:** add any public repository in *Settings → Pack sources* and its packs appear in Discover, with updates. [How to make your own](docs/pack-repositories.md).
 - **Your own instances** with any Minecraft version: Vanilla, Fabric, Quilt, Forge or NeoForge.
 - **Mods come with what they need:** dependencies are added by themselves, and what you already have is marked. Your own `.jar` and `.zip` files can be dropped on the window.
 - **Updates** for single mods and whole packs. For a pack you first see which mods will be added, changed or removed. A snapshot is taken before every update, so you can go back; before a pack update the worlds are copied too.

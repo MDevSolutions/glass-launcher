@@ -57,6 +57,7 @@ fn pats() -> &'static Vec<(Regex, fn(&regex::Captures) -> String)> {
             };
         }
         p!(r"^(\d+) instances? ready to play\.$", |c| format!("{} {} gotowe do gry.", n(c, 1), pl(n(c, 1), "instancja", "instancje", "instancji")));
+        p!(r"^(\d+) modpacks?$", |c| format!("{} {}", n(c, 1), pl(n(c, 1), "paczka", "paczki", "paczek")));
         p!(r"^Played (\d+) days ago$", |c| format!("Grano {} {} temu", n(c, 1), if n(c, 1) == 1 { "dzień" } else { "dni" }));
         p!(r"^Played (\d{4}-\d\d-\d\d)$", |c| format!("Grano {}", g(c, 1)));
         p!(r"^(.*) · (\d+)h (\d+)m played in total$", |c| format!("{} · łącznie {} h {} min gry", g(c, 1), g(c, 2), g(c, 3)));
@@ -264,6 +265,31 @@ pub fn tr(s: &str) -> Cow<'_, str> {
 
 /// Strings that exist only in the native interface.
 const EXTRA: &[(&str, &str)] = &[
+    ("GitHub repositories", "Repozytoria GitHub"),
+    ("Needed for browsing CurseForge and for packs from GitHub whose mods come from CurseForge. The key is free and is stored only in the launcher folder.", "Potrzebny do przeglądania CurseForge i do paczek z GitHuba, których mody pochodzą z CurseForge. Klucz jest darmowy i zapisuje się wyłącznie w folderze launchera."),
+    ("Add a public repository with modpacks – yours or a friend’s. Its packs appear in Discover under GitHub. Packs can contain any mods, so add only repositories of people you trust.", "Dodaj publiczne repozytorium z paczkami modów – swoje albo znajomego. Paczki pojawią się w Odkrywaj, w źródle GitHub. Paczka może zawierać dowolne mody, więc dodawaj tylko repozytoria osób, którym ufasz."),
+    ("owner/name or a GitHub address", "właściciel/nazwa albo adres z GitHuba"),
+    ("Remove from the list", "Usuń z listy"),
+    ("Not available", "Niedostępne"),
+    ("Checking…", "Sprawdzanie…"),
+    ("How to make your own repository", "Jak przygotować własne repozytorium"),
+    ("Repository added. Its packs are in Discover.", "Dodano repozytorium. Jego paczki są w Odkrywaj."),
+    ("Ready-made modpacks, mods, shaders and resource packs from CurseForge, Modrinth and GitHub repositories.", "Gotowe paczki modów, mody, shadery i paczki zasobów z CurseForge, Modrinth i repozytoriów GitHub."),
+    ("No repositories yet", "Brak repozytoriów"),
+    ("Add a GitHub repository with modpacks and its packs will appear here.", "Dodaj repozytorium GitHub z paczkami modów, a jego paczki pojawią się tutaj."),
+    ("Add a repository", "Dodaj repozytorium"),
+    ("Enter a repository as owner/name or paste its GitHub address.", "Podaj repozytorium jako właściciel/nazwa albo wklej jego adres z GitHuba."),
+    ("This repository is already on the list.", "To repozytorium jest już na liście."),
+    ("The list of repositories is full. Remove one first.", "Lista repozytoriów jest pełna. Najpierw usuń któreś."),
+    ("This repository was not found. Check the name; private repositories are not supported.", "Nie znaleziono tego repozytorium. Sprawdź nazwę; prywatne repozytoria nie są obsługiwane."),
+    ("GitHub is limiting requests from your network. Try again in an hour.", "GitHub ogranicza zapytania z Twojej sieci. Spróbuj ponownie za godzinę."),
+    ("There are no modpacks in this repository: it has neither a modpacks.json file nor releases with .zip or .mrpack files.", "W tym repozytorium nie ma paczek modów: brakuje pliku modpacks.json i wydań z plikami .zip lub .mrpack."),
+    ("The modpacks.json file in this repository has no list of packs.", "Plik modpacks.json w tym repozytorium nie zawiera listy paczek."),
+    ("This repository uses a newer list format. Update the launcher to use it.", "To repozytorium używa nowszego formatu listy. Zaktualizuj launcher, aby z niego korzystać."),
+    ("This pack is no longer in the repository.", "Tej paczki nie ma już w repozytorium."),
+    ("This version is no longer in the repository.", "Tej wersji nie ma już w repozytorium."),
+    ("The mods of this pack come from CurseForge, which needs a free API key. Add it in Settings → Pack sources.", "Mody z tej paczki pochodzą z CurseForge, który wymaga darmowego klucza API. Dodaj go w Ustawieniach → Źródła paczek."),
+    ("This file is not a CurseForge or Modrinth pack (it has neither manifest.json nor modrinth.index.json).", "Ten plik nie jest paczką CurseForge ani Modrinth (nie ma w nim manifest.json ani modrinth.index.json)."),
     ("Sign in to play on online servers", "Zaloguj się, aby grać na serwerach online"),
     ("Not signed in", "Niezalogowany"),
     ("Signed in", "Zalogowano"),
