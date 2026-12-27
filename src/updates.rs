@@ -12,7 +12,7 @@ use crate::error::{Error, Result};
 use crate::files::Mode;
 use crate::modpack::{self, LockEntry, PackFailure};
 use crate::providers::{self, Ver};
-use crate::store::{CfRef, Instance, LoaderRef, MrRef, Store};
+use crate::store::{CfRef, GhRef, Instance, LoaderRef, MrRef, Store};
 use crate::{linfo, loaders, lwarn, modrinth};
 
 fn key(e: &LockEntry) -> String {
@@ -234,6 +234,10 @@ pub async fn check_pack(ctx: &Ctx, store: &Store, id: &str) -> Result<PackInfo> 
         let mut l = modrinth::versions(ctx, &mr.project_id, None, &[]).await?;
         l.sort_by(|a, b| b.date.cmp(&a.date));
         l
+    } else if let Some(gh) = inst.gh.as_ref().filter(|_| inst.origin == "github") {
+        info.supported = true;
+        info.current_id = gh.version.clone();
+        crate::repo::pack(ctx, &gh.pack).await?.versions
     } else if let Some(cf) = inst.cf.as_ref().filter(|_| inst.origin != "custom") {
         info.supported = true;
         info.current_id = cf.file_id.to_string();
@@ -294,12 +298,18 @@ struct NewPack {
     cf: Option<(u64, u64)>,
     cf_pairs: Vec<(u64, u64)>,
     mr: Option<MrRef>,
+    gh: Option<GhRef>,
 }
 
 async fn fetch_new(ctx: &Ctx, store: &Store, inst: &Instance, version_id: &str, tmp_dir: &Path) -> Result<NewPack> {
     let zip = tmp_dir.join("pack.zip");
     let ex = tmp_dir.join("x");
     tokio::fs::create_dir_all(tmp_dir).await?;
+    if let Some(gh) = inst.gh.as_ref().filter(|_| inst.origin == "github") {
+        let key = store.load_config().curseforge_api_key;
+        let (p, ver, c) = crate::repo::fetch(ctx, &key, &gh.pack, version_id, &zip, &ex).await?;
+        return Ok(NewPack { mc: c.mc, loader: c.loader, lock: c.lock, failures: c.failures, overrides: crate::repo::OVERRIDES.to_vec(), name: ver.name.clone(), cf: None, cf_pairs: vec![], mr: None, gh: Some(crate::repo::reference(&p, &ver)) });
+    }
     if let Some(mr) = inst.mr.as_ref().filter(|_| inst.origin == "modrinth") {
         let ver = modrinth::version(ctx, version_id).await?;
         let url = ver.url.clone().ok_or_else(|| Error::msg("This pack version has no file to download."))?;
@@ -331,7 +341,7 @@ async fn fetch_new(ctx: &Ctx, store: &Store, inst: &Instance, version_id: &str, 
             });
         }
         crate::mods::enrich_modrinth(&ctx.sub(0.3, 0.4), &mut lock).await;
-        Ok(NewPack { mc: plan.mc, loader: plan.loader, lock, failures: vec![], overrides: vec!["overrides", "client-overrides"], name: ver.name.clone(), cf: None, cf_pairs: vec![], mr: Some(MrRef { project_id: mr.project_id.clone(), version_id: ver.id, url: mr.url.clone() }) })
+        Ok(NewPack { mc: plan.mc, loader: plan.loader, lock, failures: vec![], overrides: vec!["overrides", "client-overrides"], name: ver.name.clone(), cf: None, cf_pairs: vec![], mr: Some(MrRef { project_id: mr.project_id.clone(), version_id: ver.id, url: mr.url.clone() }), gh: None })
     } else {
         let cf_ref = inst.cf.as_ref().ok_or_else(|| Error::msg("This instance does not come from a pack."))?;
         let file_id: u64 = version_id.parse().map_err(|_| Error::msg("Invalid version identifier."))?;
@@ -369,7 +379,7 @@ async fn fetch_new(ctx: &Ctx, store: &Store, inst: &Instance, version_id: &str, 
             // unusual folder name – move it to the standard name
             let _ = std::fs::rename(ex.join(&ov_name), ex.join(ov));
         }
-        Ok(NewPack { mc, loader, lock, failures, overrides: vec![ov], name: file.name.clone(), cf: Some((cf_ref.project_id, file.id)), cf_pairs: pairs, mr: None })
+        Ok(NewPack { mc, loader, lock, failures, overrides: vec![ov], name: file.name.clone(), cf: Some((cf_ref.project_id, file.id)), cf_pairs: pairs, mr: None, gh: None })
     }
 }
 
@@ -417,6 +427,7 @@ async fn owned_set(ctx: &Ctx, store: &Store, inst: &Instance, tmp: &Path) -> Opt
         }
     }
     let cur = match (inst.origin.as_str(), &inst.mr, &inst.cf) {
+        ("github", ..) => inst.gh.as_ref()?.version.clone(),
         ("modrinth", Some(m), _) => m.version_id.clone(),
         (_, _, Some(c)) => c.file_id.to_string(),
         _ => return None,
@@ -428,7 +439,7 @@ async fn owned_set(ctx: &Ctx, store: &Store, inst: &Instance, tmp: &Path) -> Opt
     match r {
         Ok(p) => {
             let set: HashSet<String> = p.lock.iter().map(key).collect();
-            save_owned(ctx, &inst.id, &set);
+            write_owned(ctx, &inst.id, &set);
             Some(set)
         }
         Err(e) => {
@@ -438,7 +449,12 @@ async fn owned_set(ctx: &Ctx, store: &Store, inst: &Instance, tmp: &Path) -> Opt
     }
 }
 
-fn save_owned(ctx: &Ctx, id: &str, set: &HashSet<String>) {
+/// Remembers which files came with the pack.
+pub(crate) fn save_owned(ctx: &Ctx, id: &str, lock: &[LockEntry]) {
+    write_owned(ctx, id, &lock.iter().map(key).collect());
+}
+
+fn write_owned(ctx: &Ctx, id: &str, set: &HashSet<String>) {
     let mut v: Vec<&String> = set.iter().collect();
     v.sort();
     if let Ok(b) = serde_json::to_vec(&v) {
@@ -528,7 +544,7 @@ async fn update_inner(ctx: &Ctx, store: &Store, mut inst: Instance, version_id: 
     v.save();
     diff.failures.extend(f2);
     modpack::save_lock(ctx, &id, &lock)?;
-    save_owned(ctx, &id, &np.lock.iter().map(key).collect());
+    save_owned(ctx, &id, &np.lock);
     ctx.report(0.95, "Updating config files…");
     for name in &np.overrides {
         let o = tmp.join("x").join(name);
@@ -547,6 +563,9 @@ async fn update_inner(ctx: &Ctx, store: &Store, mut inst: Instance, version_id: 
     }
     if let Some(m) = np.mr {
         inst.mr = Some(m);
+    }
+    if let Some(g) = np.gh {
+        inst.gh = Some(g);
     }
     store.save_instance(&inst)?;
     diff.applied = true;

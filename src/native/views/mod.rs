@@ -51,6 +51,7 @@ pub struct ViewState {
     pub cf_key: String,
     pub cf_key_loaded: bool,
     pub cf_show: bool,
+    pub repos: settings::Repos,
     pub storage: Option<Value>,
     pub loc: Option<String>,
     pub loc_asked: bool,
@@ -209,6 +210,7 @@ fn dispatch_replies(app: &mut GlassApp) {
                 };
             }
             k if k.starts_with("ms_") => settings::ms_on_reply(app, k, &v),
+            k if k.starts_with("repo_") => settings::repo_on_reply(app, k, &v),
             k if k.starts_with("loc_") => settings::loc_on_reply(app, k, &v),
             k if k.starts_with("pu_") => pack_updates::on_reply(app, k, &v),
             k if k.starts_with("xm_") => extra_modals::on_reply(app, k, &v),

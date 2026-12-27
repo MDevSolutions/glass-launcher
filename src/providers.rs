@@ -96,11 +96,16 @@ pub struct Search<'a> {
     pub mc: Option<&'a str>,
     pub loader: Option<&'a str>,
     pub sort: &'a str,
+    /// GitHub repositories to look in (source "github").
+    pub repos: &'a [String],
 }
 
 pub async fn search(ctx: &Ctx, cf_key: &str, q: &Search<'_>) -> Result<(Vec<Card>, u64)> {
     if q.source == "modrinth" {
         return modrinth::search(ctx, q.kind, q.query, q.offset, q.limit, q.mc, q.loader, q.sort).await;
+    }
+    if q.source == "github" {
+        return crate::repo::search(ctx, q.repos, q).await;
     }
     let cf = CurseForge::new(cf_key);
     let (list, total) = cf.browse(ctx, q.kind, q.query, q.offset, q.limit, q.mc, q.loader, q.sort).await?;
@@ -157,7 +162,9 @@ pub async fn resolve_link(ctx: &Ctx, cf_key: &str, link: &Link) -> Result<Card> 
 
 /// Project versions matched (optionally) to the instance's game version and loader. Newest first.
 pub async fn versions(ctx: &Ctx, cf_key: &str, source: &str, kind: &str, project_id: &str, mc: Option<&str>, loader: Option<&str>) -> Result<Vec<Ver>> {
-    let mut v = if source == "modrinth" {
+    let mut v = if source == "github" {
+        crate::repo::pack(ctx, project_id).await?.versions
+    } else if source == "modrinth" {
         let lf = modrinth::loader_filter(kind, loader);
         modrinth::versions(ctx, project_id, mc, &lf).await?
     } else {

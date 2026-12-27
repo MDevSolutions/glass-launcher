@@ -303,7 +303,7 @@ pub async fn install_pack(ctx: &Ctx, store: &Store, req: PackReq) -> Result<Inst
     let archive = ctx.paths.cache.join(format!("pack-{}-{}.zip", req.source, crate::store::slugify(&req.version_id)));
     // instance name: given by the user or the project title (decided in the source branch)
     let mut created: Option<String> = None;
-    let res = if req.source == "modrinth" { install_modrinth(ctx, store, &req, &tmp_dir, &archive, &mut created).await } else { install_curseforge(ctx, store, &req, &tmp_dir, &archive, &mut created).await };
+    let res = if req.source == "github" { crate::repo::install(ctx, store, &req, &tmp_dir, &archive, &mut created).await } else if req.source == "modrinth" { install_modrinth(ctx, store, &req, &tmp_dir, &archive, &mut created).await } else { install_curseforge(ctx, store, &req, &tmp_dir, &archive, &mut created).await };
     if let Err(e) = &res {
         if let Some(id) = &created {
             if !e.is_cancelled() {

@@ -40,6 +40,7 @@ pub mod hosting;
 pub mod share;
 pub mod providers;
 pub mod skin;
+pub mod repo;
 pub mod retarget;
 pub mod modpack;
 pub mod mojang;

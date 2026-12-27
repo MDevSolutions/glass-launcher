@@ -51,6 +51,8 @@ pub struct Config {
     pub ms_profile: Account,
     /// JVM flags profile: "tuned" (recommended) | "basic".
     pub jvm_profile: String,
+    /// GitHub repositories with modpacks (`owner/name`).
+    pub pack_repos: Vec<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -73,6 +75,7 @@ impl Default for Config {
             nicks: Vec::new(),
             ms_profile: Account { kind: "microsoft".into(), name: String::new(), uuid: None },
             jvm_profile: "tuned".into(),
+            pack_repos: Vec::new(),
             extra: Map::new(),
         }
     }
@@ -101,6 +104,16 @@ pub struct MrRef {
     pub url: Option<String>,
 }
 
+/// A pack from a GitHub repository.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GhRef {
+    /// `owner/name#pack`
+    pub pack: String,
+    pub version: String,
+    pub url: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Instance {
@@ -119,9 +132,11 @@ pub struct Instance {
     pub java_args: String,
     pub warnings: u32,
     pub cf: Option<CfRef>,
-    /// "curseforge" | "modrinth" | "custom" (empty in older instances = curseforge)
+    /// "curseforge" | "modrinth" | "github" | "custom" (empty in older instances = curseforge)
     pub origin: String,
     pub mr: Option<MrRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gh: Option<GhRef>,
     /// Game window resolution (0 = default) and fullscreen.
     pub width: u32,
     pub height: u32,

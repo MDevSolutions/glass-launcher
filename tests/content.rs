@@ -204,7 +204,7 @@ async fn custom_instance_mods_toggle_remove_and_verify() {
     assert!(err.detail().contains("no loader"), "{}", err.detail());
 
     // search + link
-    let (cards, total) = providers::search(&e.ctx, "", &providers::Search { source: "modrinth", kind: "mod", query: "sod", offset: 0, limit: 10, mc: Some("1.20.1"), loader: Some("fabric"), sort: "popular" }).await.unwrap();
+    let (cards, total) = providers::search(&e.ctx, "", &providers::Search { source: "modrinth", kind: "mod", query: "sod", offset: 0, limit: 10, mc: Some("1.20.1"), loader: Some("fabric"), sort: "popular", repos: &[] }).await.unwrap();
     assert_eq!((cards.len(), total), (1, 1));
     assert_eq!(cards[0].name, "Sodium X");
     let l = providers::parse_link("https://modrinth.com/mod/sodium-x/version/abc").unwrap();

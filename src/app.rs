@@ -431,11 +431,17 @@ impl App {
                 }
                 let (mc, loader) = (arg["mc"].as_str().filter(|x| !x.is_empty()), arg["loader"].as_str().filter(|x| !x.is_empty()));
                 let limit = u_of(arg, "limit").clamp(1, 50) as u32;
-                let q = providers::Search { source: &source, kind, query: query.trim(), offset: u_of(arg, "offset") as u32, limit: if limit == 1 { 24 } else { limit }, mc, loader, sort: arg["sort"].as_str().unwrap_or("popular") };
+                let q = providers::Search { source: &source, kind, query: query.trim(), offset: u_of(arg, "offset") as u32, limit: if limit == 1 { 24 } else { limit }, mc, loader, sort: arg["sort"].as_str().unwrap_or("popular"), repos: &cfg.pack_repos };
                 linfo!("Discover: {source}/{kind} \"{}\" (from {}, mc {:?}, loader {:?})", query.chars().take(80).collect::<String>(), q.offset, mc, loader);
                 let (results, total) = providers::search(&ctx, &cfg.curseforge_api_key, &q).await?;
                 linfo!("Results: {} of {total}", results.len());
                 Ok(json!({"type": "results", "results": results, "total": total}))
+            }
+            "repos:list" => Ok(json!(crate::repo::status(&self.quick_ctx(), &self.store.load_config().pack_repos, arg["fresh"].as_bool() == Some(true)).await)),
+            "repos:add" => crate::repo::add(&self.quick_ctx(), &self.store, &s_of(arg, "repo")).await,
+            "repos:remove" => {
+                crate::repo::remove(&self.store, &s_of(arg, "repo"))?;
+                Ok(Value::Null)
             }
             "discover:versions" => {
                 let cfg = self.store.load_config();

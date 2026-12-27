@@ -30,11 +30,11 @@ async fn real_create_add_verify() {
     let inst = modpack::create_instance(&ctx, &store, "Real Test", "1.20.1", Some(("fabric".into(), String::new())), None).await.expect("create");
     println!("instance: {} loader {:?}", inst.id, inst.loader);
 
-    let (cards, total) = providers::search(&ctx, "", &providers::Search { source: "modrinth", kind: "mod", query: "sodium", offset: 0, limit: 5, mc: Some("1.20.1"), loader: Some("fabric"), sort: "popular" }).await.unwrap();
+    let (cards, total) = providers::search(&ctx, "", &providers::Search { source: "modrinth", kind: "mod", query: "sodium", offset: 0, limit: 5, mc: Some("1.20.1"), loader: Some("fabric"), sort: "popular", repos: &[] }).await.unwrap();
     println!("search sodium: {total} results, first {}", cards[0].name);
     let r = mods::add(&ctx, &store, &inst.id, &mods::AddReq { source: "modrinth".into(), kind: "mod".into(), project_id: cards[0].id.clone(), version_id: None }).await.expect("add");
     println!("added {:?}, dependencies {:?}, errors {}", r.added, r.deps, r.failures.len());
-    let (cards, _) = providers::search(&ctx, "", &providers::Search { source: "modrinth", kind: "shader", query: "complementary", offset: 0, limit: 3, mc: Some("1.20.1"), loader: None, sort: "popular" }).await.unwrap();
+    let (cards, _) = providers::search(&ctx, "", &providers::Search { source: "modrinth", kind: "shader", query: "complementary", offset: 0, limit: 3, mc: Some("1.20.1"), loader: None, sort: "popular", repos: &[] }).await.unwrap();
     let r = mods::add(&ctx, &store, &inst.id, &mods::AddReq { source: "modrinth".into(), kind: "shader".into(), project_id: cards[0].id.clone(), version_id: None }).await.expect("add shader");
     println!("shader {:?}", r.added);
     for row in mods::list(&ctx, &inst.id) {
@@ -45,7 +45,7 @@ async fn real_create_add_verify() {
     assert!(out.failures.is_empty());
 
     // Modrinth pack
-    let (packs, _) = providers::search(&ctx, "", &providers::Search { source: "modrinth", kind: "modpack", query: "fabulously optimized", offset: 0, limit: 3, mc: None, loader: None, sort: "popular" }).await.unwrap();
+    let (packs, _) = providers::search(&ctx, "", &providers::Search { source: "modrinth", kind: "modpack", query: "fabulously optimized", offset: 0, limit: 3, mc: None, loader: None, sort: "popular", repos: &[] }).await.unwrap();
     println!("pack: {}", packs[0].name);
     let res = modpack::install_pack(&ctx, &store, modpack::PackReq { source: "modrinth".into(), project_id: packs[0].id.clone(), version_id: String::new(), name: None }).await.expect("mrpack");
     println!("installed {} (mc {}, loader {:?}), errors {}", res.instance.name, res.instance.mc_version, res.instance.loader, res.failures.len());

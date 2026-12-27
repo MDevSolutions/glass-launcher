@@ -105,6 +105,26 @@ fn start_server() -> Server {
     let projects: Vec<Value> = (1..=3).map(|i| json!({"id": i, "name": format!("Mod {i}"), "classId": 6, "links": {"websiteUrl": format!("https://example.invalid/mod{i}")}})).collect();
     let pack_proj = json!({"id": 100, "name": "Test Pack", "slug": "test-pack", "summary": "s", "links": {"websiteUrl": "https://example.invalid/pack"}, "authors": [{"name": "me"}], "downloadCount": 5});
 
+    // a GitHub repository with packs: version 2 drops beta-2.0.jar, so an update has something to remove
+    let manifest2 = json!({"minecraft": {"version": "1.20.1", "recommendedRam": 6144, "modLoaders": [{"id": "fabric-0.15.0", "primary": true}]}, "files": [{"projectID": 1, "fileID": 11}, {"projectID": 3, "fileID": 13}], "overrides": "overrides"});
+    let pack2 = zip_bytes(&[("manifest.json", &serde_json::to_vec(&manifest2).unwrap()), ("overrides/config/pack.txt", b"hello-config-2")]);
+    let ix = json!({"formatVersion": 1, "name": "My packs", "packs": [
+        {"id": "one", "name": "Pack One", "summary": "Tech skyblock", "logo": "one/logo.png", "versions": [
+            {"version": "1.0", "date": "2026-01-01", "minecraft": "1.20.1", "loader": "fabric", "file": "one/pack 1.zip", "sha1": sha1(&pack), "size": pack.len()},
+            {"version": "2.0", "date": "2026-02-01", "minecraft": "1.20.1", "loader": "fabric", "file": "one/pack2.zip", "sha1": sha1(&pack2), "size": pack2.len()},
+            {"version": "bad", "date": "2026-03-01", "file": "../../etc/passwd"},
+            {"version": "bad2", "date": "2026-03-01", "file": "http://insecure.example/x.zip"}]},
+        {"id": "broken", "name": "Damaged", "versions": [{"version": "1", "minecraft": "1.21", "loader": "forge", "file": "one/pack2.zip", "sha1": sha1(b"something else")}]},
+        {"name": "no id"}, {"id": "one", "name": "Repeated"}]});
+    routes.insert("/raw/me/packs/HEAD/modpacks.json".into(), serde_json::to_vec(&ix).unwrap());
+    routes.insert("/raw/me/packs/HEAD/one/pack%201.zip".into(), pack.clone());
+    routes.insert("/raw/me/packs/HEAD/one/pack2.zip".into(), pack2);
+    routes.insert("/raw/me/newer/HEAD/modpacks.json".into(), br#"{"formatVersion": 9, "packs": []}"#.to_vec());
+    routes.insert("/gh/repos/me/rel".into(), br#"{"name": "rel", "description": "From releases"}"#.to_vec());
+    routes.insert("/gh/repos/me/rel/releases".into(), serde_json::to_vec(&json!([{"tag_name": "v2", "published_at": "2026-02-01T00:00:00Z", "assets": [{"name": "p.mrpack", "size": 5, "browser_download_url": "https://github.com/me/rel/releases/download/v2/p.mrpack"}, {"name": "server.zip", "browser_download_url": "https://github.com/x"}]}, {"tag_name": "v1", "published_at": "2026-01-01T00:00:00Z", "assets": []}])).unwrap());
+    routes.insert("/gh/repos/me/empty".into(), br#"{"name": "empty"}"#.to_vec());
+    routes.insert("/gh/repos/me/empty/releases".into(), b"[]".to_vec());
+
     let (st2, hits2, b2) = (stall.clone(), hits.clone(), base.clone());
     let routes = Arc::new(routes);
     std::thread::spawn(move || {
@@ -171,6 +191,8 @@ fn setup(cancel: CancellationToken) -> Env {
         curseforge_api: format!("{b}/cf"),
         modrinth_api: format!("{b}/mr"),
         cf_cdn: vec![format!("{b}/files")],
+        github_raw: format!("{b}/raw"),
+        github_api: format!("{b}/gh"),
         ..Endpoints::default()
     };
     // fake Java (works as `java -version`)
@@ -347,4 +369,79 @@ async fn cancel_stops_install_and_cleans_up() {
     assert!(t0.elapsed() < Duration::from_secs(5), "cancellation took {:?}", t0.elapsed());
     assert!(e.store.list_instances().is_empty());
     assert!(std::fs::read_dir(&e.ctx.paths.instances).unwrap().next().is_none(), "the instance was not cleaned up");
+}
+
+fn find<'a>(repos: &'a [String], query: &'a str, mc: Option<&'a str>) -> glass_launcher::providers::Search<'a> {
+    glass_launcher::providers::Search { source: "github", kind: "modpack", query, offset: 0, limit: 24, mc, loader: None, sort: "popular", repos }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn github_repositories() {
+    use glass_launcher::{providers, repo, updates};
+    let e = setup(CancellationToken::new());
+    // adding: a wrong name, a missing, an empty and a too new repository are refused and not saved
+    for (r, why) in [("nonsense", "owner/name"), ("me/missing", "not found"), ("me/empty", "no modpacks"), ("me/newer", "newer list format")] {
+        let err = repo::add(&e.ctx, &e.store, r).await.unwrap_err().to_string();
+        assert!(err.contains(why), "{r}: {err}");
+    }
+    assert!(e.store.load_config().pack_repos.is_empty());
+    let r = repo::add(&e.ctx, &e.store, "https://github.com/me/packs").await.unwrap();
+    assert_eq!((r["name"].as_str(), r["packs"].as_u64()), (Some("My packs"), Some(2)));
+    assert!(repo::add(&e.ctx, &e.store, "ME/packs").await.is_err(), "the same repository twice");
+    repo::add(&e.ctx, &e.store, "me/rel").await.unwrap();
+
+    // searching; a repository that stopped working does not hide the others
+    let mut repos = e.store.load_config().pack_repos;
+    assert_eq!(repos, ["me/packs", "me/rel"]);
+    repos.push("me/missing".into());
+    let (c, total) = providers::search(&e.ctx, "", &find(&repos, "", None)).await.unwrap();
+    assert_eq!((total, c.iter().map(|c| c.id.as_str()).collect::<Vec<_>>()), (3, vec!["me/packs#one", "me/packs#broken", "me/rel#releases"]));
+    assert!(c[0].logo.ends_with("/raw/me/packs/HEAD/one/logo.png"));
+    assert_eq!(providers::search(&e.ctx, "", &find(&repos, "sky TECH", None)).await.unwrap().1, 1);
+    let (c, _) = providers::search(&e.ctx, "", &find(&repos, "damaged", Some("1.20.1"))).await.unwrap();
+    assert!(c.is_empty());
+
+    // versions: newest first, unsafe addresses left out, server files are not packs
+    let v = providers::versions(&e.ctx, "", "github", "modpack", "me/packs#one", None, None).await.unwrap();
+    assert_eq!(v.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["2.0", "1.0"]);
+    let v = providers::versions(&e.ctx, "", "github", "modpack", "me/rel#releases", None, None).await.unwrap();
+    assert_eq!(v.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["v2"]);
+
+    // a file that does not match its checksum is not installed and leaves nothing behind
+    let req = |p: &str, v: &str| modpack::PackReq { source: "github".into(), project_id: p.into(), version_id: v.into(), name: None };
+    assert!(modpack::install_pack(&e.ctx, &e.store, req("me/packs#broken", "1")).await.is_err());
+    // no key: a clear message, nothing left behind
+    e.store.update_config(|c| c.curseforge_api_key.clear()).unwrap();
+    let err = modpack::install_pack(&e.ctx, &e.store, req("me/packs#one", "1.0")).await.err().unwrap().to_string();
+    assert!(err.contains("free API key"), "{err}");
+    assert!(e.store.list_instances().is_empty());
+    assert_eq!(std::fs::read_dir(&e.ctx.paths.instances).unwrap().count(), 0);
+    e.store.update_config(|c| c.curseforge_api_key = "test-key".into()).unwrap();
+
+    // installing
+    let res = modpack::install_pack(&e.ctx, &e.store, req("me/packs#one", "1.0")).await.unwrap();
+    assert!(res.failures.is_empty());
+    let id = res.instance.id.clone();
+    let game = e.ctx.paths.game_dir(&id);
+    for (n, d) in MODS {
+        assert_eq!(std::fs::read(game.join("mods").join(n)).unwrap(), d, "mod {n}");
+    }
+    assert_eq!((res.instance.origin.as_str(), res.instance.pack_version.as_str(), res.instance.ram), ("github", "Pack One 1.0", None));
+
+    // updating: the new version is offered, the removed mod goes away, the player's own stays
+    std::fs::write(game.join("mods/mine.jar"), b"MINE").unwrap();
+    let info = updates::check_pack(&e.ctx, &e.store, &id).await.unwrap();
+    assert!(info.supported && info.available);
+    assert_eq!(info.latest.unwrap().id, "2.0");
+    let d = updates::update_pack(&e.ctx, &e.store, &id, "2.0", true, true).await.unwrap();
+    assert_eq!(d.removed.len(), 1);
+    assert!(!game.join("mods").join(MODS[1].0).exists());
+    assert!(game.join("mods/mine.jar").exists());
+    assert_eq!(std::fs::read_to_string(game.join("config/pack.txt")).unwrap(), "hello-config-2");
+    let info = updates::check_pack(&e.ctx, &e.store, &id).await.unwrap();
+    assert!(!info.available);
+    assert_eq!(info.current_id, "2.0");
+
+    repo::remove(&e.store, "me/packs").unwrap();
+    assert_eq!(e.store.load_config().pack_repos, ["me/rel"]);
 }

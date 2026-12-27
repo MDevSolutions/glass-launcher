@@ -325,13 +325,134 @@ fn game(app: &mut GlassApp, ui: &mut Ui) {
     });
 }
 
+/// GitHub repositories with modpacks.
+#[derive(Default)]
+pub struct Repos {
+    asked: bool,
+    input: String,
+    busy: bool,
+    error: String,
+    /// repo → name and number of packs, or an error
+    info: std::collections::HashMap<String, Value>,
+}
+
+pub fn repo_on_reply(app: &mut GlassApp, key: &str, v: &Value) {
+    let ok = v["ok"].as_bool() == Some(true);
+    let err = v["error"].as_str().unwrap_or("").to_string();
+    match key {
+        "repo_list" if ok => {
+            for r in v["data"].as_array().into_iter().flatten() {
+                app.views.repos.info.insert(s(r, "repo").to_string(), r.clone());
+            }
+        }
+        "repo_add" => {
+            app.views.repos.busy = false;
+            if !ok {
+                app.views.repos.error = err;
+                return;
+            }
+            let d = &v["data"];
+            app.views.repos.input.clear();
+            app.views.repos.info.insert(s(d, "repo").to_string(), d.clone());
+            if let Some(a) = repos_mut(app) {
+                a.push(json!(s(d, "repo")));
+            }
+            app.sh.toast("Repository added. Its packs are in Discover.", "ok");
+            super::discover::repos_changed(app);
+        }
+        _ if !ok && !err.is_empty() => app.sh.toast(err, "error"),
+        _ => {}
+    }
+}
+
+fn repos_mut(app: &mut GlassApp) -> Option<&mut Vec<Value>> {
+    let o = app.sh.config.as_object_mut()?;
+    o.entry("packRepos").or_insert_with(|| json!([])).as_array_mut()
+}
+
+fn repositories(app: &mut GlassApp, ui: &mut Ui) {
+    if !app.views.repos.asked {
+        app.views.repos.asked = true;
+        app.sh.call("repo_list", "repos:list", json!({}));
+    }
+    let list: Vec<String> = app.sh.config["packRepos"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+    let mut gone: Option<String> = None;
+    panel(ui, 22.0, |ui| {
+        panel_head(ui, "GitHub repositories", "Add a public repository with modpacks – yours or a friend’s. Its packs appear in Discover under GitHub. Packs can contain any mods, so add only repositories of people you trust.");
+        for repo in &list {
+            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
+            sink(ui.painter(), row, 10.0, FIELD_BG);
+            let mut r = ui.new_child(egui::UiBuilder::new().max_rect(row.shrink2(vec2(10.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            r.spacing_mut().item_spacing.x = 6.0;
+            if icon_btn(&mut r, "trash", 34.0).on_hover_text(crate::native::i18n::tr("Remove from the list")).clicked() {
+                gone = Some(repo.clone());
+            }
+            if icon_btn(&mut r, "external", 34.0).on_hover_text(crate::native::i18n::tr("Open page")).clicked() {
+                app.sh.call("noop", "shell:external", json!({"url": format!("https://github.com/{repo}")}));
+            }
+            let info = app.views.repos.info.get(repo);
+            let mut why = String::new();
+            match info {
+                Some(i) if i.get("error").is_some() => {
+                    why = s(i, "error").to_string();
+                    chip(&mut r, "Not available", ChipKind::Warn).on_hover_text(crate::native::i18n::tr(&why));
+                }
+                Some(i) => {
+                    chip(&mut r, &plural(n(i, "packs"), "modpack", "modpacks"), ChipKind::Diamond);
+                }
+                None => {
+                    chip(&mut r, "Checking…", ChipKind::Plain);
+                }
+            }
+            let w = r.min_rect().left() - row.left() - 32.0;
+            let title = info.map(|i| s(i, "name")).filter(|x| !x.is_empty()).unwrap_or(repo).to_string();
+            let sub = if !why.is_empty() { crate::native::i18n::tr(&why).into_owned() } else if title != *repo { repo.clone() } else { String::new() };
+            let p = ui.painter();
+            let g = one_line(p, &title, bold(14.5), TEXT, w);
+            p.galley(pos2(row.left() + 16.0, if sub.is_empty() { row.center().y - g.size().y / 2.0 } else { row.top() + 9.0 }), g, TEXT);
+            let g = one_line(p, &sub, body(12.5), MUTED, w);
+            p.galley(pos2(row.left() + 16.0, row.top() + 29.0), g, MUTED);
+        }
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 45.0), Sense::hover());
+        let label = if app.views.repos.busy { "Checking…" } else { "Add" };
+        let bw = measure(ui, btn(label).icon("plus").primary());
+        let mut f = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(row.min, vec2(row.width() - bw - 12.0, 45.0))));
+        let resp = field_ex(&mut f, &mut app.views.repos.input, "owner/name or a GitHub address", row.width() - bw - 12.0, false, None);
+        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if resp.changed() {
+            app.views.repos.error.clear();
+        }
+        let ready = !app.views.repos.busy && !app.views.repos.input.trim().is_empty();
+        let mut b = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        if (btn(label).icon("plus").primary().enabled(ready).show(&mut b).clicked() || enter) && ready {
+            app.views.repos.busy = true;
+            app.views.repos.error.clear();
+            app.sh.call("repo_add", "repos:add", json!({"repo": app.views.repos.input.trim()}));
+        }
+        if !app.views.repos.error.is_empty() {
+            text_wrap(ui, app.views.repos.error.clone(), 13.5, Color32::from_rgb(0xff, 0x9f, 0xb0));
+        }
+        if btn("How to make your own repository").icon("external").ghost().show(ui).clicked() {
+            app.sh.call("noop", "shell:external", json!({"url": "https://github.com/MDevSolutions/glass-launcher/blob/main/docs/pack-repositories.md"}));
+        }
+    });
+    if let Some(r) = gone {
+        app.sh.call("repo_remove", "repos:remove", json!({"repo": r}));
+        if let Some(a) = repos_mut(app) {
+            a.retain(|x| x.as_str() != Some(r.as_str()));
+        }
+        super::discover::repos_changed(app);
+    }
+}
+
 fn sources(app: &mut GlassApp, ui: &mut Ui) {
+    repositories(app, ui);
     panel(ui, 22.0, |ui| {
         panel_head(ui, "Modrinth", "Works right away, with no key and no setup.");
         chip(ui, "Ready", ChipKind::Diamond);
     });
     panel(ui, 22.0, |ui| {
-        panel_head(ui, "CurseForge", "Only needed for browsing CurseForge. The key is free and is stored only in the launcher folder.");
+        panel_head(ui, "CurseForge", "Needed for browsing CurseForge and for packs from GitHub whose mods come from CurseForge. The key is free and is stored only in the launcher folder.");
         if !app.views.cf_key_loaded {
             app.views.cf_key = s(&app.sh.config, "curseforgeApiKey").to_string();
             app.views.cf_key_loaded = true;
