@@ -102,6 +102,8 @@ pub struct App {
     gate: Arc<tokio::sync::Mutex<()>>,
     /// Servers run by the player on this computer.
     pub hosted: crate::hosting::Hub,
+    /// New versions of the installed modpacks.
+    pub watch: crate::watch::Watch,
 }
 
 pub fn total_ram_mb() -> u64 {
@@ -164,7 +166,7 @@ impl App {
         let cfg = store.load_config();
         let proxy = if cfg.proxy.trim().is_empty() { None } else { Some(cfg.proxy.trim().to_string()) };
         let http = Arc::new(Http::new(proxy.as_deref())?);
-        Ok(Arc::new(App { paths, store, http, ep: Arc::new(ep), hooks, inner: Arc::new(Mutex::new(Inner { task: None, cancel: None, game: None, stopped: false, last_emit: Instant::now() - Duration::from_secs(1), queue: vec![], next_qid: 1, mod_counts: Default::default() })), gate: Arc::new(tokio::sync::Mutex::new(())), hosted: Default::default() }))
+        Ok(Arc::new(App { paths, store, http, ep: Arc::new(ep), hooks, inner: Arc::new(Mutex::new(Inner { task: None, cancel: None, game: None, stopped: false, last_emit: Instant::now() - Duration::from_secs(1), queue: vec![], next_qid: 1, mod_counts: Default::default() })), gate: Arc::new(tokio::sync::Mutex::new(())), hosted: Default::default(), watch: Default::default() }))
     }
 
     pub(crate) fn emit(&self, ch: &str, v: Value) {
@@ -202,6 +204,7 @@ impl App {
                 let mut v = serde_json::to_value(&i).unwrap_or(Value::Null);
                 if let Some(o) = v.as_object_mut() {
                     o.insert("modCount".into(), json!(count));
+                    o.insert("packUpdate".into(), json!(self.watch.has(&i.id)));
                     if i.origin.is_empty() {
                         o.insert("origin".into(), json!(if i.mr.is_some() { "modrinth" } else { "curseforge" }));
                     }
@@ -618,8 +621,12 @@ impl App {
                 Ok(json!(true))
             }
             "update:checkPack" => {
-                let id = s_of(arg, "id");
-                Ok(json!(updates::check_pack(&self.quick_ctx(), &self.store, &id).await?))
+                self.check_one(&s_of(arg, "id"), arg["fresh"].as_bool().unwrap_or(false)).await
+            }
+            // the player came back to the launcher
+            "update:packs" => {
+                self.watch.nudge();
+                Ok(json!(true))
             }
             "update:pack" => {
                 let id = s_of(arg, "id");
@@ -633,6 +640,7 @@ impl App {
                 let id2 = id.clone();
                 let d = self.run_task(title, |ctx| async move { updates::update_pack(&ctx, &app.store, &id2, &vid, apply, ow).await }).await?;
                 if apply {
+                    self.watch.forget(&id);
                     self.emit("instances", self.instances_json());
                 }
                 Ok(json!(d))
@@ -1372,6 +1380,7 @@ impl App {
                     }
                 }
             }
+            app2.watch.nudge();
             linfo!("■ Game finished (code {}, {} s).", code.map(|c| c.to_string()).unwrap_or_else(|| "null".into()), secs);
             if auto {
                 app2.cloud_after(&idc).await;

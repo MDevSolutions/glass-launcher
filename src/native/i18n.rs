@@ -67,6 +67,8 @@ fn pats() -> &'static Vec<(Regex, fn(&regex::Captures) -> String)> {
         p!(r"^↓ (\d+) to download$", |c| format!("↓ {} do pobrania", g(c, 1)));
         p!(r"^The code is valid for (\d+:\d\d)$", |c| format!("Kod jest ważny jeszcze {}", g(c, 1)));
         p!(r"^Selected: (\d+)$", |c| format!("Zaznaczono: {}", g(c, 1)));
+        p!(r"^A new version of “(.*)” is available: (.+)\.$", |c| format!("Jest nowa wersja paczki „{}”: {}.", g(c, 1), g(c, 2)));
+        p!(r"^New versions are waiting for (\d+) modpacks\.$", |c| format!("{} {} nową wersję.", n(c, 1), if pl(n(c, 1), "a", "b", "c") == "b" { "paczki mają" } else { "paczek ma" }));
         p!(r"^Now installed: (.+)$", |c| format!("Teraz zainstalowane: {}", g(c, 1)));
         p!(r"^Add to “(.*)”$", |c| format!("Dodaj do „{}”", g(c, 1)));
         p!(r"^Load more \((\d+) of (\d+)\)$", |c| format!("Pokaż więcej ({} z {})", g(c, 1), g(c, 2)));
@@ -271,6 +273,7 @@ const EXTRA: &[(&str, &str)] = &[
     ("This version is in the instance, but it is turned off.", "Ta wersja jest w instancji, ale jest wyłączona."),
     ("Added to the instance.", "Dodano do instancji."),
     ("Version changed.", "Zmieniono wersję."),
+    ("New version", "Nowa wersja"),
     ("in the instance", "w instancji"),
     ("Needed for browsing CurseForge and for packs from GitHub whose mods come from CurseForge. The key is free and is stored only in the launcher folder.", "Potrzebny do przeglądania CurseForge i do paczek z GitHuba, których mody pochodzą z CurseForge. Klucz jest darmowy i zapisuje się wyłącznie w folderze launchera."),
     ("Add a public repository with modpacks – yours or a friend’s. Its packs appear in Discover under GitHub. Packs can contain any mods, so add only repositories of people you trust.", "Dodaj publiczne repozytorium z paczkami modów – swoje albo znajomego. Paczki pojawią się w Odkrywaj, w źródle GitHub. Paczka może zawierać dowolne mody, więc dodawaj tylko repozytoria osób, którym ufasz."),
@@ -827,6 +830,9 @@ mod tests {
         assert_eq!(t(" · 27 h 13 min played in total"), " · łącznie 27 h 13 min gry");
         assert_eq!(t("Installed: 3.3.4 · This file: 3.4.0"), "Zainstalowano: 3.3.4 · Ten plik: 3.4.0");
         assert_eq!(t("“Sodium” is already installed in this version."), "„Sodium” jest już w tej instancji, w tej samej wersji.");
+        assert_eq!(t("A new version of “Thermosphere” is available: Thermosphere 1.2."), "Jest nowa wersja paczki „Thermosphere”: Thermosphere 1.2.");
+        assert_eq!(t("New versions are waiting for 3 modpacks."), "3 paczki mają nową wersję.");
+        assert_eq!(t("New versions are waiting for 5 modpacks."), "5 paczek ma nową wersję.");
         assert_eq!(t("Now installed: [1.21.4] Fabric API"), "Teraz zainstalowane: [1.21.4] Fabric API");
         assert_eq!(t("3 lines"), "3 linie");
         assert_eq!(t("5 mods, disabled: 2"), "5 modów, wyłączone: 2");

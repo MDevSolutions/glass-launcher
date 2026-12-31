@@ -43,7 +43,6 @@ pub struct Friends {
     fps: Option<Fps>,
     /// Text typed in the import window.
     pub link: String,
-    asked: HashSet<String>,
     news: HashMap<String, Value>,
     /// Instance whose update window is open.
     upd: Option<String>,
@@ -132,11 +131,8 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
             }
         }
         "fr_chk" => {
-            // a friend who stopped sharing or no internet is no reason to bother the player
-            if ok && b(d, "available") {
-                let name = inst(app, id).map(|i| s(i, "name").to_string()).unwrap_or_default();
-                app.sh.toast_act(format!("{} has a new version of “{name}”.", s(d, "user")), "info", Some(("Open".into(), ToastAct::Go(View::Instance(id.into())))));
-                app.views.fr.news.insert(id.into(), d.clone());
+            if ok {
+                set_news(app, id, d.clone());
             }
         }
         "fr_upd" => {
@@ -167,6 +163,15 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
             }
         }
         _ => {}
+    }
+}
+
+/// What the last check of a friend's pack said.
+pub fn set_news(app: &mut GlassApp, id: &str, d: Value) {
+    if b(&d, "available") {
+        app.views.fr.news.insert(id.into(), d);
+    } else {
+        app.views.fr.news.remove(id);
     }
 }
 
@@ -222,15 +227,12 @@ pub fn show(app: &mut GlassApp, ctx: &egui::Context) {
             Ok("share") => open_share(app, &id),
             Ok("preview") => open_preview(app, "glass://pack/friend/pack"),
             Ok("fps") => open_fps(app, &id),
-            Ok("friendupd") => app.views.fr.upd = Some(id),
+            Ok("friendupd") => {
+                app.sh.call(&format!("fr_chk:{id}"), "share:check", json!({"id": id}));
+                app.views.fr.upd = Some(id)
+            }
             _ => {}
         }
-    }
-    // packs taken from friends: look for a newer version once per start
-    let ask: Vec<String> = app.sh.instances.iter().filter(|i| i["share"].is_object()).map(|i| s(i, "id").to_string()).filter(|i| !app.views.fr.asked.contains(i)).collect();
-    for id in ask {
-        app.sh.call(&format!("fr_chk:{id}"), "share:check", json!({"id": id}));
-        app.views.fr.asked.insert(id);
     }
     share(app, ctx);
     preview(app, ctx);

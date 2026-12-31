@@ -8,6 +8,7 @@ pub mod ghauth;
 pub mod sync;
 pub mod snapshot;
 pub mod updates;
+pub mod watch;
 pub mod screens;
 pub mod selfupdate;
 pub mod dialog;

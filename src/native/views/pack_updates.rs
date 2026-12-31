@@ -1,12 +1,13 @@
 //! Mod updates and modpack updates (check, choose, preview changes, apply).
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use egui::{vec2, Ui};
 use serde_json::{json, Value};
 
 use super::super::theme::*;
 use super::super::widgets::*;
-use super::super::GlassApp;
+use super::super::{GlassApp, ToastAct, View};
 use super::common::*;
 
 #[derive(Default)]
@@ -35,7 +36,9 @@ pub struct PuState {
     pub mods: Option<ModUpd>,
     pub pack: Option<PackUpd>,
     pub banner: HashMap<String, Value>,
-    pub asked: HashSet<String>,
+    /// When the page of an instance last asked about its pack.
+    pub asked: HashMap<String, Instant>,
+    focused: bool,
 }
 
 pub fn open_mods(app: &mut GlassApp, inst: &Value) {
@@ -46,13 +49,40 @@ pub fn open_mods(app: &mut GlassApp, inst: &Value) {
 
 pub fn open_pack(app: &mut GlassApp, id: &str) {
     app.views.pu.pack = Some(PackUpd { id: id.into(), busy: true, ..Default::default() });
-    app.sh.call("pu_chk", "update:checkPack", json!({"id": id}));
+    app.sh.call("pu_chk", "update:checkPack", json!({"id": id, "fresh": true}));
 }
 
-/// Called when an instance page is shown: asks once whether a newer pack version exists.
+/// Called when an instance page is shown: asks whether a newer pack version exists, again after some time.
+/// (Packs are also checked in the background, see `watch.rs`.)
 pub fn ensure_banner(app: &mut GlassApp, id: &str) {
-    if app.views.pu.asked.insert(id.to_string()) {
+    if app.views.pu.asked.get(id).is_none_or(|t| t.elapsed() >= crate::watch::GAP) {
+        app.views.pu.asked.insert(id.into(), Instant::now());
         app.sh.call(&format!("pu_bn:{id}"), "update:checkPack", json!({"id": id}));
+    }
+}
+
+/// News from the background check.
+pub fn on_event(app: &mut GlassApp, name: &str, p: &Value) {
+    if name == "pack:state" {
+        let (id, info) = (s(p, "id").to_string(), p["info"].clone());
+        if s(p, "kind") == "friend" {
+            super::friends::set_news(app, &id, info);
+        } else {
+            app.views.pu.banner.insert(id, info);
+        }
+        return;
+    }
+    let list = p.as_array().cloned().unwrap_or_default();
+    let (text, act) = match list.as_slice() {
+        [] => return,
+        [x] if s(x, "kind") == "friend" => (format!("{} has a new version of “{}”.", s(x, "label"), s(x, "name")), ("Open".to_string(), ToastAct::Go(View::Instance(s(x, "id").into())))),
+        [x] => (format!("A new version of “{}” is available: {}.", s(x, "name"), s(x, "label")), ("See changes".to_string(), ToastAct::Pack(s(x, "id").into()))),
+        l => (format!("New versions are waiting for {} modpacks.", l.len()), ("Library".to_string(), ToastAct::Go(View::Library))),
+    };
+    app.sh.toast_act(text, "info", Some(act));
+    // the player may be in another window: the message waits for them
+    if let Some(t) = app.sh.toasts.last_mut() {
+        t.hold = true;
     }
 }
 
@@ -149,6 +179,7 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
         "pu_apply" => {
             let pid = pu.pack.take().map(|p| p.id).unwrap_or_default();
             pu.banner.remove(&pid);
+            pu.asked.remove(&pid);
             if ok {
                 app.sh.toast(format!("Modpack updated to {}.", s(&v["data"], "versionName")), "ok");
                 super::safety::offer_missing(app, &pid, &v["data"]["failures"]);
@@ -163,6 +194,12 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
 }
 
 pub fn show(app: &mut GlassApp, ctx: &egui::Context) {
+    // back in the launcher: a good moment to look for new versions
+    let focused = ctx.input(|i| i.focused);
+    if focused && !app.views.pu.focused {
+        app.sh.call("noop", "update:packs", Value::Null);
+    }
+    app.views.pu.focused = focused;
     mods_dialog(app, ctx);
     pack_dialog(app, ctx);
 }

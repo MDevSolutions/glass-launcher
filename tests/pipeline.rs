@@ -24,6 +24,8 @@ struct Server {
     base: String,
     stall: Arc<AtomicBool>,
     hits: Arc<Mutex<Vec<String>>>,
+    /// Answers that change during a test (they win over the fixed ones).
+    live: Arc<Mutex<HashMap<String, Vec<u8>>>>,
 }
 
 fn zip_bytes(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -126,11 +128,14 @@ fn start_server() -> Server {
     routes.insert("/gh/repos/me/empty/releases".into(), b"[]".to_vec());
 
     let (st2, hits2, b2) = (stall.clone(), hits.clone(), base.clone());
+    let live: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
+    let live2 = live.clone();
     let routes = Arc::new(routes);
     std::thread::spawn(move || {
         for mut req in srv.incoming_requests() {
             let (routes, st, hits, mod_files, projects, pack_file, pack_proj) = (routes.clone(), st2.clone(), hits2.clone(), mod_files.clone(), projects.clone(), pack_file.clone(), pack_proj.clone());
             let _ = &b2;
+            let live = live2.clone();
             std::thread::spawn(move || {
                 let path = req.url().split('?').next().unwrap().to_string();
                 hits.lock().unwrap().push(path.clone());
@@ -139,6 +144,10 @@ fn start_server() -> Server {
                 let reply = |req: tiny_http::Request, code: u16, data: Vec<u8>| {
                     let _ = req.respond(tiny_http::Response::from_data(data).with_status_code(code));
                 };
+                let now = live.lock().unwrap().get(&path).cloned();
+                if let Some(d) = now {
+                    return reply(req, 200, d);
+                }
                 if path.starts_with("/res/") && st.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_secs(20));
                 }
@@ -165,7 +174,7 @@ fn start_server() -> Server {
             });
         }
     });
-    Server { base, stall, hits }
+    Server { base, stall, hits, live }
 }
 
 struct Env {
@@ -444,4 +453,82 @@ async fn github_repositories() {
 
     repo::remove(&e.store, "me/packs").unwrap();
     assert_eq!(e.store.load_config().pack_repos, ["me/rel"]);
+}
+
+/// New versions of packs are noticed while the launcher is open, and each of them is announced once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_pack_versions_show_up_without_a_restart() {
+    use glass_launcher::app::{App, Hooks};
+    use glass_launcher::repo;
+    let e = setup(CancellationToken::new());
+    let events: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+    let start = || {
+        let ev = events.clone();
+        let hooks = Hooks { emit: Arc::new(move |n, v| ev.lock().unwrap().push((n.into(), v))), window: Arc::new(|_| {}), login: Arc::new(|_| tokio::sync::oneshot::channel().1) };
+        App::new(e.ctx.paths.clone(), (*e.ctx.ep).clone(), hooks).unwrap()
+    };
+    // what one look brought: the announced versions, and the ids marked in the library (None = the list did not change)
+    let take = || {
+        let l = std::mem::take(&mut *events.lock().unwrap());
+        let new: Vec<String> = l.iter().filter(|x| x.0 == "pack:new").flat_map(|x| x.1.as_array().unwrap().clone()).map(|v| format!("{} {}", v["id"].as_str().unwrap(), v["version"].as_str().unwrap())).collect();
+        let marked: Option<Vec<String>> = l.iter().rev().find(|x| x.0 == "instances").map(|x| x.1.as_array().unwrap().iter().filter(|i| i["packUpdate"] == true).map(|i| i["id"].as_str().unwrap().to_string()).collect());
+        (new, marked)
+    };
+    let publish = |path: &str, v: Value| {
+        e.srv.live.lock().unwrap().insert(path.into(), serde_json::to_vec(&v).unwrap());
+    };
+    let list = "/raw/me/packs/HEAD/modpacks.json";
+    let index = |v: &[&str]| json!({"formatVersion": 1, "name": "My packs", "packs": [{"id": "one", "name": "Pack One", "versions": v.iter().map(|x| json!({"version": x, "date": format!("2026-0{}-01", &x[..1]), "minecraft": "1.20.1", "loader": "fabric", "file": if *x == "1.0" { "one/pack 1.zip" } else { "one/pack2.zip" }})).collect::<Vec<_>>()}]});
+    let cf = |ids: &[u64]| json!({"data": ids.iter().map(|i| json!({"id": i, "modId": 100, "displayName": format!("Test Pack {i}"), "fileName": "pack.zip", "fileDate": format!("2026-01-{:02}T00:00:00Z", i - 490), "releaseType": 1, "isAvailable": true, "downloadUrl": format!("{}/cdn/pack.zip", e.srv.base), "gameVersions": ["1.20.1", "Fabric"]})).collect::<Vec<_>>(), "pagination": {"totalCount": ids.len()}});
+    publish(list, index(&["1.0"]));
+    publish("/cf/mods/100/files", cf(&[500]));
+    let req = |s: &str, p: &str, v: &str, n: &str| modpack::PackReq { source: s.into(), project_id: p.into(), version_id: v.into(), name: Some(n.into()) };
+    let gh = modpack::install_pack(&e.ctx, &e.store, req("github", "me/packs#one", "1.0", "Mine")).await.unwrap().instance.id;
+    let curse = modpack::install_pack(&e.ctx, &e.store, req("curseforge", "100", "500", "Curse")).await.unwrap().instance.id;
+    modpack::create_instance(&e.ctx, &e.store, "Own", "1.20.1", None, None).await.unwrap();
+
+    let app = start();
+    app.check_packs().await;
+    assert_eq!(take(), (vec![], None), "nothing new yet");
+
+    // the author publishes a version on GitHub: the next look finds it, the one after that does not repeat the message
+    publish(list, index(&["2.0", "1.0"]));
+    repo::forget("me/packs#one"); // = five minutes later
+    app.check_packs().await;
+    assert_eq!(take(), (vec![format!("{gh} 2.0")], Some(vec![gh.clone()])));
+    app.check_packs().await;
+    assert_eq!(take(), (vec![], None));
+
+    // the same on CurseForge
+    publish("/cf/mods/100/files", cf(&[500, 501]));
+    app.check_packs().await;
+    let (new, marked) = take();
+    assert_eq!((new, marked.unwrap().len()), (vec![format!("{curse} 501")], 2));
+
+    // no internet: what is known stays
+    e.srv.live.lock().unwrap().insert(list.into(), b"<html>error</html>".to_vec());
+    repo::forget("me/packs#one");
+    app.check_packs().await;
+    assert_eq!(take(), (vec![], None));
+    publish(list, index(&["2.0", "1.0"]));
+
+    // after a restart the marker is back, the message is not
+    let app = start();
+    app.check_packs().await;
+    let (new, marked) = take();
+    assert_eq!((new, marked.unwrap().len()), (vec![], 2));
+
+    // updating clears the marker of this instance, and a still newer version is announced again
+    let r = app.handle("update:pack", json!({"id": gh, "versionId": "2.0", "apply": true})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(take().1, Some(vec![curse.clone()]));
+    app.check_packs().await;
+    assert_eq!(take(), (vec![], None));
+    publish(list, index(&["3.0", "2.0", "1.0"]));
+    // the player opens the update window: fresh data, and no message about what is on the screen anyway
+    let r = app.handle("update:checkPack", json!({"id": gh, "fresh": true})).await;
+    assert_eq!((r["data"]["available"].as_bool(), r["data"]["latest"]["id"].as_str()), (Some(true), Some("3.0")), "{r}");
+    app.check_packs().await;
+    let (new, marked) = take();
+    assert_eq!((new, marked.unwrap().len()), (vec![], 2));
 }

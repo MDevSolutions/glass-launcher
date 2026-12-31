@@ -173,8 +173,9 @@ impl App {
             "share:update" => {
                 let inst = self.store.get_instance(&id)?;
                 self.guard_inst(&id)?;
-                let app = self.clone();
+                let (app, iid) = (self.clone(), id.clone());
                 let f = self.run_task(format!("Updating: {}", inst.name), |ctx| async move { share::update(&ctx, &app.store, &id).await }).await?;
+                self.watch.forget(&iid);
                 self.emit("instances", self.instances_json());
                 Ok(json!({"failures": f}))
             }

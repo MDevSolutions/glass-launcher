@@ -144,6 +144,8 @@ pub enum ToastAct {
     Call(String, String, Value),
     /// Opens the window with files to download by hand (instance id).
     Missing(String),
+    /// Opens the update window of a modpack (instance id).
+    Pack(String),
 }
 
 pub struct Toast {
@@ -152,6 +154,8 @@ pub struct Toast {
     pub born: Instant,
     pub id: u64,
     pub act: Option<(String, ToastAct)>,
+    /// Stays until the player looks at the launcher; the time to disappear is counted from then.
+    pub hold: bool,
 }
 
 pub struct Shared {
@@ -182,7 +186,7 @@ impl Shared {
     /// A notification with a button (label, action).
     pub fn toast_act(&mut self, text: impl Into<String>, kind: &str, act: Option<(String, ToastAct)>) {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        self.toasts.push(Toast { text: i18n::tr(&text.into()).into_owned(), kind: kind.into(), born: Instant::now(), id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), act });
+        self.toasts.push(Toast { text: i18n::tr(&text.into()).into_owned(), kind: kind.into(), born: Instant::now(), id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), act, hold: false });
         while self.toasts.len() > 4 {
             self.toasts.remove(0);
         }
@@ -373,6 +377,7 @@ impl GlassApp {
                         let text = p["text"].as_str().unwrap_or("").to_string();
                         self.sh.toast_act(text, "info", Some(("Saves".into(), ToastAct::Go(View::Saves))));
                     }
+                    "pack:state" | "pack:new" => views::pack_event(self, &name, &p),
                     other => self.views.on_event(other, p),
                 },
                 Msg::Image(url, pixelated, img) => {
@@ -646,7 +651,12 @@ impl GlassApp {
         // the web UI pauses the timer while the pointer is over a toast
         let ptr = ui.input(|i| i.pointer.hover_pos());
         let hovered: Option<u64> = ui.ctx().data(|d| d.get_temp(egui::Id::new("toast_hover")));
-        self.sh.toasts.retain(|t| Some(t.id) == hovered || now.duration_since(t.born) < Duration::from_secs(if t.act.is_some() { 12 } else { 6 }));
+        if ui.input(|i| i.focused) {
+            for t in self.sh.toasts.iter_mut().filter(|t| t.hold) {
+                (t.hold, t.born) = (false, now);
+            }
+        }
+        self.sh.toasts.retain(|t| t.hold || Some(t.id) == hovered || now.duration_since(t.born) < Duration::from_secs(if t.act.is_some() { 12 } else { 6 }));
         let dock_h: f32 = ui.ctx().data(|d| d.get_temp(egui::Id::new("dock_h"))).unwrap_or(0.0);
         let width = 380.0f32.min(full.width() - 130.0);
         let mut y = full.bottom() - 22.0 - dock_h;
@@ -720,9 +730,10 @@ impl GlassApp {
             Some(ToastAct::Go(v)) => self.sh.goto = Some(v),
             Some(ToastAct::Call(key, ch, arg)) => self.sh.call(&key, &ch, arg),
             Some(ToastAct::Missing(id)) => views::safety::ask_missing(self, &id),
+            Some(ToastAct::Pack(id)) => views::open_pack_update(self, &id),
             None => {}
         }
-        if !self.sh.toasts.is_empty() {
+        if self.sh.toasts.iter().any(|t| !t.hold) {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
     }
@@ -872,6 +883,11 @@ pub fn run(paths: Arc<Paths>, rt: tokio::runtime::Runtime, link: Option<crate::l
             tokio::time::sleep(Duration::from_secs(6)).await;
             a.update_hint().await;
             a.sync_reminder(false).await;
+        });
+        let a = app.clone();
+        rt.spawn(async move {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            a.watch_packs().await;
         });
     }
     let servers = app.clone();

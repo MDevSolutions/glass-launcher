@@ -25,6 +25,8 @@ const FORMAT: u64 = 1;
 const MAX_REPOS: usize = 30;
 const MAX_PACKS: usize = 300;
 const FRESH: Duration = Duration::from_secs(300);
+/// Repositories without a list are read through the GitHub API, which answers only 60 questions an hour.
+const FRESH_API: Duration = Duration::from_secs(14 * 60);
 
 #[derive(Clone, Debug)]
 pub struct Pack {
@@ -40,6 +42,7 @@ pub struct Index {
     pub packs: Vec<Pack>,
 }
 
+/// Address of the repository → until when it is fresh, what it says.
 static CACHE: Mutex<Option<HashMap<String, (Instant, Index)>>> = Mutex::new(None);
 
 /// `owner/name`, or a github.com address, → `owner/name`.
@@ -212,15 +215,17 @@ pub async fn index(ctx: &Ctx, repo: &str, fresh: bool) -> Result<Index> {
     let ck = format!("{}|{}", ctx.ep.github_raw, repo.to_lowercase());
     if !fresh {
         if let Some((t, i)) = CACHE.lock().unwrap().as_ref().and_then(|m| m.get(&ck)) {
-            if t.elapsed() < FRESH {
+            if Instant::now() < *t {
                 return Ok(i.clone());
             }
         }
     }
     let raw = format!("{}/{repo}/HEAD/{INDEX}", ctx.ep.github_raw.trim_end_matches('/'));
+    let mut keep = FRESH;
     let i = match ctx.http.get_json(ctx, &raw, &[]).await {
         Ok(v) => parse_index(ctx, &repo, &v)?,
         Err(Error::Http { status: 404, .. }) => {
+            keep = FRESH_API;
             let api = format!("{}/repos/{repo}", ctx.ep.github_api.trim_end_matches('/'));
             let h = [("Accept", "application/vnd.github+json")];
             let info = ctx.http.get_json(ctx, &api, &h).await.map_err(missing)?;
@@ -234,7 +239,7 @@ pub async fn index(ctx: &Ctx, repo: &str, fresh: bool) -> Result<Index> {
         Err(e) => return Err(missing(e)),
     };
     linfo!("Repository {repo}: {} pack(s).", i.packs.len());
-    CACHE.lock().unwrap().get_or_insert_with(HashMap::new).insert(ck, (Instant::now(), i.clone()));
+    CACHE.lock().unwrap().get_or_insert_with(HashMap::new).insert(ck, (Instant::now() + keep, i.clone()));
     Ok(i)
 }
 
@@ -306,6 +311,14 @@ pub async fn search(ctx: &Ctx, repos: &[String], q: &Search<'_>) -> Result<(Vec<
     }
     let total = packs.len() as u64;
     Ok((packs.into_iter().skip(q.offset as usize).take(q.limit as usize).map(|p| p.card).collect(), total))
+}
+
+/// The next question about this pack goes to the internet.
+pub fn forget(id: &str) {
+    if let (Ok((repo, _)), Some(m)) = (split_id(id), CACHE.lock().unwrap().as_mut()) {
+        let end = format!("|{}", repo.to_lowercase());
+        m.retain(|k, _| !k.ends_with(&end));
+    }
 }
 
 pub async fn pack(ctx: &Ctx, id: &str) -> Result<Pack> {

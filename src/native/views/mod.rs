@@ -245,6 +245,15 @@ fn dispatch_replies(app: &mut GlassApp) {
     }
 }
 
+pub fn pack_event(app: &mut GlassApp, name: &str, p: &Value) {
+    pack_updates::on_event(app, name, p);
+}
+
+pub fn open_pack_update(app: &mut GlassApp, id: &str) {
+    app.sh.goto = Some(View::Instance(id.into()));
+    pack_updates::open_pack(app, id);
+}
+
 pub fn extra_on_event(app: &mut GlassApp, name: &str, p: Value) {
     extra_modals::on_event(app, name, p);
 }

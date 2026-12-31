@@ -282,7 +282,7 @@ fn stats_of(app_running: &Option<String>, inst: &Value) -> Vec<Stat> {
         v.push(Stat { icon: Some("alert"), text: plural(n(inst, "warnings"), "problem", "problems"), color: EMBER });
     }
     if b(inst, "packUpdate") {
-        v.push(Stat { icon: Some("arrow-up"), text: "Update".into(), color: DIAMOND });
+        v.push(Stat { icon: Some("arrow-up"), text: "New version".into(), color: DIAMOND });
     }
     v.push(Stat { icon: Some("clock"), text: if running { "Game running".into() } else { rel_time(n(inst, "lastPlayed")) }, color: MUTED });
     v

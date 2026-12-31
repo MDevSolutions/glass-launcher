@@ -317,6 +317,11 @@ pub async fn install(ctx: &Ctx, store: &Store, user: &str, slug: &str) -> Result
     res
 }
 
+/// Whether the instance was taken from a friend (and can get news from them).
+pub fn followed(inst: &Instance) -> bool {
+    source_of(inst).is_some()
+}
+
 fn source_of(inst: &Instance) -> Option<(String, String, u32)> {
     let s = inst.extra.get("share")?;
     Some((s["user"].as_str()?.into(), s["slug"].as_str()?.into(), s["version"].as_u64().unwrap_or(0) as u32))
