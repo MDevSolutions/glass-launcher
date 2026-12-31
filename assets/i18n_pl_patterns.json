@@ -259,5 +259,6 @@
   ["(?s)^Version (.*?) is available\\.$", " is available.", "Dostępna wersja {1:t}."],
   ["(?s)^You have the latest version \\((.*?)\\)\\.$", "You have the latest version (", "Masz najnowszą wersję ({1:t})."],
   ["(?s)^A new launcher version is available: (.*?)\\.$", "A new launcher version is available: ", "Dostępna nowa wersja launchera: {1:t}."],
-  ["^Played (.+)$", "Played ", "Grano {1}"]
+  ["^Played (.+)$", "Played ", "Grano {1}"],
+  ["(?s)^“(.*?)” is already installed in this version\\.$", "” is already installed in this version", "„{1}” jest już w tej instancji, w tej samej wersji."]
 ]

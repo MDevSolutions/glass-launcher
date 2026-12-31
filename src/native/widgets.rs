@@ -353,6 +353,11 @@ pub fn chip(ui: &mut Ui, label: &str, kind: ChipKind) -> Response {
     chip_h(ui, label, kind, 26.0)
 }
 
+/// Width a chip with this label takes.
+pub fn chip_width(ui: &Ui, label: &str) -> f32 {
+    ui.painter().layout_no_wrap(super::i18n::tr(label).into_owned(), bold(12.0), TEXT).size().x + 22.0
+}
+
 pub fn chip_h(ui: &mut Ui, label: &str, kind: ChipKind, h: f32) -> Response {
     let (fg, bg, bd) = match kind {
         ChipKind::Plain => (MUTED, white(0.06), white(0.09)),
@@ -683,6 +688,9 @@ pub fn modal(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut Ui
             ctx.data_mut(|d| d.insert_temp(hid, used));
         });
     });
+    // A press on the dimmed area raises it (egui does that with every area) and the order is remembered after closing,
+    // so the next time the dialog would open underneath. Tied together, the dialog always stays right above its backdrop.
+    ctx.set_sublayer(egui::LayerId::new(egui::Order::Middle, egui::Id::new((id, "bd"))), egui::LayerId::new(egui::Order::Middle, egui::Id::new((id, "dlg"))));
     if prev.is_none() {
         ctx.request_repaint();
     }
@@ -982,3 +990,51 @@ pub fn clbl(ui: &mut Ui, s: &str) {
     ui.add_space(8.0);
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One frame with the dialog open (or not) and the given events; returns whether it asked to be closed.
+    fn frame(ctx: &egui::Context, open: bool, events: Vec<egui::Event>) -> bool {
+        let mut closed = false;
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 780.0))), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            if open {
+                closed = modal(ui.ctx(), "t", 520.0, |ui| {
+                    ui.allocate_exact_size(vec2(300.0, 200.0), Sense::hover());
+                });
+            }
+        });
+        out.textures_delta.clear();
+        closed
+    }
+
+    fn on_top(ctx: &egui::Context) -> bool {
+        ctx.layer_id_at(pos2(600.0, 400.0)).map(|l| l.id) == Some(egui::Id::new(("t", "dlg")))
+    }
+
+    /// Closing a dialog with a click outside used to leave its backdrop above it the next time it was opened.
+    #[test]
+    fn a_dialog_opens_above_its_backdrop_every_time() {
+        let ctx = egui::Context::default();
+        let button = |pressed: bool, x: f32| egui::Event::PointerButton { pos: pos2(x, 700.0), button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for round in 0..3 {
+            for _ in 0..3 {
+                frame(&ctx, true, vec![]);
+            }
+            assert!(on_top(&ctx), "opened, round {round}");
+            // pressed outside and dragged away: the dialog stays open and usable
+            frame(&ctx, true, vec![egui::Event::PointerMoved(pos2(60.0, 700.0)), button(true, 60.0)]);
+            frame(&ctx, true, vec![egui::Event::PointerMoved(pos2(200.0, 700.0))]);
+            assert!(!frame(&ctx, true, vec![button(false, 200.0)]));
+            frame(&ctx, true, vec![]);
+            assert!(on_top(&ctx), "after a press outside, round {round}");
+            // a click outside closes it
+            frame(&ctx, true, vec![egui::Event::PointerMoved(pos2(60.0, 700.0)), button(true, 60.0)]);
+            assert!(frame(&ctx, true, vec![button(false, 60.0)]));
+            frame(&ctx, false, vec![]);
+            frame(&ctx, false, vec![]);
+        }
+    }
+}

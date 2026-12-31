@@ -29,6 +29,8 @@ pub struct Row {
     pub icon: Option<String>,
     pub source: String,
     pub project_id: String,
+    /// Id of the installed version in its source ("" = not known).
+    pub version_id: String,
     pub url: Option<String>,
     pub missing: bool,
     pub dep: bool,
@@ -118,6 +120,7 @@ pub fn list(ctx: &Ctx, id: &str) -> Vec<Row> {
                 icon: e.and_then(|e| e.icon.clone()),
                 source: e.map(|e| if e.source == "file" || e.source.is_empty() { "curseforge".to_string() } else { e.source.clone() }).filter(|_| e.map(|e| !e.pid().is_empty()).unwrap_or(false)).unwrap_or_default(),
                 project_id: e.map(|e| e.pid()).unwrap_or_default(),
+                version_id: e.map(|e| e.vid()).unwrap_or_default(),
                 url: e.and_then(|e| e.site.clone()),
                 missing: false,
                 dep: e.map(|e| e.dep).unwrap_or(false),
@@ -140,6 +143,7 @@ pub fn list(ctx: &Ctx, id: &str) -> Vec<Row> {
             icon: e.icon.clone(),
             source: if e.pid().is_empty() { String::new() } else if e.source == "modrinth" { "modrinth".into() } else { "curseforge".into() },
             project_id: e.pid(),
+            version_id: e.vid(),
             url: e.site.clone(),
             missing: true,
             dep: e.dep,
@@ -250,6 +254,18 @@ fn entry_from(card: &Card, ver: &Ver, kind: &str, dep: bool) -> LockEntry {
     e
 }
 
+/// A bare file name: names come from the internet, so nothing that could lead out of the folder.
+fn plain_name(f: &str) -> bool {
+    !f.contains(['/', '\\']) && modpack::safe_rel(f)
+}
+
+/// Whether exactly this version is already in the instance (also turned off, added by hand or from the other source).
+fn has_version(ctx: &Ctx, id: &str, lock: &[LockEntry], folder: &str, pid: &str, ver: &Ver) -> bool {
+    let dir = ctx.paths.game_dir(id).join(folder);
+    let on_disk = |f: &str| plain_name(f) && (dir.join(f).is_file() || dir.join(format!("{f}.disabled")).is_file());
+    on_disk(&ver.file_name) || lock.iter().any(|e| e.folder == folder && e.pid() == pid && e.vid() == ver.id && on_disk(&e.file_name))
+}
+
 /// Adds a project (and its required dependencies) to an instance. Files are downloaded and verified.
 pub async fn add(ctx: &Ctx, store: &Store, id: &str, req: &AddReq) -> Result<AddResult> {
     let inst: Instance = store.get_instance(id)?;
@@ -269,6 +285,8 @@ pub async fn add(ctx: &Ctx, store: &Store, id: &str, req: &AddReq) -> Result<Add
 
     let mut new_entries: Vec<LockEntry> = vec![];
     let mut dep_names: Vec<String> = vec![];
+    // file names of all versions of the chosen project: the same mod can be here from the other source or added by hand
+    let mut same: HashSet<String> = HashSet::new();
     let mut queue: Vec<(String, bool, u32)> = vec![(req.project_id.clone(), false, 0)];
     let mut seen: HashSet<String> = HashSet::new();
     let have: HashSet<String> = lock.iter().map(|e| e.pid()).filter(|p| !p.is_empty()).collect();
@@ -294,6 +312,12 @@ pub async fn add(ctx: &Ctx, store: &Store, id: &str, req: &AddReq) -> Result<Add
             }
             return Err(Error::msg(format!("{what}.")));
         };
+        if !is_dep && req.version_id.is_some() {
+            if has_version(ctx, id, &lock, providers::kind_folder(kind), &pid, &ver) {
+                return Err(Error::msg(format!("“{}” is already installed in this version.", card.name)));
+            }
+            same = list.iter().map(|v| v.file_name.clone()).filter(|f| *f != ver.file_name && plain_name(f)).collect();
+        }
         if kind == "mod" && depth < 3 {
             for d in &ver.deps {
                 queue.push((d.clone(), true, depth + 1));
@@ -310,11 +334,20 @@ pub async fn add(ctx: &Ctx, store: &Store, id: &str, req: &AddReq) -> Result<Add
         let pid = ne.pid();
         let old: Vec<LockEntry> = lock.iter().filter(|e| e.pid() == pid && !pid.is_empty() && e.folder == ne.folder).cloned().collect();
         for o in old {
-            if o.file_name != ne.file_name {
+            // a disabled file has another name on disk, so it would stay next to the new one
+            if o.disk_name() != ne.file_name {
                 let _ = std::fs::remove_file(game_dir.join(&o.folder).join(o.disk_name()));
             }
         }
         lock.retain(|e| !(e.pid() == pid && !pid.is_empty() && e.folder == ne.folder) && !(e.folder == ne.folder && e.file_name == ne.file_name));
+        if !ne.dep {
+            for f in &same {
+                for disk in [f.clone(), format!("{f}.disabled")] {
+                    let _ = std::fs::remove_file(game_dir.join(&ne.folder).join(disk));
+                }
+            }
+            lock.retain(|e| !(e.folder == ne.folder && same.contains(&e.file_name)));
+        }
     }
     let v = modpack::verifier(ctx);
     let (_, failures) = modpack::sync_pack(&ctx.sub(0.1, 0.98), &v, &new_entries, &game_dir, Mode::Fast).await?;

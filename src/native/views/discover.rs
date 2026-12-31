@@ -20,6 +20,39 @@ pub struct Detail {
     pub ver: String,
     pub name: String,
     pub req: u64,
+    /// The version was chosen by the player (or came with a link), so it is not picked again.
+    pub picked: bool,
+    /// Files of the chosen instance (None = not read yet).
+    pub rows: Option<Vec<Value>>,
+}
+
+impl Detail {
+    /// The file of this project which the chosen instance already has.
+    fn installed(&self) -> Option<&Value> {
+        let folder = crate::providers::kind_folder(s(&self.card, "kind"));
+        let rows = || self.rows.iter().flatten().filter(|r| !b(r, "missing") && s(r, "folder") == folder);
+        rows().find(|r| !s(r, "projectId").is_empty() && s(r, "projectId") == s(&self.card, "id") && s(r, "source") == s(&self.card, "source"))
+            // added by hand or from the other source: the file has the name of one of the versions
+            .or_else(|| rows().find(|r| self.versions.iter().flatten().any(|v| !s(v, "fileName").is_empty() && s(v, "fileName") == s(r, "fileName"))))
+    }
+
+    /// Chooses the version to show first: the installed one, otherwise the newest stable one.
+    fn pick(&mut self) {
+        let Some(list) = &self.versions else { return };
+        if self.picked && list.iter().any(|v| s(v, "id") == self.ver) {
+            return;
+        }
+        let best = self
+            .installed()
+            .and_then(|r| list.iter().find(|v| same_version(r, v)))
+            .or_else(|| list.iter().find(|v| s(v, "release") == "Release"))
+            .or_else(|| list.first());
+        self.ver = best.map(|v| s(v, "id").to_string()).unwrap_or_default();
+    }
+}
+
+fn same_version(row: &Value, v: &Value) -> bool {
+    (!s(row, "versionId").is_empty() && s(row, "source") == s(v, "source") && s(row, "versionId") == s(v, "id")) || (!s(v, "fileName").is_empty() && s(row, "fileName") == s(v, "fileName"))
 }
 
 #[derive(Default)]
@@ -46,6 +79,8 @@ pub struct DiscState {
     pub have: std::collections::HashSet<String>,
     /// Instance of the running `mods:add`.
     adding: String,
+    /// The running `mods:add` replaces another version of the same mod.
+    changing: bool,
 }
 
 fn cur_key(d: &DiscState) -> String {
@@ -181,7 +216,7 @@ fn open_detail(app: &mut GlassApp, card: Value, version: Option<String>) {
         list.iter().find(|i| s(i, "id") == d.target).filter(fits).or_else(|| list.iter().filter(fits).max_by_key(|i| n(i, "lastPlayed"))).map(|i| s(i, "id").to_string()).unwrap_or_default()
     };
     let name = s(&card, "name").to_string();
-    d.detail = Some(Detail { card, loading: true, inst, name, ver: version.unwrap_or_default(), ..Default::default() });
+    d.detail = Some(Detail { card, loading: true, inst, name, picked: version.is_some(), ver: version.unwrap_or_default(), ..Default::default() });
     load_versions(app);
 }
 
@@ -191,7 +226,9 @@ fn load_versions(app: &mut GlassApp) {
     dt.req += 1;
     dt.loading = true;
     dt.versions = None;
+    dt.rows = None;
     dt.error.clear();
+    let have = (s(&dt.card, "kind") != "modpack" && !dt.inst.is_empty()).then(|| (format!("disc_rows:{}", dt.req), json!({"id": dt.inst})));
     let mut arg = json!({"source": s(&dt.card, "source"), "kind": s(&dt.card, "kind"), "projectId": s(&dt.card, "id")});
     if s(&dt.card, "kind") != "modpack" {
         if let Some(i) = insts.iter().find(|i| s(i, "id") == dt.inst) {
@@ -205,6 +242,9 @@ fn load_versions(app: &mut GlassApp) {
     }
     let key = format!("disc_ver:{}", dt.req);
     app.sh.call(&key, "discover:versions", arg);
+    if let Some((key, arg)) = have {
+        app.sh.call(&key, "mods:list", arg);
+    }
 }
 
 pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
@@ -250,8 +290,8 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
             }
             let list = v["data"].as_array().cloned().unwrap_or_default();
             let is_pack = s(&dt.card, "kind") == "modpack";
-            let pre = list.iter().find(|x| s(x, "id") == dt.ver).cloned();
             if is_pack {
+                let pre = list.iter().find(|x| s(x, "id") == dt.ver).cloned();
                 let first = pre.or_else(|| list.first().cloned());
                 if let Some(f) = first {
                     let mut mcs: Vec<String> = f["mcVersions"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
@@ -259,11 +299,16 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
                     dt.mc = mcs.first().cloned().unwrap_or_else(|| "other".into());
                     dt.ver = s(&f, "id").to_string();
                 }
-            } else {
-                let pick = pre.or_else(|| list.iter().find(|x| s(x, "release") == "Release").cloned()).or_else(|| list.first().cloned());
-                dt.ver = pick.map(|p| s(&p, "id").to_string()).unwrap_or_default();
             }
             dt.versions = Some(list);
+            if !is_pack {
+                dt.pick();
+            }
+        }
+        "disc_rows" => {
+            let Some(dt) = app.views.disc.detail.as_mut().filter(|d| d.req == req) else { return };
+            dt.rows = Some(v["data"].as_array().cloned().unwrap_or_default());
+            dt.pick();
         }
         "disc_inst" => {
             if !ok {
@@ -278,7 +323,8 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
                 super::safety::offer_missing(app, &id, &v["data"]["failures"]);
                 app.sh.goto = Some(View::Library);
             } else {
-                app.sh.toast(if failures > 0 { "Some files have to be downloaded manually." } else { "Added to the instance." }, if failures > 0 { "warn" } else { "ok" });
+                let done = if std::mem::take(&mut app.views.disc.changing) { "Version changed." } else { "Added to the instance." };
+                app.sh.toast(if failures > 0 { "Some files have to be downloaded manually." } else { done }, if failures > 0 { "warn" } else { "ok" });
                 let id = std::mem::take(&mut app.views.disc.adding);
                 super::safety::offer_missing(app, &id, &v["data"]["failures"]);
                 super::instance::load_mods(app, &id);
@@ -287,7 +333,7 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
         }
         "disc_have" => {
             if ok {
-                app.views.disc.have = v["data"].as_array().map(|a| a.iter().filter(|r| !s(r, "projectId").is_empty()).map(|r| format!("{}|{}", s(r, "source"), s(r, "projectId"))).collect()).unwrap_or_default();
+                app.views.disc.have = v["data"].as_array().map(|a| a.iter().filter(|r| !b(r, "missing") && !s(r, "projectId").is_empty()).map(|r| format!("{}|{}", s(r, "source"), s(r, "projectId"))).collect()).unwrap_or_default();
             }
         }
         _ => {}
@@ -544,8 +590,17 @@ fn grid(app: &mut GlassApp, ui: &mut Ui) {
         let p = ui.painter();
         let g = one_line(p, s(c, "name"), heading(16.5), TEXT, tw);
         p.galley(pos2(tx, y0 + (19.0 - g.size().y) / 2.0), g, TEXT);
+        // "Installed" sits at the end of the author's line: with the other two chips it would not fit in the card
+        let mut by_w = tw;
+        if app.views.disc.have.contains(&format!("{}|{}", s(c, "source"), s(c, "id"))) {
+            let cw = chip_width(ui, "Installed");
+            let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(tx + tw - cw, y0 + 20.4), vec2(cw, 22.0))));
+            chip_h(&mut cui, "Installed", ChipKind::Ok, 22.0);
+            by_w -= cw + 8.0;
+        }
+        let p = ui.painter();
         let by = if s(c, "author").is_empty() { String::new() } else { format!("by {}", s(c, "author")) };
-        let g = p.layout_no_wrap(super::super::i18n::tr(&by).into_owned(), bold(12.5), FAINT);
+        let g = one_line(p, &super::super::i18n::tr(&by), bold(12.5), FAINT, by_w);
         p.galley(pos2(tx, y0 + 22.0 + (18.8 - g.size().y) / 2.0), g, FAINT);
         let summary = if s(c, "summary").is_empty() { "—" } else { s(c, "summary") };
         let mut job = egui::text::LayoutJob::single_section(summary.to_string(), egui::TextFormat { font_id: body(13.5), color: Color32::from_rgb(0xb9, 0xbf, 0xe0), line_height: Some(19.575), ..Default::default() });
@@ -569,10 +624,6 @@ fn grid(app: &mut GlassApp, ui: &mut Ui) {
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(cx, cy), vec2(tw, 26.0))));
             let r = chip(&mut cui, l, ChipKind::Plain);
             cx = r.rect.right() + 6.0;
-        }
-        if app.views.disc.have.contains(&format!("{}|{}", s(c, "source"), s(c, "id"))) {
-            let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(cx, cy), vec2(tw, 26.0))));
-            chip(&mut cui, "Installed", ChipKind::Ok);
         }
         if resp.clicked() {
             clicked = Some(c.clone());
@@ -605,6 +656,7 @@ fn detail(app: &mut GlassApp, ctx: &egui::Context) {
     let mut do_close = false;
     let mut reload = false;
     let mut install: Option<(&str, Value)> = None;
+    let mut changing = false;
     let mut open_url: Option<String> = None;
     let pl = app.sh.lang_pl();
     let fmt_date = |iso: &str| -> String {
@@ -777,6 +829,7 @@ fn detail(app: &mut GlassApp, ctx: &egui::Context) {
                 clbl(ui, "Add to instance");
                 let iitems: Vec<(&str, String)> = insts.iter().map(|i| (s(i, "id"), format!("{}\t{} · {}", s(i, "name"), s(i, "mcVersion"), loader_label(i)))).collect();
                 if dropdown(ui, "disc_inst", &iitems, &mut st.inst, 0.0) {
+                    st.picked = false;
                     reload = true;
                 }
             });
@@ -789,11 +842,15 @@ fn detail(app: &mut GlassApp, ctx: &egui::Context) {
             if !list.iter().any(|v| s(v, "id") == st.ver) {
                 st.ver = s(&list[0], "id").to_string();
             }
+            let have = st.installed().cloned();
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 clbl(ui, "Version");
-                let vitems: Vec<(&str, String)> = list.iter().map(|v| (s(v, "id"), format!("{}\t{}", s(v, "name"), ver_sub(v)))).collect();
-                dropdown(ui, "disc_ver", &vitems, &mut st.ver, 0.0);
+                let mark = |v: &Value| if have.as_ref().is_some_and(|r| same_version(r, v)) { format!(" · {}", super::super::i18n::tr("in the instance")) } else { String::new() };
+                let vitems: Vec<(&str, String)> = list.iter().map(|v| (s(v, "id"), format!("{}\t{}{}", s(v, "name"), ver_sub(v), mark(v)))).collect();
+                if dropdown(ui, "disc_ver", &vitems, &mut st.ver, 0.0) {
+                    st.picked = true;
+                }
             });
             ui.add_space(14.0 - 16.0 + 16.0);
             if let Some(v) = list.iter().find(|v| s(v, "id") == st.ver) {
@@ -804,7 +861,24 @@ fn detail(app: &mut GlassApp, ctx: &egui::Context) {
             let short: String = if iname.chars().count() > 22 { iname.chars().take(21).collect::<String>() + "…" } else { iname };
             let (ir, _) = ui.allocate_exact_size(vec2(w, 53.3), Sense::hover());
             let mut bc = ui.new_child(egui::UiBuilder::new().max_rect(ir).layout(egui::Layout::right_to_left(egui::Align::Max)));
-            if btn(&format!("Add to “{short}”")).icon("add").primary().big().enabled(!st.ver.is_empty() && !st.inst.is_empty()).show(&mut bc).clicked() {
+            // the same version cannot be added twice, another one replaces the file that is there
+            let same = have.as_ref().is_some_and(|r| list.iter().any(|v| s(v, "id") == st.ver && same_version(r, v)));
+            let (label, icon) = if same { ("Installed".to_string(), "check") } else if have.is_some() { ("Change version".to_string(), "refresh") } else { (format!("Add to “{short}”"), "add") };
+            let ready = !same && st.rows.is_some() && !st.ver.is_empty() && !st.inst.is_empty();
+            let r = btn(&label).icon(icon).primary().big().enabled(ready).show(&mut bc);
+            if let Some(h) = &have {
+                let note = if same && !b(h, "enabled") {
+                    "This version is in the instance, but it is turned off.".to_string()
+                } else if same {
+                    "This version is already in the instance.".to_string()
+                } else {
+                    format!("Now installed: {}", if s(h, "version").is_empty() { s(h, "fileName") } else { s(h, "version") })
+                };
+                let g = one_line(ui.painter(), &super::super::i18n::tr(&note), body(13.0), MUTED, r.rect.left() - 16.0 - ir.left() - 4.0);
+                ui.painter().galley(pos2(ir.left() + 4.0, r.rect.center().y - g.size().y / 2.0), g, MUTED);
+            }
+            if r.clicked() {
+                changing = have.is_some();
                 install = Some(("mods:add", json!({"id": st.inst, "source": s(&card, "source"), "kind": kind, "projectId": s(&card, "id"), "versionId": st.ver, "title": s(&card, "name")})));
             }
         }
@@ -822,6 +896,7 @@ fn detail(app: &mut GlassApp, ctx: &egui::Context) {
     }
     if let Some((ch, arg)) = install {
         app.views.disc.adding = s(&arg, "id").to_string();
+        app.views.disc.changing = changing;
         app.sh.call("disc_inst", ch, arg);
     }
 }

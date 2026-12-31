@@ -70,6 +70,9 @@ fn start_server() -> String {
             let mrpack2 = mrpack2.clone();
             let _ = hits_proj;
             let sodium_v = ver("V1", "AAA", "Sodium X 1.0", "sodiumx.jar", SODIUM, json!([{"project_id": "BBB", "dependency_type": "required"}, {"project_id": "CCC", "dependency_type": "optional"}]));
+            // an older version, and one with a file name that tries to lead out of the folder
+            let sodium_old = ver("V0", "AAA", "Sodium X 0.9", "sodiumx0.jar", SODIUM2, json!([]));
+            let sodium_bad = ver("V9", "AAA", "Sodium X 0.1", "../outside.jar", SODIUM2, json!([]));
             let lib_v = ver("V2", "BBB", "Lib 1.0", "libx.jar", LIB, json!([]));
             let projects = vec![proj("AAA", "sodium-x", "Sodium X", "mod"), proj("BBB", "lib-x", "Lib X", "mod"), proj("MMM", "pack-mod", "Pack Mod", "mod"), proj("PPP", "mr-pack", "MR Pack", "modpack")];
             let packmod = SODIUM.len() + 0;
@@ -93,7 +96,7 @@ fn start_server() -> String {
                     (_, "/cdn/packmod.jar") => Some(PACKMOD.to_vec()),
                     (_, "/cdn/pack.mrpack") => Some(mrpack),
                     (_, "/cdn/pack2.mrpack") => Some(mrpack2),
-                    (_, "/cdn/sodiumx2.jar") => Some(SODIUM2.to_vec()),
+                    (_, "/cdn/sodiumx2.jar" | "/cdn/sodiumx0.jar") => Some(SODIUM2.to_vec()),
                     (_, "/cdn/extra.jar") => Some(EXTRA.to_vec()),
                     ("POST", "/mr/version_files/update") => j(json!({sha1(SODIUM): {"id": "V3", "project_id": "AAA", "name": "Sodium X 2.0", "version_number": "2.0", "date_published": "2024-06-01T00:00:00Z", "version_type": "release", "game_versions": ["1.20.1"], "loaders": ["fabric"],
                         "files": [{"url": format!("{b}/cdn/sodiumx2.jar"), "filename": "sodiumx2.jar", "primary": true, "size": SODIUM2.len(), "hashes": {"sha1": sha1(SODIUM2)}}], "dependencies": []}})),
@@ -104,7 +107,7 @@ fn start_server() -> String {
                     ("GET", p) if p.starts_with("/mr/project/") && p.ends_with("/version") => {
                         let id = p.trim_start_matches("/mr/project/").trim_end_matches("/version");
                         match id {
-                            "AAA" => j(json!([sodium_v])),
+                            "AAA" => j(json!([sodium_v, sodium_old, sodium_bad])),
                             "BBB" => j(json!([lib_v])),
                             "PPP" => j(json!([{"id": "PV2", "project_id": "PPP", "name": "MR Pack 2.0", "version_number": "2.0", "date_published": "2024-05-01T00:00:00Z", "version_type": "release", "game_versions": ["1.20.1"], "loaders": ["fabric"],
                                 "files": [{"url": format!("{b}/cdn/pack2.mrpack"), "filename": "pack2.mrpack", "primary": true, "size": 0, "hashes": {"sha1": "x"}}], "dependencies": []}, {"id": "PV1", "project_id": "PPP", "name": "MR Pack 1.0", "version_number": "1.0", "date_published": "2024-01-01T00:00:00Z", "version_type": "release", "game_versions": ["1.20.1"], "loaders": ["fabric"],
@@ -224,8 +227,33 @@ async fn custom_instance_mods_toggle_remove_and_verify() {
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().any(|r| r.name == "Lib X" && r.dep) && rows.iter().any(|r| r.name == "Sodium X" && !r.dep && r.enabled));
 
-    // adding again = replacement, no duplicates
-    mods::add(&e.ctx, &e.store, &inst.id, &mods::AddReq { source: "modrinth".into(), kind: "mod".into(), project_id: "AAA".into(), version_id: Some("V1".into()) }).await.unwrap();
+    // the version that is already there cannot be added again: also when it is turned off
+    let v1 = || mods::AddReq { source: "modrinth".into(), kind: "mod".into(), project_id: "AAA".into(), version_id: Some("V1".into()) };
+    assert_eq!(rows.iter().find(|r| r.name == "Sodium X").unwrap().version_id, "V1");
+    let err = mods::add(&e.ctx, &e.store, &inst.id, &v1()).await.err().expect("already there");
+    assert!(err.detail().contains("already installed"), "{}", err.detail());
+    mods::toggle(&e.ctx, &inst.id, "mods", "sodiumx.jar", false).unwrap();
+    assert!(mods::add(&e.ctx, &e.store, &inst.id, &v1()).await.is_err());
+    // a fix that adds a missing mod brings the turned-off one back, without a second copy
+    mods::add(&e.ctx, &e.store, &inst.id, &add_req("AAA")).await.unwrap();
+    assert!(game.join("mods/sodiumx.jar").exists() && !game.join("mods/sodiumx.jar.disabled").exists());
+    assert_eq!(mods::list(&e.ctx, &inst.id).len(), 2);
+    // when the file is gone, the same version can be added
+    std::fs::remove_file(game.join("mods/sodiumx.jar")).unwrap();
+    mods::add(&e.ctx, &e.store, &inst.id, &v1()).await.unwrap();
+    // another version takes the place of the file, whether the launcher added it or the player copied it in by hand
+    let v0 = || mods::AddReq { version_id: Some("V0".into()), ..v1() };
+    std::fs::write(game.join("outside.jar"), b"mine").unwrap();
+    mods::add(&e.ctx, &e.store, &inst.id, &v0()).await.unwrap();
+    assert!(game.join("mods/sodiumx0.jar").exists() && !game.join("mods/sodiumx.jar").exists());
+    std::fs::write(game.join("mods/sodiumx.jar.disabled"), SODIUM).unwrap();
+    std::fs::remove_file(game.join("mods/sodiumx0.jar")).unwrap();
+    mods::add(&e.ctx, &e.store, &inst.id, &v0()).await.unwrap();
+    assert!(game.join("mods/sodiumx0.jar").exists() && !game.join("mods/sodiumx.jar.disabled").exists());
+    assert_eq!(std::fs::read(game.join("outside.jar")).unwrap(), b"mine", "a file name from the internet must not reach outside the folder");
+    mods::add(&e.ctx, &e.store, &inst.id, &v1()).await.unwrap();
+    assert!(game.join("mods/sodiumx.jar").exists() && !game.join("mods/sodiumx0.jar").exists());
+    assert_eq!(std::fs::read(game.join("mods/sodiumx.jar")).unwrap(), SODIUM);
     assert_eq!(mods::list(&e.ctx, &inst.id).len(), 2);
 
     // disabling: the file gets .disabled and verification does not “repair” it

@@ -63,11 +63,6 @@ pub fn on_reply(app: &mut GlassApp, key: &str, v: &Value) {
         m.mc_loading = false;
         if ok {
             let list = v["data"].as_array().cloned().unwrap_or_default();
-            if let Some(c) = m.create.as_mut() {
-                if c.mc.is_empty() {
-                    c.mc = list.iter().find(|x| s(x, "type") == "release").map(|x| s(x, "id").to_string()).unwrap_or_default();
-                }
-            }
             m.mc_list = Some(list);
         } else {
             m.mc_error = true;
@@ -245,6 +240,10 @@ fn create(app: &mut GlassApp, ctx: &egui::Context) {
             notice_box(ui, "alert", "Could not load the Minecraft version list. Check your connection (Settings → Connection test).", true);
             return;
         };
+        // here and not when the list arrives: it is loaded once, so it is usually there before the dialog opens
+        if c.mc.is_empty() {
+            c.mc = list.iter().find(|x| s(x, "type") == "release").map(|x| s(x, "id").to_string()).unwrap_or_default();
+        }
         let avail_for = |t: &str, mc: &str| -> Option<bool> { lmap.get(&format!("{t}|{mc}")).map(|l| !l.is_empty()) };
         if !c.loader.is_empty() && avail_for(&c.loader, &c.mc) == Some(false) {
             c.loader.clear();
@@ -293,12 +292,19 @@ fn create(app: &mut GlassApp, ctx: &egui::Context) {
                     p.rect_stroke(r, 8u8, egui::Stroke::new(1.0, if resp.hovered() && !off { rgba(154, 123, 255, 0.6) } else { white(0.10 * a) }), egui::StrokeKind::Inside);
                 }
                 let tc = if on { DIAMOND } else { TEXT.gamma_multiply(a) };
-                let g = p.layout_no_wrap(super::super::i18n::tr(label).into_owned(), heading(15.0), tc);
-                p.galley(pos2(r.center().x - g.size().x / 2.0, r.top() + 15.0 + (18.0 - g.size().y) / 2.0), g, tc);
                 let sub = if off { "unavailable for this version" } else if id.is_empty() { "no mods" } else { "" };
-                if !sub.is_empty() {
-                    let g = p.layout_no_wrap(super::super::i18n::tr(sub).into_owned(), bold(11.0), FAINT.gamma_multiply(a));
-                    p.galley(pos2(r.center().x - g.size().x / 2.0, r.top() + 35.0 + (16.5 - g.size().y) / 2.0), g, FAINT);
+                let sg = (!sub.is_empty()).then(|| p.layout(super::super::i18n::tr(sub).into_owned(), bold(11.0), FAINT.gamma_multiply(a), bw - 14.0));
+                // a note that needs two lines moves the name up
+                let up = if sg.as_ref().is_some_and(|g| g.rows.len() > 1) { 7.0 } else { 0.0 };
+                let g = p.layout_no_wrap(super::super::i18n::tr(label).into_owned(), heading(15.0), tc);
+                p.galley(pos2(r.center().x - g.size().x / 2.0, r.top() + 15.0 - up + (18.0 - g.size().y) / 2.0), g, tc);
+                if let Some(g) = sg {
+                    let rows = g.rows.iter().map(|row| (row.text(), row.pos.y)).collect::<Vec<_>>();
+                    let y = r.top() + if up > 0.0 { 28.0 } else { 35.0 + (16.5 - g.size().y) / 2.0 };
+                    for (line, dy) in rows {
+                        let lg = p.layout_no_wrap(line.trim().to_string(), bold(11.0), FAINT.gamma_multiply(a));
+                        p.galley(pos2(r.center().x - lg.size().x / 2.0, y + dy), lg, FAINT);
+                    }
                 }
                 if !off && resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

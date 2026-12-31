@@ -64,6 +64,14 @@ impl LockEntry {
             _ => String::new(),
         }
     }
+    /// Version id in the same source as `pid` ("" = not known).
+    pub fn vid(&self) -> String {
+        match (&self.mr_project, &self.mr_version, self.file_id) {
+            (Some(_), v, _) => v.clone().unwrap_or_default(),
+            (None, _, f) if f > 0 => f.to_string(),
+            _ => String::new(),
+        }
+    }
     pub fn disk_name(&self) -> String {
         if self.disabled {
             format!("{}.disabled", self.file_name)
